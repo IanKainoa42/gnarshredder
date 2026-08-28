@@ -369,7 +369,7 @@ git commit -m "feat: add beach and point bathymetry presets"
 - Consumes: validated `WaveSimulationSettings`, offshore depth, alongshore world coordinate, simulation time.
 - Produces: `WaveMaker.Sample(float alongshore, double time) -> WaveBoundarySample` and `ConservationLedger.RelativeError(double domainVolume)`.
 
-- [ ] **Step 1: Write failing dispersion and forcing tests**
+- [x] **Step 1: Write failing dispersion and forcing tests**
 
 ```csharp
 [Test]
@@ -391,25 +391,25 @@ public void SameSeedAndTickProduceSameBoundary()
 }
 ```
 
-- [ ] **Step 2: Verify tests fail**
+- [x] **Step 2: Verify tests fail**
 
 Run: `./scripts/unity_test.sh editmode`
 
 Expected: compile failure for missing forcing types.
 
-- [ ] **Step 3: Implement the boundary model**
+- [x] **Step 3: Implement the boundary model**
 
 Solve `omega^2 = g k tanh(k depth)` with eight Newton iterations starting from `omega^2/g`. Use phase `k * sin(direction) * alongshore - omega * time`. Apply a raised-cosine group envelope that ramps over one wave period, remains at one until one period before `GroupInterval`, and ramps down during the final period. Return surface elevation `0.5 * height * envelope * cos(phase)` and normal velocity from linear wave theory.
 
 `ConservationLedger` records boundary inflow, sponge-layer outflow, shoreline outflow, and measured domain volume as doubles. Relative error is `abs(current - initial - inflow + outflow) / max(abs(inflow), initial, 1)`.
 
-- [ ] **Step 4: Run forcing tests**
+- [x] **Step 4: Run forcing tests**
 
 Run: `./scripts/unity_test.sh editmode`
 
 Expected: dispersion residual, amplitude, envelope continuity, direction phase, determinism, and ledger sign tests pass.
 
-- [ ] **Step 5: Commit wave forcing**
+- [x] **Step 5: Commit wave forcing**
 
 ```bash
 git add Game/Assets/GnarShredder/WaveLab/Runtime/Forcing Game/Assets/GnarShredder/WaveLab/Tests/EditMode/WaveMakerTests.cs
