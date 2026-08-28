@@ -2,7 +2,7 @@
 
 **Date:** 2026-08-28
 
-**Status:** Draft approved in chat; awaiting written-spec review
+**Status:** Approved for implementation on 2026-08-28
 
 **Targets:** Recent Apple-silicon Macs and recent iPhones/iPads
 
