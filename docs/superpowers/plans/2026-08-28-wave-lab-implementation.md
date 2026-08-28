@@ -429,7 +429,7 @@ git commit -m "feat: add directional wave maker"
 - Consumes: `BathymetryField`, `WaveSimulationSettings`, `WaveMaker`, and one fixed public tick.
 - Produces: `GpuNearshoreSolver.Step()` and immutable `WaveFieldSnapshot` handles for depth, momentum, surface, breaker state, roller energy, and fault buffer.
 
-- [ ] **Step 1: Write failing PlayMode still-water and propagation tests**
+- [x] **Step 1: Write failing PlayMode still-water and propagation tests**
 
 ```csharp
 [UnityTest]
@@ -446,13 +446,13 @@ public IEnumerator StillWaterRemainsAtRestForSixHundredTicks()
 
 Add a second test that injects an `8 s`, `0.5 m` regular wave over constant `5 m` depth and asserts positive shoreward propagation without amplitude growth above `2%` before the sponge layer.
 
-- [ ] **Step 2: Verify PlayMode tests fail**
+- [x] **Step 2: Verify PlayMode tests fail**
 
 Run: `./scripts/unity_test.sh playmode`
 
 Expected: compile failure for missing GPU solver types.
 
-- [ ] **Step 3: Implement conservative base kernels**
+- [x] **Step 3: Implement conservative base kernels**
 
 Store `depth, momentumX, momentumZ, surfaceElevation` in `R32G32B32A32_SFloat` ping-pong textures and bathymetry in `R32_SFloat`. Use a finite-volume update of:
 
@@ -464,7 +464,7 @@ G(U) = [hv, huv, hv^2 + 0.5*g*h^2]
 
 Compute HLL fluxes in X and Z, include a well-balanced bed-slope source, clamp cells below `0.01 m` to dry with zero momentum, apply boundary forcing offshore, reflective side boundaries, and a 16-cell cosine sponge at the shoreward edge. Dispatch separate `FluxX`, `FluxZ`, `Update`, `Boundary`, and `FaultReduce` kernels to avoid cross-thread write hazards.
 
-- [ ] **Step 4: Add the weakly dispersive pre-break correction**
+- [x] **Step 4: Add the weakly dispersive pre-break correction**
 
 Implement the Peregrine-style correction
 
@@ -474,17 +474,17 @@ u_t - (d^2/3) grad(div(u_t)) = -g grad(eta) - (u dot grad)u
 
 with six Jacobi iterations over the acceleration field. Multiply the dispersive term by `1 - breakerMask` so active breakers use only the shock-capturing base update. Unit-test the correction by comparing measured phase speed at periods `4 s`, `8 s`, and `12 s` against `omega^2 = g k tanh(k d)` with less than `5%` error.
 
-- [ ] **Step 5: Add CFL substeps and fault preservation**
+- [x] **Step 5: Add CFL substeps and fault preservation**
 
 Before each public tick, reduce maximum `abs(u) + sqrt(g*h)` and select `ceil(maxSpeed * publicDt / (0.45 * minCellSize))` substeps, clamped to `1...16`. If more than 16 are required, or any kernel reports negative/non-finite depth or momentum, stop dispatching, set `SolverFault`, and keep the previous published snapshot.
 
-- [ ] **Step 6: Run solver tests**
+- [x] **Step 6: Run solver tests**
 
 Run: `./scripts/unity_test.sh playmode`
 
 Expected: still-water, constant-depth propagation, dispersion, wet/dry, sponge, fault, and deterministic-reset tests pass on Metal.
 
-- [ ] **Step 7: Commit the nearshore solver**
+- [x] **Step 7: Commit the nearshore solver**
 
 ```bash
 git add Game/Assets/GnarShredder/WaveLab/Runtime/Solver Game/Assets/GnarShredder/WaveLab/Tests/PlayMode/NearshoreSolverTests.cs

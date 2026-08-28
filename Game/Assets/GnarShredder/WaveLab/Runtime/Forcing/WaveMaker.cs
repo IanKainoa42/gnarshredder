@@ -31,6 +31,8 @@ namespace GnarShredder.WaveLab
             _seedPhase = PhaseForSeed(seed);
         }
 
+        public float DirectionDegrees => _settings.DirectionDegrees;
+
         public WaveBoundarySample Sample(float alongshore, double time)
         {
             if (float.IsNaN(alongshore) || float.IsInfinity(alongshore))
