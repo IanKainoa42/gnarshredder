@@ -1,0 +1,33 @@
+.worktrees/
+
+# Unity-generated directories
+Game/[Ll]ibrary/
+Game/[Tt]emp/
+Game/[Oo]bj/
+Game/[Bb]uild/
+Game/[Bb]uilds/
+Game/[Ll]ogs/
+Game/[Uu]serSettings/
+Game/MemoryCaptures/
+Game/Recordings/
+
+# Generated IDE files
+Game/*.csproj
+Game/*.sln
+Game/*.suo
+Game/*.user
+Game/*.userprefs
+Game/*.pidb
+Game/*.booproj
+Game/*.svd
+Game/*.pdb
+Game/*.mdb
+Game/*.opendb
+Game/*.VC.db
+
+# Test and platform build outputs
+TestResults/
+Builds/
+
+# macOS
+.DS_Store
