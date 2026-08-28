@@ -306,7 +306,7 @@ git commit -m "feat: add deterministic wave simulation core"
 - Consumes: `WaveGridDescriptor`.
 - Produces: `BathymetryGenerator.Generate(BathymetryPresetKind, WaveGridDescriptor) -> BathymetryField`, whose `DepthAt(int x, int z)` is positive offshore and approaches the wet/dry threshold at shore.
 
-- [ ] **Step 1: Write failing bathymetry invariants**
+- [x] **Step 1: Write failing bathymetry invariants**
 
 ```csharp
 [Test]
@@ -331,25 +331,25 @@ public void BeachBreakHasSandbarAndTwoChannels()
 }
 ```
 
-- [ ] **Step 2: Verify tests fail**
+- [x] **Step 2: Verify tests fail**
 
 Run: `./scripts/unity_test.sh editmode`
 
 Expected: compile failure for missing bathymetry types.
 
-- [ ] **Step 3: Implement analytic presets**
+- [x] **Step 3: Implement analytic presets**
 
 Use normalized alongshore `x in [-1,1]` and cross-shore `z in [0,1]`. The base beach depth is `max(0.02, 7 * (1 - smoothstep(0.08, 0.98, z)))`. Beach Break subtracts a `1.2 m` Gaussian sandbar centered at `z=0.62`, narrows it around `x=0`, and adds deeper channels centered at `x=+-0.68`. Right Point shifts the shallow contour shoreward by `0.32 * smoothstep(-0.9, 0.8, x)`; Left Point calls the same formula with `-x`.
 
 Keep `BathymetryField` immutable by cloning input depth arrays in its constructor and exposing only indexed reads plus a `CopyDepths()` method for GPU upload.
 
-- [ ] **Step 4: Run bathymetry tests**
+- [x] **Step 4: Run bathymetry tests**
 
 Run: `./scripts/unity_test.sh editmode`
 
 Expected: mirror, positive-depth, beach-slope, sandbar, and channel tests pass.
 
-- [ ] **Step 5: Commit bathymetry presets**
+- [x] **Step 5: Commit bathymetry presets**
 
 ```bash
 git add Game/Assets/GnarShredder/WaveLab/Runtime/Bathymetry Game/Assets/GnarShredder/WaveLab/Tests/EditMode/BathymetryTests.cs
