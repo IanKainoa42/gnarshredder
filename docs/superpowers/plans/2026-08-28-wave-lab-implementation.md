@@ -113,7 +113,7 @@ scripts/
 - Consumes: Unity 6000.3.22f1 ARM64 editor, iOS Build Support, Xcode 26.6.
 - Produces: a compilable URP project at `Game/` and a command-line test entry point used by every later task.
 
-- [ ] **Step 1: Install and verify the exact editor**
+- [x] **Step 1: Install and verify the exact editor**
 
 Install Unity Hub, Unity 6000.3.22f1 for macOS ARM64, and its iOS Build Support module. Verify the executable rather than trusting Hub state:
 
@@ -124,7 +124,7 @@ test -x /Applications/Unity/Hub/Editor/6000.3.22f1/Unity.app/Contents/MacOS/Unit
 
 Expected: the executable exists and prints `6000.3.22f1`.
 
-- [ ] **Step 2: Create the URP project and assembly boundaries**
+- [x] **Step 2: Create the URP project and assembly boundaries**
 
 Create a Universal 3D project named `GnarShredder` at `Game/`. Set Company Name to `Ian Richardson`, Product Name to `GnarShredder Wave Lab`, bundle identifier to `com.ianrichardson.gnarshredder`, color space to Linear, graphics API to Metal only, and target architectures to Apple silicon for macOS and ARM64 for iOS.
 
@@ -151,7 +151,7 @@ The EditMode test assembly references runtime and test assemblies:
 }
 ```
 
-- [ ] **Step 3: Write the failing project boot test**
+- [x] **Step 3: Write the failing project boot test**
 
 ```csharp
 using NUnit.Framework;
@@ -171,7 +171,7 @@ namespace GnarShredder.WaveLab.Tests
 }
 ```
 
-- [ ] **Step 4: Add the repeatable test wrapper and run it**
+- [x] **Step 4: Add the repeatable test wrapper and run it**
 
 `scripts/unity_test.sh` resolves the pinned editor and accepts `editmode` or `playmode`:
 
@@ -181,17 +181,19 @@ set -euo pipefail
 unity_bin=/Applications/Unity/Hub/Editor/6000.3.22f1/Unity.app/Contents/MacOS/Unity
 mode=${1:-editmode}
 mkdir -p TestResults
-"$unity_bin" -batchmode -nographics -projectPath "$PWD/Game" \
+"$unity_bin" -batchmode -projectPath "$PWD/Game" \
   -runTests -testPlatform "$mode" \
   -testResults "$PWD/TestResults/${mode}.xml" \
-  -logFile "$PWD/TestResults/${mode}.log" -quit
+  -logFile "$PWD/TestResults/${mode}.log"
 ```
+
+Do not pass `-quit`: Unity Test Framework 1.6.0 explicitly exits after the run and rejects `-quit` because it can terminate before tests execute. Omit `-nographics` for the Metal capability boot test so Unity initializes the real development GPU.
 
 Run: `chmod +x scripts/unity_test.sh && ./scripts/unity_test.sh editmode`
 
 Expected: `ProjectBootTests` passes and `TestResults/editmode.xml` reports zero failures.
 
-- [ ] **Step 5: Commit the project shell**
+- [x] **Step 5: Commit the project shell**
 
 ```bash
 git add .gitignore README.md Game scripts/unity_test.sh docs/superpowers/specs/2026-08-28-wave-lab-design.md

@@ -1,0 +1,6 @@
+{
+  "name": "GnarShredder.WaveLab.Runtime",
+  "rootNamespace": "GnarShredder.WaveLab",
+  "autoReferenced": true,
+  "overrideReferences": false
+}

@@ -1,0 +1,13 @@
+{
+  "name": "GnarShredder.WaveLab.EditModeTests",
+  "rootNamespace": "GnarShredder.WaveLab.Tests",
+  "references": [
+    "GnarShredder.WaveLab.Runtime"
+  ],
+  "optionalUnityReferences": [
+    "TestAssemblies"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ]
+}
