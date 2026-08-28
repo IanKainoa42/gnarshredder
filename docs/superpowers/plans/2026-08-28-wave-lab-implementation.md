@@ -214,7 +214,7 @@ git commit -m "chore: scaffold Unity Wave Lab project"
 - Consumes: Unity `Vector2`, `Vector3`, `RenderTexture`.
 - Produces: `WaveGridDescriptor.WorldToCell(Vector2)`, `WaveSimulationSettings.Validated()`, `SimulationClock.Advance(float, float)`, and immutable `WaveSample`/`WaveFieldSnapshot` values.
 
-- [ ] **Step 1: Write failing validation and clock tests**
+- [x] **Step 1: Write failing validation and clock tests**
 
 ```csharp
 [Test]
@@ -241,13 +241,13 @@ public void ClockUsesWholePublicTicksAndReportsRemainder()
 
 Approved ranges are height `0.1...3.0 m`, period `2...20 s`, direction `-45...45 degrees`, tide `-1...3 m`, and group interval `1...60 s`.
 
-- [ ] **Step 2: Run the tests and verify failure**
+- [x] **Step 2: Run the tests and verify failure**
 
 Run: `./scripts/unity_test.sh editmode`
 
 Expected: compile failure because the core types do not exist.
 
-- [ ] **Step 3: Implement immutable values and deterministic clock**
+- [x] **Step 3: Implement immutable values and deterministic clock**
 
 Use a serializable value type with one validating constructor path:
 
@@ -281,13 +281,13 @@ public readonly struct WaveSimulationSettings
 
 `SimulationClock` accumulates scaled real time, emits only whole fixed ticks, caps catch-up at eight public ticks per frame, and leaves unconsumed time in its accumulator.
 
-- [ ] **Step 4: Run EditMode tests**
+- [x] **Step 4: Run EditMode tests**
 
 Run: `./scripts/unity_test.sh editmode`
 
 Expected: all core type tests pass.
 
-- [ ] **Step 5: Commit deterministic core types**
+- [x] **Step 5: Commit deterministic core types**
 
 ```bash
 git add Game/Assets/GnarShredder/WaveLab/Runtime/Core Game/Assets/GnarShredder/WaveLab/Tests/EditMode/CoreTypesTests.cs
