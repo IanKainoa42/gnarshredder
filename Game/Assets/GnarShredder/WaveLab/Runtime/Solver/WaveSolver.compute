@@ -1,0 +1,371 @@
+#pragma kernel Initialize
+#pragma kernel Boundary
+#pragma kernel FluxX
+#pragma kernel FluxZ
+#pragma kernel Update
+#pragma kernel DispersionInitialize
+#pragma kernel DispersionJacobi
+#pragma kernel ApplyDispersion
+#pragma kernel Sponge
+#pragma kernel FaultReduce
+
+#define THREADS_X 8
+#define THREADS_Y 8
+#define GRAVITY 9.80665
+
+RWTexture2D<float4> _StateRead;
+RWTexture2D<float4> _StateWrite;
+RWTexture2D<float> _Bathymetry;
+RWTexture2D<float4> _FluxX;
+RWTexture2D<float4> _FluxZ;
+RWTexture2D<float4> _AccelerationRhs;
+RWTexture2D<float4> _AccelerationRead;
+RWTexture2D<float4> _AccelerationWrite;
+RWTexture2D<float4> _BreakerState;
+RWTexture2D<float> _RollerEnergy;
+RWTexture2D<float4> _CrestState;
+
+StructuredBuffer<float> _InitialDepths;
+StructuredBuffer<float2> _BoundarySamples;
+RWStructuredBuffer<uint> _Fault;
+
+int2 _GridSize;
+float2 _CellSize;
+float _DeltaTime;
+float _DryDepth;
+float _BoundaryTangentialScale;
+int _BoundaryEnabled;
+int _SpongeCells;
+float _SpongeStrength;
+
+float4 SanitizeState(float4 state)
+{
+    state.x = max(state.x, 0.0);
+    if (state.x < _DryDepth)
+    {
+        state.yz = 0.0;
+    }
+    return state;
+}
+
+float4 ReflectX(float4 state)
+{
+    state.y = -state.y;
+    return state;
+}
+
+float4 ReflectZ(float4 state)
+{
+    state.z = -state.z;
+    return state;
+}
+
+float4 PhysicalFluxX(float4 state)
+{
+    state = SanitizeState(state);
+    float h = state.x;
+    float inverseH = h > _DryDepth ? rcp(h) : 0.0;
+    float u = state.y * inverseH;
+    float v = state.z * inverseH;
+    return float4(state.y, state.y * u + 0.5 * GRAVITY * h * h, state.y * v, 0.0);
+}
+
+float4 PhysicalFluxZ(float4 state)
+{
+    state = SanitizeState(state);
+    float h = state.x;
+    float inverseH = h > _DryDepth ? rcp(h) : 0.0;
+    float u = state.y * inverseH;
+    float v = state.z * inverseH;
+    return float4(state.z, state.z * u, state.z * v + 0.5 * GRAVITY * h * h, 0.0);
+}
+
+float4 HllFluxX(float4 left, float4 right)
+{
+    left = SanitizeState(left);
+    right = SanitizeState(right);
+    float uLeft = left.x > _DryDepth ? left.y / left.x : 0.0;
+    float uRight = right.x > _DryDepth ? right.y / right.x : 0.0;
+    float cLeft = sqrt(GRAVITY * left.x);
+    float cRight = sqrt(GRAVITY * right.x);
+    float speedLeft = min(uLeft - cLeft, uRight - cRight);
+    float speedRight = max(uLeft + cLeft, uRight + cRight);
+    float4 fluxLeft = PhysicalFluxX(left);
+    float4 fluxRight = PhysicalFluxX(right);
+
+    float4 result = 0.0;
+    if (speedLeft >= 0.0)
+    {
+        result = fluxLeft;
+    }
+    else if (speedRight <= 0.0)
+    {
+        result = fluxRight;
+    }
+    else
+    {
+        result = (speedRight * fluxLeft - speedLeft * fluxRight + speedLeft * speedRight * (right - left)) /
+                 max(speedRight - speedLeft, 1e-6);
+    }
+    return result;
+}
+
+float4 HllFluxZ(float4 lower, float4 upper)
+{
+    lower = SanitizeState(lower);
+    upper = SanitizeState(upper);
+    float vLower = lower.x > _DryDepth ? lower.z / lower.x : 0.0;
+    float vUpper = upper.x > _DryDepth ? upper.z / upper.x : 0.0;
+    float cLower = sqrt(GRAVITY * lower.x);
+    float cUpper = sqrt(GRAVITY * upper.x);
+    float speedLower = min(vLower - cLower, vUpper - cUpper);
+    float speedUpper = max(vLower + cLower, vUpper + cUpper);
+    float4 fluxLower = PhysicalFluxZ(lower);
+    float4 fluxUpper = PhysicalFluxZ(upper);
+
+    float4 result = 0.0;
+    if (speedLower >= 0.0)
+    {
+        result = fluxLower;
+    }
+    else if (speedUpper <= 0.0)
+    {
+        result = fluxUpper;
+    }
+    else
+    {
+        result = (speedUpper * fluxLower - speedLower * fluxUpper + speedLower * speedUpper * (upper - lower)) /
+                 max(speedUpper - speedLower, 1e-6);
+    }
+    return result;
+}
+
+[numthreads(THREADS_X, THREADS_Y, 1)]
+void Initialize(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_GridSize.x || id.y >= (uint)_GridSize.y) return;
+    int2 cell = int2(id.xy);
+    uint index = id.y * (uint)_GridSize.x + id.x;
+    float stillDepth = max(_InitialDepths[index], 0.0);
+    float waterDepth = stillDepth < _DryDepth ? 0.0 : stillDepth;
+    float surface = waterDepth - stillDepth;
+    float4 state = float4(waterDepth, 0.0, 0.0, surface);
+
+    _Bathymetry[cell] = stillDepth;
+    _StateRead[cell] = state;
+    _StateWrite[cell] = state;
+    _AccelerationRhs[cell] = 0.0;
+    _AccelerationRead[cell] = 0.0;
+    _BreakerState[cell] = 0.0;
+    _RollerEnergy[cell] = 0.0;
+    _CrestState[cell] = 0.0;
+}
+
+[numthreads(64, 1, 1)]
+void Boundary(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_GridSize.x || _BoundaryEnabled == 0) return;
+    int2 cell = int2(id.x, 0);
+    float2 sample = _BoundarySamples[id.x];
+    float stillDepth = _Bathymetry[cell];
+    float h = max(stillDepth + sample.x, _DryDepth);
+    float normalVelocity = sample.y;
+    _StateRead[cell] = float4(
+        h,
+        h * normalVelocity * _BoundaryTangentialScale,
+        h * normalVelocity,
+        h - stillDepth);
+}
+
+[numthreads(THREADS_X, THREADS_Y, 1)]
+void FluxX(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x > (uint)_GridSize.x || id.y >= (uint)_GridSize.y) return;
+    int z = (int)id.y;
+    float4 left;
+    float4 right;
+
+    if (id.x == 0)
+    {
+        right = _StateRead[int2(0, z)];
+        left = ReflectX(right);
+    }
+    else if (id.x == (uint)_GridSize.x)
+    {
+        left = _StateRead[int2(_GridSize.x - 1, z)];
+        right = ReflectX(left);
+    }
+    else
+    {
+        left = _StateRead[int2(id.x - 1, z)];
+        right = _StateRead[int2(id.x, z)];
+    }
+
+    _FluxX[int2(id.xy)] = HllFluxX(left, right);
+}
+
+[numthreads(THREADS_X, THREADS_Y, 1)]
+void FluxZ(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_GridSize.x || id.y > (uint)_GridSize.y) return;
+    int x = (int)id.x;
+    float4 lower;
+    float4 upper;
+
+    if (id.y == 0)
+    {
+        lower = _StateRead[int2(x, 0)];
+        upper = lower;
+    }
+    else if (id.y == (uint)_GridSize.y)
+    {
+        lower = _StateRead[int2(x, _GridSize.y - 1)];
+        upper = lower;
+    }
+    else
+    {
+        lower = _StateRead[int2(x, id.y - 1)];
+        upper = _StateRead[int2(x, id.y)];
+    }
+
+    _FluxZ[int2(id.xy)] = HllFluxZ(lower, upper);
+}
+
+[numthreads(THREADS_X, THREADS_Y, 1)]
+void Update(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_GridSize.x || id.y >= (uint)_GridSize.y) return;
+    int2 cell = int2(id.xy);
+    float4 state = _StateRead[cell];
+    float4 fluxLeft = _FluxX[int2(id.x, id.y)];
+    float4 fluxRight = _FluxX[int2(id.x + 1, id.y)];
+    float4 fluxLower = _FluxZ[int2(id.x, id.y)];
+    float4 fluxUpper = _FluxZ[int2(id.x, id.y + 1)];
+    float4 next = state - (_DeltaTime / _CellSize.x) * (fluxRight - fluxLeft) -
+                  (_DeltaTime / _CellSize.y) * (fluxUpper - fluxLower);
+
+    int leftX = max(cell.x - 1, 0);
+    int rightX = min(cell.x + 1, _GridSize.x - 1);
+    int lowerZ = max(cell.y - 1, 0);
+    int upperZ = min(cell.y + 1, _GridSize.y - 1);
+    float depthGradientX = (_Bathymetry[int2(rightX, cell.y)] - _Bathymetry[int2(leftX, cell.y)]) /
+                           max((rightX - leftX) * _CellSize.x, _CellSize.x);
+    float depthGradientZ = (_Bathymetry[int2(cell.x, upperZ)] - _Bathymetry[int2(cell.x, lowerZ)]) /
+                           max((upperZ - lowerZ) * _CellSize.y, _CellSize.y);
+    float sourceDepth = max(state.x, 0.0);
+    next.y += _DeltaTime * GRAVITY * sourceDepth * depthGradientX;
+    next.z += _DeltaTime * GRAVITY * sourceDepth * depthGradientZ;
+
+    float stillDepth = _Bathymetry[cell];
+    if (next.x < _DryDepth)
+    {
+        next = float4(0.0, 0.0, 0.0, -stillDepth);
+    }
+    else
+    {
+        next.w = next.x - stillDepth;
+    }
+
+    _StateWrite[cell] = next;
+}
+
+[numthreads(THREADS_X, THREADS_Y, 1)]
+void DispersionInitialize(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_GridSize.x || id.y >= (uint)_GridSize.y) return;
+    int2 cell = int2(id.xy);
+    int leftX = max(cell.x - 1, 0);
+    int rightX = min(cell.x + 1, _GridSize.x - 1);
+    int lowerZ = max(cell.y - 1, 0);
+    int upperZ = min(cell.y + 1, _GridSize.y - 1);
+    float etaLeft = _StateWrite[int2(leftX, cell.y)].w;
+    float etaRight = _StateWrite[int2(rightX, cell.y)].w;
+    float etaLower = _StateWrite[int2(cell.x, lowerZ)].w;
+    float etaUpper = _StateWrite[int2(cell.x, upperZ)].w;
+    float gradientX = (etaRight - etaLeft) / max((rightX - leftX) * _CellSize.x, _CellSize.x);
+    float gradientZ = (etaUpper - etaLower) / max((upperZ - lowerZ) * _CellSize.y, _CellSize.y);
+    float4 rhs = float4(-GRAVITY * gradientX, -GRAVITY * gradientZ, 0.0, 0.0);
+    _AccelerationRhs[cell] = rhs;
+    _AccelerationRead[cell] = rhs;
+}
+
+[numthreads(THREADS_X, THREADS_Y, 1)]
+void DispersionJacobi(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_GridSize.x || id.y >= (uint)_GridSize.y) return;
+    int2 cell = int2(id.xy);
+    int2 left = int2(max(cell.x - 1, 0), cell.y);
+    int2 right = int2(min(cell.x + 1, _GridSize.x - 1), cell.y);
+    int2 lower = int2(cell.x, max(cell.y - 1, 0));
+    int2 upper = int2(cell.x, min(cell.y + 1, _GridSize.y - 1));
+    float depth = _Bathymetry[cell];
+    float breakerMask = saturate(_BreakerState[cell].x);
+    float alpha = min(depth * depth / 3.0, 20.0) * (1.0 - breakerMask);
+    float inverseDxSquared = rcp(_CellSize.x * _CellSize.x);
+    float inverseDzSquared = rcp(_CellSize.y * _CellSize.y);
+    float4 neighbors = (_AccelerationRead[left] + _AccelerationRead[right]) * inverseDxSquared +
+                       (_AccelerationRead[lower] + _AccelerationRead[upper]) * inverseDzSquared;
+    float denominator = 1.0 + 2.0 * alpha * (inverseDxSquared + inverseDzSquared);
+    _AccelerationWrite[cell] = (_AccelerationRhs[cell] + alpha * neighbors) / denominator;
+}
+
+[numthreads(THREADS_X, THREADS_Y, 1)]
+void ApplyDispersion(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_GridSize.x || id.y >= (uint)_GridSize.y) return;
+    int2 cell = int2(id.xy);
+    float4 state = _StateWrite[cell];
+    if (state.x <= _DryDepth) return;
+    float2 correction = _AccelerationRead[cell].xy - _AccelerationRhs[cell].xy;
+    correction = clamp(correction, -2.0 * GRAVITY, 2.0 * GRAVITY);
+    state.yz += _DeltaTime * state.x * correction;
+    _StateWrite[cell] = state;
+}
+
+[numthreads(THREADS_X, THREADS_Y, 1)]
+void Sponge(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_GridSize.x || id.y >= (uint)_GridSize.y) return;
+    int shoreStart = max(_GridSize.y - _SpongeCells, 1);
+    int row = (int)id.y;
+    if (row < shoreStart) return;
+    float normalized = (row - shoreStart + 1.0) / max((float)_SpongeCells, 1.0);
+    float weight = 0.5 - 0.5 * cos(3.14159265359 * saturate(normalized));
+    float decay = exp(-_SpongeStrength * weight * _DeltaTime);
+    int2 cell = int2(id.xy);
+    float4 state = _StateWrite[cell];
+    float stillDepth = _Bathymetry[cell];
+    state.yz *= decay;
+    state.w *= decay;
+    state.x = max(stillDepth + state.w, 0.0);
+    if (state.x < _DryDepth)
+    {
+        state = float4(0.0, 0.0, 0.0, -stillDepth);
+    }
+    _StateWrite[cell] = state;
+}
+
+[numthreads(THREADS_X, THREADS_Y, 1)]
+void FaultReduce(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_GridSize.x || id.y >= (uint)_GridSize.y) return;
+    float4 state = _StateRead[int2(id.xy)];
+    bool nonFinite = any(isnan(state)) || any(isinf(state));
+    bool negativeDepth = state.x < -1e-5;
+
+    if (nonFinite || negativeDepth)
+    {
+        uint flag = nonFinite ? 1u : 2u;
+        InterlockedOr(_Fault[0], flag);
+        InterlockedMin(_Fault[2], id.x);
+        InterlockedMin(_Fault[3], id.y);
+        return;
+    }
+
+    float speed = 0.0;
+    if (state.x > _DryDepth)
+    {
+        speed = length(state.yz / state.x) + sqrt(GRAVITY * state.x);
+    }
+    InterlockedMax(_Fault[1], asuint(max(speed, 0.0)));
+}

@@ -113,7 +113,7 @@ scripts/
 - Consumes: Unity 6000.3.22f1 ARM64 editor, iOS Build Support, Xcode 26.6.
 - Produces: a compilable URP project at `Game/` and a command-line test entry point used by every later task.
 
-- [ ] **Step 1: Install and verify the exact editor**
+- [x] **Step 1: Install and verify the exact editor**
 
 Install Unity Hub, Unity 6000.3.22f1 for macOS ARM64, and its iOS Build Support module. Verify the executable rather than trusting Hub state:
 
@@ -124,7 +124,7 @@ test -x /Applications/Unity/Hub/Editor/6000.3.22f1/Unity.app/Contents/MacOS/Unit
 
 Expected: the executable exists and prints `6000.3.22f1`.
 
-- [ ] **Step 2: Create the URP project and assembly boundaries**
+- [x] **Step 2: Create the URP project and assembly boundaries**
 
 Create a Universal 3D project named `GnarShredder` at `Game/`. Set Company Name to `Ian Richardson`, Product Name to `GnarShredder Wave Lab`, bundle identifier to `com.ianrichardson.gnarshredder`, color space to Linear, graphics API to Metal only, and target architectures to Apple silicon for macOS and ARM64 for iOS.
 
@@ -151,7 +151,7 @@ The EditMode test assembly references runtime and test assemblies:
 }
 ```
 
-- [ ] **Step 3: Write the failing project boot test**
+- [x] **Step 3: Write the failing project boot test**
 
 ```csharp
 using NUnit.Framework;
@@ -171,7 +171,7 @@ namespace GnarShredder.WaveLab.Tests
 }
 ```
 
-- [ ] **Step 4: Add the repeatable test wrapper and run it**
+- [x] **Step 4: Add the repeatable test wrapper and run it**
 
 `scripts/unity_test.sh` resolves the pinned editor and accepts `editmode` or `playmode`:
 
@@ -181,17 +181,19 @@ set -euo pipefail
 unity_bin=/Applications/Unity/Hub/Editor/6000.3.22f1/Unity.app/Contents/MacOS/Unity
 mode=${1:-editmode}
 mkdir -p TestResults
-"$unity_bin" -batchmode -nographics -projectPath "$PWD/Game" \
+"$unity_bin" -batchmode -projectPath "$PWD/Game" \
   -runTests -testPlatform "$mode" \
   -testResults "$PWD/TestResults/${mode}.xml" \
-  -logFile "$PWD/TestResults/${mode}.log" -quit
+  -logFile "$PWD/TestResults/${mode}.log"
 ```
+
+Do not pass `-quit`: Unity Test Framework 1.6.0 explicitly exits after the run and rejects `-quit` because it can terminate before tests execute. Omit `-nographics` for the Metal capability boot test so Unity initializes the real development GPU.
 
 Run: `chmod +x scripts/unity_test.sh && ./scripts/unity_test.sh editmode`
 
 Expected: `ProjectBootTests` passes and `TestResults/editmode.xml` reports zero failures.
 
-- [ ] **Step 5: Commit the project shell**
+- [x] **Step 5: Commit the project shell**
 
 ```bash
 git add .gitignore README.md Game scripts/unity_test.sh docs/superpowers/specs/2026-08-28-wave-lab-design.md
@@ -212,7 +214,7 @@ git commit -m "chore: scaffold Unity Wave Lab project"
 - Consumes: Unity `Vector2`, `Vector3`, `RenderTexture`.
 - Produces: `WaveGridDescriptor.WorldToCell(Vector2)`, `WaveSimulationSettings.Validated()`, `SimulationClock.Advance(float, float)`, and immutable `WaveSample`/`WaveFieldSnapshot` values.
 
-- [ ] **Step 1: Write failing validation and clock tests**
+- [x] **Step 1: Write failing validation and clock tests**
 
 ```csharp
 [Test]
@@ -239,13 +241,13 @@ public void ClockUsesWholePublicTicksAndReportsRemainder()
 
 Approved ranges are height `0.1...3.0 m`, period `2...20 s`, direction `-45...45 degrees`, tide `-1...3 m`, and group interval `1...60 s`.
 
-- [ ] **Step 2: Run the tests and verify failure**
+- [x] **Step 2: Run the tests and verify failure**
 
 Run: `./scripts/unity_test.sh editmode`
 
 Expected: compile failure because the core types do not exist.
 
-- [ ] **Step 3: Implement immutable values and deterministic clock**
+- [x] **Step 3: Implement immutable values and deterministic clock**
 
 Use a serializable value type with one validating constructor path:
 
@@ -279,13 +281,13 @@ public readonly struct WaveSimulationSettings
 
 `SimulationClock` accumulates scaled real time, emits only whole fixed ticks, caps catch-up at eight public ticks per frame, and leaves unconsumed time in its accumulator.
 
-- [ ] **Step 4: Run EditMode tests**
+- [x] **Step 4: Run EditMode tests**
 
 Run: `./scripts/unity_test.sh editmode`
 
 Expected: all core type tests pass.
 
-- [ ] **Step 5: Commit deterministic core types**
+- [x] **Step 5: Commit deterministic core types**
 
 ```bash
 git add Game/Assets/GnarShredder/WaveLab/Runtime/Core Game/Assets/GnarShredder/WaveLab/Tests/EditMode/CoreTypesTests.cs
@@ -304,7 +306,7 @@ git commit -m "feat: add deterministic wave simulation core"
 - Consumes: `WaveGridDescriptor`.
 - Produces: `BathymetryGenerator.Generate(BathymetryPresetKind, WaveGridDescriptor) -> BathymetryField`, whose `DepthAt(int x, int z)` is positive offshore and approaches the wet/dry threshold at shore.
 
-- [ ] **Step 1: Write failing bathymetry invariants**
+- [x] **Step 1: Write failing bathymetry invariants**
 
 ```csharp
 [Test]
@@ -329,25 +331,25 @@ public void BeachBreakHasSandbarAndTwoChannels()
 }
 ```
 
-- [ ] **Step 2: Verify tests fail**
+- [x] **Step 2: Verify tests fail**
 
 Run: `./scripts/unity_test.sh editmode`
 
 Expected: compile failure for missing bathymetry types.
 
-- [ ] **Step 3: Implement analytic presets**
+- [x] **Step 3: Implement analytic presets**
 
 Use normalized alongshore `x in [-1,1]` and cross-shore `z in [0,1]`. The base beach depth is `max(0.02, 7 * (1 - smoothstep(0.08, 0.98, z)))`. Beach Break subtracts a `1.2 m` Gaussian sandbar centered at `z=0.62`, narrows it around `x=0`, and adds deeper channels centered at `x=+-0.68`. Right Point shifts the shallow contour shoreward by `0.32 * smoothstep(-0.9, 0.8, x)`; Left Point calls the same formula with `-x`.
 
 Keep `BathymetryField` immutable by cloning input depth arrays in its constructor and exposing only indexed reads plus a `CopyDepths()` method for GPU upload.
 
-- [ ] **Step 4: Run bathymetry tests**
+- [x] **Step 4: Run bathymetry tests**
 
 Run: `./scripts/unity_test.sh editmode`
 
 Expected: mirror, positive-depth, beach-slope, sandbar, and channel tests pass.
 
-- [ ] **Step 5: Commit bathymetry presets**
+- [x] **Step 5: Commit bathymetry presets**
 
 ```bash
 git add Game/Assets/GnarShredder/WaveLab/Runtime/Bathymetry Game/Assets/GnarShredder/WaveLab/Tests/EditMode/BathymetryTests.cs
@@ -367,7 +369,7 @@ git commit -m "feat: add beach and point bathymetry presets"
 - Consumes: validated `WaveSimulationSettings`, offshore depth, alongshore world coordinate, simulation time.
 - Produces: `WaveMaker.Sample(float alongshore, double time) -> WaveBoundarySample` and `ConservationLedger.RelativeError(double domainVolume)`.
 
-- [ ] **Step 1: Write failing dispersion and forcing tests**
+- [x] **Step 1: Write failing dispersion and forcing tests**
 
 ```csharp
 [Test]
@@ -389,25 +391,25 @@ public void SameSeedAndTickProduceSameBoundary()
 }
 ```
 
-- [ ] **Step 2: Verify tests fail**
+- [x] **Step 2: Verify tests fail**
 
 Run: `./scripts/unity_test.sh editmode`
 
 Expected: compile failure for missing forcing types.
 
-- [ ] **Step 3: Implement the boundary model**
+- [x] **Step 3: Implement the boundary model**
 
 Solve `omega^2 = g k tanh(k depth)` with eight Newton iterations starting from `omega^2/g`. Use phase `k * sin(direction) * alongshore - omega * time`. Apply a raised-cosine group envelope that ramps over one wave period, remains at one until one period before `GroupInterval`, and ramps down during the final period. Return surface elevation `0.5 * height * envelope * cos(phase)` and normal velocity from linear wave theory.
 
 `ConservationLedger` records boundary inflow, sponge-layer outflow, shoreline outflow, and measured domain volume as doubles. Relative error is `abs(current - initial - inflow + outflow) / max(abs(inflow), initial, 1)`.
 
-- [ ] **Step 4: Run forcing tests**
+- [x] **Step 4: Run forcing tests**
 
 Run: `./scripts/unity_test.sh editmode`
 
 Expected: dispersion residual, amplitude, envelope continuity, direction phase, determinism, and ledger sign tests pass.
 
-- [ ] **Step 5: Commit wave forcing**
+- [x] **Step 5: Commit wave forcing**
 
 ```bash
 git add Game/Assets/GnarShredder/WaveLab/Runtime/Forcing Game/Assets/GnarShredder/WaveLab/Tests/EditMode/WaveMakerTests.cs
@@ -427,7 +429,7 @@ git commit -m "feat: add directional wave maker"
 - Consumes: `BathymetryField`, `WaveSimulationSettings`, `WaveMaker`, and one fixed public tick.
 - Produces: `GpuNearshoreSolver.Step()` and immutable `WaveFieldSnapshot` handles for depth, momentum, surface, breaker state, roller energy, and fault buffer.
 
-- [ ] **Step 1: Write failing PlayMode still-water and propagation tests**
+- [x] **Step 1: Write failing PlayMode still-water and propagation tests**
 
 ```csharp
 [UnityTest]
@@ -444,13 +446,13 @@ public IEnumerator StillWaterRemainsAtRestForSixHundredTicks()
 
 Add a second test that injects an `8 s`, `0.5 m` regular wave over constant `5 m` depth and asserts positive shoreward propagation without amplitude growth above `2%` before the sponge layer.
 
-- [ ] **Step 2: Verify PlayMode tests fail**
+- [x] **Step 2: Verify PlayMode tests fail**
 
 Run: `./scripts/unity_test.sh playmode`
 
 Expected: compile failure for missing GPU solver types.
 
-- [ ] **Step 3: Implement conservative base kernels**
+- [x] **Step 3: Implement conservative base kernels**
 
 Store `depth, momentumX, momentumZ, surfaceElevation` in `R32G32B32A32_SFloat` ping-pong textures and bathymetry in `R32_SFloat`. Use a finite-volume update of:
 
@@ -462,7 +464,7 @@ G(U) = [hv, huv, hv^2 + 0.5*g*h^2]
 
 Compute HLL fluxes in X and Z, include a well-balanced bed-slope source, clamp cells below `0.01 m` to dry with zero momentum, apply boundary forcing offshore, reflective side boundaries, and a 16-cell cosine sponge at the shoreward edge. Dispatch separate `FluxX`, `FluxZ`, `Update`, `Boundary`, and `FaultReduce` kernels to avoid cross-thread write hazards.
 
-- [ ] **Step 4: Add the weakly dispersive pre-break correction**
+- [x] **Step 4: Add the weakly dispersive pre-break correction**
 
 Implement the Peregrine-style correction
 
@@ -472,17 +474,17 @@ u_t - (d^2/3) grad(div(u_t)) = -g grad(eta) - (u dot grad)u
 
 with six Jacobi iterations over the acceleration field. Multiply the dispersive term by `1 - breakerMask` so active breakers use only the shock-capturing base update. Unit-test the correction by comparing measured phase speed at periods `4 s`, `8 s`, and `12 s` against `omega^2 = g k tanh(k d)` with less than `5%` error.
 
-- [ ] **Step 5: Add CFL substeps and fault preservation**
+- [x] **Step 5: Add CFL substeps and fault preservation**
 
 Before each public tick, reduce maximum `abs(u) + sqrt(g*h)` and select `ceil(maxSpeed * publicDt / (0.45 * minCellSize))` substeps, clamped to `1...16`. If more than 16 are required, or any kernel reports negative/non-finite depth or momentum, stop dispatching, set `SolverFault`, and keep the previous published snapshot.
 
-- [ ] **Step 6: Run solver tests**
+- [x] **Step 6: Run solver tests**
 
 Run: `./scripts/unity_test.sh playmode`
 
 Expected: still-water, constant-depth propagation, dispersion, wet/dry, sponge, fault, and deterministic-reset tests pass on Metal.
 
-- [ ] **Step 7: Commit the nearshore solver**
+- [x] **Step 7: Commit the nearshore solver**
 
 ```bash
 git add Game/Assets/GnarShredder/WaveLab/Runtime/Solver Game/Assets/GnarShredder/WaveLab/Tests/PlayMode/NearshoreSolverTests.cs
@@ -506,7 +508,7 @@ git commit -m "feat: add Metal nearshore wave solver"
 - Consumes: current depth, elevation, velocity, gradient, and previous breaker phase.
 - Produces: persistent `BreakerPhase`, breaker direction, roller energy, dissipation, and `breakerMask` for the solver's dispersive switch.
 
-- [ ] **Step 1: Write failing lifecycle tests**
+- [x] **Step 1: Write failing lifecycle tests**
 
 ```csharp
 [Test]
@@ -523,27 +525,27 @@ public void BreakerUsesHysteresisInsteadOfOneTickFlicker()
 
 Inputs are wave-height/depth ratio, front-face slope, and local Froude number. Onset requires ratio `>=0.78`, slope `>=0.35`, and Froude `>=0.95` for two ticks. Exit requires ratio `<0.55` and roller energy `<0.02` for twelve ticks.
 
-- [ ] **Step 2: Verify lifecycle tests fail**
+- [x] **Step 2: Verify lifecycle tests fail**
 
 Run: `./scripts/unity_test.sh editmode`
 
 Expected: compile failure for missing breaker types.
 
-- [ ] **Step 3: Implement CPU reference and GPU lifecycle**
+- [x] **Step 3: Implement CPU reference and GPU lifecycle**
 
 Implement states `None -> Onset -> Active -> Collapsing -> Bore -> Dissipated -> None`. Carry phase age and roller energy per cell. During Active and Collapsing, transfer the removed dispersive energy into roller energy. During Bore, advect roller energy with the flow and decay it exponentially with a `1.5 s` half-life. Use the same constants in `BreakerClassifier.cs` and `Breaker.compute` through a packed `BreakerParameters` constant buffer.
 
-- [ ] **Step 4: Add break-front continuity**
+- [x] **Step 4: Add break-front continuity**
 
 Apply one eight-neighbor dilation to Onset cells and require connection to an existing front or three adjacent onset candidates. The PlayMode test injects a shoaling wave over a plane beach and asserts one continuous front, ordered phase progression, shoreward roller transport, and monotonically decreasing total wave-plus-roller energy after breaking.
 
-- [ ] **Step 5: Run breaker tests**
+- [x] **Step 5: Run breaker tests**
 
 Run: `./scripts/unity_test.sh editmode && ./scripts/unity_test.sh playmode`
 
 Expected: lifecycle, hysteresis, front continuity, energy transfer, and dissipation tests pass.
 
-- [ ] **Step 6: Commit breaker physics**
+- [x] **Step 6: Commit breaker physics**
 
 ```bash
 git add Game/Assets/GnarShredder/WaveLab/Runtime/Breaking Game/Assets/GnarShredder/WaveLab/Tests

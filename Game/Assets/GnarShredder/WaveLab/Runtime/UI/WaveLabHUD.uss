@@ -1,0 +1,18 @@
+.wave-lab-panel {
+    min-width: 320px;
+    padding: 16px;
+    background-color: rgba(4, 18, 28, 0.92);
+    border-radius: 12px;
+}
+
+.wave-lab-title {
+    color: rgb(240, 250, 255);
+    font-size: 18px;
+    -unity-font-style: bold;
+}
+
+.wave-lab-subtitle {
+    margin-top: 4px;
+    color: rgb(150, 205, 220);
+    font-size: 13px;
+}

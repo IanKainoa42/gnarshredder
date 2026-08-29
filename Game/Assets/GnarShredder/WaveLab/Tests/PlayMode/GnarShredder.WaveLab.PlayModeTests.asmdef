@@ -1,0 +1,10 @@
+{
+  "name": "GnarShredder.WaveLab.PlayModeTests",
+  "rootNamespace": "GnarShredder.WaveLab.Tests",
+  "references": [
+    "GnarShredder.WaveLab.Runtime"
+  ],
+  "optionalUnityReferences": [
+    "TestAssemblies"
+  ]
+}

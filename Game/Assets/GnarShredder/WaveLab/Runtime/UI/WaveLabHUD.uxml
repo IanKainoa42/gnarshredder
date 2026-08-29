@@ -1,0 +1,7 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements">
+    <ui:VisualElement name="wave-lab-panel" class="wave-lab-panel">
+        <ui:Label text="GNARSHREDDER / WAVE LAB" class="wave-lab-title" />
+        <ui:Label text="Physics-first nearshore sandbox" class="wave-lab-subtitle" />
+        <ui:VisualElement name="wave-lab-controls" />
+    </ui:VisualElement>
+</ui:UXML>

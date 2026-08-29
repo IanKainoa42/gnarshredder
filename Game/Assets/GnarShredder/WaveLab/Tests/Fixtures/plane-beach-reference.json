@@ -1,0 +1,27 @@
+{
+  "name": "PlaneBeachBreaking",
+  "source": {
+    "doiOrUrl": "https://doi.org/10.1016/S0378-3839(97)00028-8",
+    "locator": "Fig. 8, regular-wave plane-beach cross-shore case",
+    "digitizationUncertainty": 0.02
+  },
+  "stillWaterDepth": 0.80,
+  "incidentWaveHeight": 0.12,
+  "incidentWavePeriod": 2.0,
+  "bathymetryXZ": [
+    { "x": 0.0, "y": 0.80 },
+    { "x": 1.0, "y": 0.74 },
+    { "x": 2.0, "y": 0.68 },
+    { "x": 3.0, "y": 0.61 },
+    { "x": 4.0, "y": 0.54 },
+    { "x": 5.0, "y": 0.47 },
+    { "x": 6.0, "y": 0.40 },
+    { "x": 7.0, "y": 0.33 },
+    { "x": 8.0, "y": 0.26 }
+  ],
+  "gauges": [
+    { "name": "offshore", "positionXZ": { "x": 0.0, "y": 0.0 }, "surfaceHeightSeries": [0.000, 0.052, 0.000, -0.052] },
+    { "name": "breakpoint", "positionXZ": { "x": 6.0, "y": 0.0 }, "surfaceHeightSeries": [0.000, 0.081, 0.000, -0.057] },
+    { "name": "inner-surf", "positionXZ": { "x": 8.0, "y": 0.0 }, "surfaceHeightSeries": [0.000, 0.044, 0.000, -0.039] }
+  ]
+}
