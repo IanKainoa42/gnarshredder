@@ -15,6 +15,7 @@ namespace GnarShredder.WaveLab
         private readonly ComputeShader _compute;
         private readonly GpuWaveState _state;
         private readonly GraphicsBuffer _boundaryBuffer;
+        private readonly BreakerSystem _breakerSystem;
         private readonly Vector2[] _boundarySamples;
         private readonly float[] _initialDepths;
         private readonly uint[] _faultReadback = new uint[4];
@@ -41,7 +42,9 @@ namespace GnarShredder.WaveLab
             WaveSimulationSettings settings,
             WaveMaker waveMaker,
             ComputeShader computeShader,
-            float publicDeltaTime)
+            float publicDeltaTime,
+            ComputeShader breakerShader = null,
+            BreakerParameters? breakerParameters = null)
         {
             if (bathymetry == null)
             {
@@ -80,6 +83,10 @@ namespace GnarShredder.WaveLab
             _boundaryBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, grid.Width, sizeof(float) * 2);
             _boundaryBuffer.name = "Wave Boundary Samples";
             _boundarySamples = new Vector2[grid.Width];
+            if (breakerShader != null)
+            {
+                _breakerSystem = new BreakerSystem(grid, _state, breakerShader, breakerParameters);
+            }
 
             _initializeKernel = _compute.FindKernel("Initialize");
             _boundaryKernel = _compute.FindKernel("Boundary");
@@ -103,6 +110,8 @@ namespace GnarShredder.WaveLab
         public SolverFault Fault { get; private set; }
 
         public WaveFieldSnapshot Snapshot => _state.Snapshot(Tick);
+
+        public bool HasBreakerSystem => _breakerSystem != null;
 
         public int LastSubstepCount { get; private set; }
 
@@ -160,6 +169,7 @@ namespace GnarShredder.WaveLab
                 DispatchBoundary(simulationTime);
                 DispatchFluxes();
                 DispatchUpdate(substepDeltaTime);
+                _breakerSystem?.Step(_state.Next, substepDeltaTime);
                 DispatchDispersion(substepDeltaTime);
                 DispatchSponge(substepDeltaTime);
                 _state.Swap();
@@ -183,6 +193,7 @@ namespace GnarShredder.WaveLab
             Fault = SolverFault.None;
             _state.SelectStateA();
             InitializeGpuState();
+            _breakerSystem?.Reset();
             _lastMaximumSpeed = Mathf.Sqrt(DispersionRelation.Gravity * _maximumStillDepth);
             Graphics.CopyTexture(_state.Current, _state.PublishedState);
         }

@@ -21,7 +21,13 @@ namespace GnarShredder.WaveLab
             AccelerationA = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Dispersion A");
             AccelerationB = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Dispersion B");
             BreakerState = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Breaker State");
+            BreakerHistory = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Breaker History");
+            BreakerStateScratch = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Breaker State Scratch");
+            BreakerHistoryScratch = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Breaker History Scratch");
+            BreakerCandidateA = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32_SFloat, "Breaker Candidate A");
+            BreakerCandidateB = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32_SFloat, "Breaker Candidate B");
             RollerEnergy = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32_SFloat, "Roller Energy");
+            RollerScratch = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32_SFloat, "Roller Scratch");
             CrestState = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Crest State");
             FaultBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, 4, sizeof(uint));
             FaultBuffer.name = "Wave Solver Fault";
@@ -53,7 +59,19 @@ namespace GnarShredder.WaveLab
 
         public RenderTexture BreakerState { get; }
 
+        public RenderTexture BreakerHistory { get; }
+
+        public RenderTexture BreakerStateScratch { get; }
+
+        public RenderTexture BreakerHistoryScratch { get; }
+
+        public RenderTexture BreakerCandidateA { get; }
+
+        public RenderTexture BreakerCandidateB { get; }
+
         public RenderTexture RollerEnergy { get; }
+
+        public RenderTexture RollerScratch { get; }
 
         public RenderTexture CrestState { get; }
 
@@ -93,7 +111,13 @@ namespace GnarShredder.WaveLab
             ReleaseTexture(AccelerationA);
             ReleaseTexture(AccelerationB);
             ReleaseTexture(BreakerState);
+            ReleaseTexture(BreakerHistory);
+            ReleaseTexture(BreakerStateScratch);
+            ReleaseTexture(BreakerHistoryScratch);
+            ReleaseTexture(BreakerCandidateA);
+            ReleaseTexture(BreakerCandidateB);
             ReleaseTexture(RollerEnergy);
+            ReleaseTexture(RollerScratch);
             ReleaseTexture(CrestState);
             FaultBuffer.Dispose();
         }

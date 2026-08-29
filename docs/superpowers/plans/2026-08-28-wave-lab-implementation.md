@@ -508,7 +508,7 @@ git commit -m "feat: add Metal nearshore wave solver"
 - Consumes: current depth, elevation, velocity, gradient, and previous breaker phase.
 - Produces: persistent `BreakerPhase`, breaker direction, roller energy, dissipation, and `breakerMask` for the solver's dispersive switch.
 
-- [ ] **Step 1: Write failing lifecycle tests**
+- [x] **Step 1: Write failing lifecycle tests**
 
 ```csharp
 [Test]
@@ -525,27 +525,27 @@ public void BreakerUsesHysteresisInsteadOfOneTickFlicker()
 
 Inputs are wave-height/depth ratio, front-face slope, and local Froude number. Onset requires ratio `>=0.78`, slope `>=0.35`, and Froude `>=0.95` for two ticks. Exit requires ratio `<0.55` and roller energy `<0.02` for twelve ticks.
 
-- [ ] **Step 2: Verify lifecycle tests fail**
+- [x] **Step 2: Verify lifecycle tests fail**
 
 Run: `./scripts/unity_test.sh editmode`
 
 Expected: compile failure for missing breaker types.
 
-- [ ] **Step 3: Implement CPU reference and GPU lifecycle**
+- [x] **Step 3: Implement CPU reference and GPU lifecycle**
 
 Implement states `None -> Onset -> Active -> Collapsing -> Bore -> Dissipated -> None`. Carry phase age and roller energy per cell. During Active and Collapsing, transfer the removed dispersive energy into roller energy. During Bore, advect roller energy with the flow and decay it exponentially with a `1.5 s` half-life. Use the same constants in `BreakerClassifier.cs` and `Breaker.compute` through a packed `BreakerParameters` constant buffer.
 
-- [ ] **Step 4: Add break-front continuity**
+- [x] **Step 4: Add break-front continuity**
 
 Apply one eight-neighbor dilation to Onset cells and require connection to an existing front or three adjacent onset candidates. The PlayMode test injects a shoaling wave over a plane beach and asserts one continuous front, ordered phase progression, shoreward roller transport, and monotonically decreasing total wave-plus-roller energy after breaking.
 
-- [ ] **Step 5: Run breaker tests**
+- [x] **Step 5: Run breaker tests**
 
 Run: `./scripts/unity_test.sh editmode && ./scripts/unity_test.sh playmode`
 
 Expected: lifecycle, hysteresis, front continuity, energy transfer, and dissipation tests pass.
 
-- [ ] **Step 6: Commit breaker physics**
+- [x] **Step 6: Commit breaker physics**
 
 ```bash
 git add Game/Assets/GnarShredder/WaveLab/Runtime/Breaking Game/Assets/GnarShredder/WaveLab/Tests

@@ -15,7 +15,7 @@ namespace GnarShredder.WaveLab
             Vector3 acceleration,
             float depth,
             Vector3 bathymetryNormal,
-            int breakerPhase,
+            BreakerPhase breakerPhase,
             Vector2 breakerDirection,
             float rollerEnergy,
             bool hasCrestSheet,
@@ -52,7 +52,7 @@ namespace GnarShredder.WaveLab
 
         public Vector3 BathymetryNormal { get; }
 
-        public int BreakerPhase { get; }
+        public BreakerPhase BreakerPhase { get; }
 
         public Vector2 BreakerDirection { get; }
 
@@ -71,7 +71,7 @@ namespace GnarShredder.WaveLab
             Vector3.zero,
             0f,
             Vector3.up,
-            0,
+            BreakerPhase.None,
             Vector2.zero,
             0f,
             false,

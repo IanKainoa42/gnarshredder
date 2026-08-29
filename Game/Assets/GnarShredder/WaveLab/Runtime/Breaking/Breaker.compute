@@ -1,0 +1,303 @@
+#pragma kernel Reset
+#pragma kernel Detect
+#pragma kernel Dilate
+#pragma kernel Advance
+
+Texture2D<float4> _Hydrodynamics;
+Texture2D<float> _Bathymetry;
+Texture2D<float> _CandidateRead;
+Texture2D<float4> _BreakerStateRead;
+Texture2D<float4> _BreakerHistoryRead;
+Texture2D<float> _RollerEnergyRead;
+
+RWTexture2D<float> _CandidateWrite;
+RWTexture2D<float4> _BreakerStateWrite;
+RWTexture2D<float4> _BreakerHistoryWrite;
+RWTexture2D<float> _RollerEnergyWrite;
+
+RWTexture2D<float4> _ResetBreakerState;
+RWTexture2D<float4> _ResetBreakerHistory;
+RWTexture2D<float4> _ResetBreakerStateScratch;
+RWTexture2D<float4> _ResetBreakerHistoryScratch;
+RWTexture2D<float> _ResetCandidateA;
+RWTexture2D<float> _ResetCandidateB;
+RWTexture2D<float> _ResetRollerEnergy;
+RWTexture2D<float> _ResetRollerScratch;
+
+int2 _GridSize;
+float2 _CellSize;
+float _DeltaTime;
+float4 _OnsetParameters;
+float4 _ExitParameters;
+float4 _TimingParameters;
+
+static const float GRAVITY = 9.80665;
+static const float DRY_DEPTH = 0.01;
+static const float PHASE_NONE = 0.0;
+static const float PHASE_ONSET = 1.0;
+static const float PHASE_ACTIVE = 2.0;
+static const float PHASE_COLLAPSING = 3.0;
+static const float PHASE_BORE = 4.0;
+static const float PHASE_DISSIPATED = 5.0;
+
+bool InGrid(uint2 id)
+{
+    return id.x < (uint)_GridSize.x && id.y < (uint)_GridSize.y;
+}
+
+int2 ClampCell(int2 cell)
+{
+    return clamp(cell, int2(0, 0), _GridSize - 1);
+}
+
+float BreakerMask(float phase)
+{
+    float mask = 0.0;
+    if (phase == PHASE_ONSET)
+    {
+        mask = 0.5;
+    }
+    else if (phase >= PHASE_ACTIVE && phase <= PHASE_BORE)
+    {
+        mask = 1.0;
+    }
+
+    return mask;
+}
+
+float3 BreakingMetrics(int2 cell, out float2 direction)
+{
+    float4 hydro = _Hydrodynamics[cell];
+    float depth = max(hydro.x, DRY_DEPTH);
+    float2 velocity = hydro.yz / depth;
+    direction = dot(velocity, velocity) > 1e-8 ? normalize(velocity) : float2(0.0, 1.0);
+
+    int2 left = ClampCell(cell + int2(-1, 0));
+    int2 right = ClampCell(cell + int2(1, 0));
+    int2 back = ClampCell(cell + int2(0, -1));
+    int2 front = ClampCell(cell + int2(0, 1));
+    float eta = hydro.w;
+    float slope = max(
+        max(abs(eta - _Hydrodynamics[left].w), abs(eta - _Hydrodynamics[right].w)) / _CellSize.x,
+        max(abs(eta - _Hydrodynamics[back].w), abs(eta - _Hydrodynamics[front].w)) / _CellSize.y);
+    float ratio = 2.0 * max(eta, 0.0) / depth;
+    float froude = length(velocity) / sqrt(GRAVITY * depth);
+    return float3(ratio, slope, froude);
+}
+
+[numthreads(8, 8, 1)]
+void Reset(uint3 dispatchThreadId : SV_DispatchThreadID)
+{
+    if (!InGrid(dispatchThreadId.xy))
+    {
+        return;
+    }
+
+    int2 cell = int2(dispatchThreadId.xy);
+    _ResetBreakerState[cell] = 0.0;
+    _ResetBreakerHistory[cell] = 0.0;
+    _ResetBreakerStateScratch[cell] = 0.0;
+    _ResetBreakerHistoryScratch[cell] = 0.0;
+    _ResetCandidateA[cell] = 0.0;
+    _ResetCandidateB[cell] = 0.0;
+    _ResetRollerEnergy[cell] = 0.0;
+    _ResetRollerScratch[cell] = 0.0;
+}
+
+[numthreads(8, 8, 1)]
+void Detect(uint3 dispatchThreadId : SV_DispatchThreadID)
+{
+    if (!InGrid(dispatchThreadId.xy))
+    {
+        return;
+    }
+
+    int2 cell = int2(dispatchThreadId.xy);
+    float2 direction;
+    float3 metrics = BreakingMetrics(cell, direction);
+    bool wet = _Bathymetry[cell] > DRY_DEPTH && _Hydrodynamics[cell].x > DRY_DEPTH;
+    bool candidate = wet &&
+        metrics.x >= _OnsetParameters.x &&
+        metrics.y >= _OnsetParameters.y &&
+        metrics.z >= _OnsetParameters.z;
+    _CandidateWrite[cell] = candidate ? 1.0 : 0.0;
+}
+
+[numthreads(8, 8, 1)]
+void Dilate(uint3 dispatchThreadId : SV_DispatchThreadID)
+{
+    if (!InGrid(dispatchThreadId.xy))
+    {
+        return;
+    }
+
+    int2 cell = int2(dispatchThreadId.xy);
+    if (_CandidateRead[cell] > 0.5)
+    {
+        _CandidateWrite[cell] = 1.0;
+        return;
+    }
+
+    uint candidateNeighbors = 0;
+    bool touchesExistingFront = false;
+    for (int z = -1; z <= 1; z++)
+    {
+        for (int x = -1; x <= 1; x++)
+        {
+            if (x == 0 && z == 0)
+            {
+                continue;
+            }
+
+            int2 neighbor = cell + int2(x, z);
+            if (neighbor.x < 0 || neighbor.y < 0 ||
+                neighbor.x >= _GridSize.x || neighbor.y >= _GridSize.y)
+            {
+                continue;
+            }
+
+            candidateNeighbors += _CandidateRead[neighbor] > 0.5 ? 1u : 0u;
+            float phase = _BreakerStateRead[neighbor].y;
+            touchesExistingFront = touchesExistingFront ||
+                (phase >= PHASE_ONSET && phase <= PHASE_BORE);
+        }
+    }
+
+    _CandidateWrite[cell] = (touchesExistingFront || candidateNeighbors >= 2u) ? 1.0 : 0.0;
+}
+
+[numthreads(8, 8, 1)]
+void Advance(uint3 dispatchThreadId : SV_DispatchThreadID)
+{
+    if (!InGrid(dispatchThreadId.xy))
+    {
+        return;
+    }
+
+    int2 cell = int2(dispatchThreadId.xy);
+    float4 hydro = _Hydrodynamics[cell];
+    float depth = max(hydro.x, DRY_DEPTH);
+    float2 velocity = hydro.yz / depth;
+    float2 backtrace = float2(cell) - velocity * _DeltaTime / _CellSize;
+    int2 sourceCell = ClampCell(int2(round(backtrace)));
+
+    float4 oldState = _BreakerStateRead[cell];
+    float4 oldHistory = _BreakerHistoryRead[cell];
+    float phase = round(oldState.y);
+    float age = oldHistory.x;
+    float onsetTicks = oldHistory.y;
+    float exitTicks = oldHistory.z;
+    float energy = max(0.0, _RollerEnergyRead[sourceCell]);
+
+    float2 measuredDirection;
+    float3 metrics = BreakingMetrics(cell, measuredDirection);
+    float2 direction = dot(velocity, velocity) > 1e-8 ? measuredDirection : oldState.zw;
+    if (dot(direction, direction) <= 1e-8)
+    {
+        direction = float2(0.0, 1.0);
+    }
+    else
+    {
+        direction = normalize(direction);
+    }
+
+    bool strong = _CandidateRead[cell] > 0.5;
+    bool weakExit = metrics.x < _ExitParameters.x;
+    float severity = saturate(
+        (max(0.0, metrics.x - _OnsetParameters.x) +
+         max(0.0, metrics.y - _OnsetParameters.y) +
+         max(0.0, metrics.z - _OnsetParameters.z)) / 3.0);
+
+    if (phase == PHASE_NONE)
+    {
+        if (strong)
+        {
+            phase = PHASE_ONSET;
+            age = 0.0;
+            onsetTicks = 1.0;
+            exitTicks = 0.0;
+        }
+        else
+        {
+            age = 0.0;
+            onsetTicks = 0.0;
+            exitTicks = 0.0;
+            energy = 0.0;
+        }
+    }
+    else if (phase == PHASE_ONSET)
+    {
+        onsetTicks = strong ? onsetTicks + 1.0 : onsetTicks;
+        exitTicks = !strong && weakExit ? exitTicks + 1.0 : 0.0;
+        if (onsetTicks >= _OnsetParameters.w)
+        {
+            phase = PHASE_ACTIVE;
+            age = 0.0;
+            onsetTicks = 0.0;
+            energy = max(energy, _ExitParameters.y);
+            exitTicks = 0.0;
+        }
+        else if (exitTicks >= _ExitParameters.z)
+        {
+            phase = PHASE_NONE;
+            age = 0.0;
+            onsetTicks = 0.0;
+            exitTicks = 0.0;
+            energy = 0.0;
+        }
+        else
+        {
+            age += _DeltaTime;
+        }
+    }
+    else if (phase == PHASE_ACTIVE)
+    {
+        age += _DeltaTime;
+        energy += severity * _TimingParameters.z * _DeltaTime;
+        if (age >= _TimingParameters.x)
+        {
+            phase = PHASE_COLLAPSING;
+            age = 0.0;
+        }
+    }
+    else if (phase == PHASE_COLLAPSING)
+    {
+        age += _DeltaTime;
+        energy += severity * _TimingParameters.w * _DeltaTime;
+        if (age >= _TimingParameters.y)
+        {
+            phase = PHASE_BORE;
+            age = 0.0;
+        }
+    }
+    else if (phase == PHASE_BORE)
+    {
+        age += _DeltaTime;
+        energy *= pow(0.5, _DeltaTime / _ExitParameters.w);
+        exitTicks = weakExit && energy < _ExitParameters.y ? exitTicks + 1.0 : 0.0;
+        if (exitTicks >= _ExitParameters.z)
+        {
+            phase = PHASE_DISSIPATED;
+            age = 0.0;
+            exitTicks = 0.0;
+        }
+    }
+    else
+    {
+        age += _DeltaTime;
+        energy *= pow(0.5, _DeltaTime / _ExitParameters.w);
+        exitTicks = weakExit ? exitTicks + 1.0 : 0.0;
+        if (exitTicks >= _ExitParameters.z)
+        {
+            phase = PHASE_NONE;
+            age = 0.0;
+            onsetTicks = 0.0;
+            exitTicks = 0.0;
+            energy = 0.0;
+        }
+    }
+
+    _BreakerStateWrite[cell] = float4(BreakerMask(phase), phase, direction);
+    _BreakerHistoryWrite[cell] = float4(age, onsetTicks, exitTicks, 0.0);
+    _RollerEnergyWrite[cell] = max(0.0, energy);
+}
