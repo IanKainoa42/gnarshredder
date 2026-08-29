@@ -19,6 +19,8 @@ namespace GnarShredder.WaveLab
         private BoardWaterSamples _samples;
         private SurfInputState _input;
         private bool _requestPending;
+        private bool _buoyancyActive;
+        private float _lastSurfaceHeight;
 
         public Rigidbody Body => _body;
         public SurfControlState State { get; private set; } = SurfControlState.Paddling;
@@ -32,6 +34,10 @@ namespace GnarShredder.WaveLab
         {
             _body = GetComponent<Rigidbody>();
             _tuning = SurfboardTuning.Default.Validated();
+            // Hold the board at the surface while the first asynchronous water
+            // query is in flight; otherwise gravity drops it through the pool
+            // before buoyancy has any samples to work with.
+            _body.useGravity = false;
             _waveLab ??= FindFirstObjectByType<WaveLabController>();
         }
 
@@ -46,6 +52,9 @@ namespace GnarShredder.WaveLab
             transform.SetPositionAndRotation(position, Quaternion.identity);
             _body.velocity = Vector3.zero;
             _body.angularVelocity = Vector3.zero;
+            _body.useGravity = false;
+            _buoyancyActive = false;
+            _lastSurfaceHeight = position.y - 0.1f;
             State = SurfControlState.Paddling;
             _requestPending = false;
         }
@@ -55,8 +64,28 @@ namespace GnarShredder.WaveLab
             RequestSamples();
             if (!_samples.IsFresh(Time.time, _tuning.MaximumSampleAge))
             {
+                var heldPosition = _body.position;
+                heldPosition.y = Mathf.Max(heldPosition.y, _lastSurfaceHeight - 0.12f);
+                _body.position = heldPosition;
+                if (_body.velocity.y < 0f)
+                {
+                    _body.velocity = new Vector3(_body.velocity.x, 0f, _body.velocity.z);
+                }
                 return;
             }
+
+            if (!_buoyancyActive)
+            {
+                _body.useGravity = true;
+                _buoyancyActive = true;
+            }
+
+            var surfaceTotal = 0f;
+            for (var index = 0; index < HullOffsets.Length; index++)
+            {
+                surfaceTotal += _samples[index].SurfaceHeight;
+            }
+            _lastSurfaceHeight = surfaceTotal / HullOffsets.Length;
 
             for (var index = 0; index < HullOffsets.Length; index++)
             {

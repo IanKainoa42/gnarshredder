@@ -102,8 +102,18 @@ namespace GnarShredder.WaveLab
             var paddleRect = new Rect(12f, y, 112f, 56f);
             var sprintRect = new Rect(132f, y, 112f, 56f);
             var popRect = new Rect(252f, y, 136f, 56f);
-            var mouse = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
-            var holding = Input.GetMouseButton(0);
+            // Event.current is available for both mouse and iPad touch in the
+            // IMGUI pass and avoids calling the legacy Input API when the
+            // project is configured for the new Input System.
+            var currentEvent = Event.current;
+            var mouse = currentEvent == null
+                ? Vector2.zero
+                : new Vector2(currentEvent.mousePosition.x, currentEvent.mousePosition.y);
+            var holding = currentEvent != null &&
+                          (currentEvent.type == EventType.MouseDown ||
+                           currentEvent.type == EventType.MouseDrag ||
+                           currentEvent.type == EventType.TouchDown ||
+                           currentEvent.type == EventType.TouchMove);
             var paddle = holding && paddleRect.Contains(mouse);
             var sprint = holding && sprintRect.Contains(mouse);
             var pop = holding && popRect.Contains(mouse);
