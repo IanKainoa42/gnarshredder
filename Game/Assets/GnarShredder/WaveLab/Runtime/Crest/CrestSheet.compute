@@ -1,0 +1,15 @@
+#pragma kernel ClearImpacts
+
+RWTexture2D<float4> _Impact;
+int2 _GridSize;
+
+[numthreads(8, 8, 1)]
+void ClearImpacts(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_GridSize.x || id.y >= (uint)_GridSize.y)
+    {
+        return;
+    }
+
+    _Impact[id.xy] = 0.0;
+}
