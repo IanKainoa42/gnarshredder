@@ -32,6 +32,7 @@ namespace GnarShredder.WaveLab
         private SimulationClock _clock;
         private bool _stepRequested;
         private bool _initialized;
+        private SurfboardController _surfboard;
 
         public WaveLabController()
         {
@@ -67,6 +68,13 @@ namespace GnarShredder.WaveLab
         public bool IsPaused { get; private set; }
 
         public bool IsReady => _initialized && _solver != null;
+
+        public SurfboardController Surfboard => _surfboard;
+
+        public WaterQueryService CreateWaterQueryService()
+        {
+            return IsReady ? new WaterQueryService(Grid, _solver.Snapshot) : null;
+        }
 
         public void Awake()
         {
@@ -274,6 +282,7 @@ namespace GnarShredder.WaveLab
             IsPaused = false;
             _stepRequested = false;
             _initialized = true;
+            EnsureSurfboard();
         }
 
         private bool AdvanceSolverTick()
@@ -328,6 +337,28 @@ namespace GnarShredder.WaveLab
             _solver = null;
             _clock = null;
             _initialized = false;
+        }
+
+        private void EnsureSurfboard()
+        {
+            if (_surfboard == null)
+            {
+                var boardObject = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                boardObject.name = "Surfboard";
+                boardObject.transform.localScale = new Vector3(0.45f, 0.12f, 1.8f);
+                var boardRenderer = boardObject.GetComponent<Renderer>();
+                if (boardRenderer != null)
+                {
+                    boardRenderer.material.color = new Color(0.96f, 0.8f, 0.2f);
+                }
+                var body = boardObject.AddComponent<Rigidbody>();
+                body.mass = SurfboardTuning.Default.Validated().Mass;
+                body.interpolation = RigidbodyInterpolation.Interpolate;
+                body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+                _surfboard = boardObject.AddComponent<SurfboardController>();
+                _surfboard.Setup(this);
+            }
+            _surfboard.ResetTo(new Vector3(0f, 1.4f, -12f));
         }
     }
 }

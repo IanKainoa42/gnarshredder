@@ -45,7 +45,7 @@ namespace GnarShredder.WaveLab
 
             AsyncGPUReadback.Request(_snapshot.Hydrodynamics, 0, request =>
             {
-                if (request.hasError)
+                if (request.hasError || !_snapshot.IsValid)
                 {
                     FillInvalid(samples);
                     callback(samples);
@@ -55,7 +55,7 @@ namespace GnarShredder.WaveLab
                 var hydrodynamics = request.GetData<Vector4>().ToArray();
                 AsyncGPUReadback.Request(_snapshot.Bathymetry, 0, bathymetryRequest =>
                 {
-                    if (bathymetryRequest.hasError)
+                    if (bathymetryRequest.hasError || !_snapshot.IsValid || _snapshot.BreakerState == null)
                     {
                         FillInvalid(samples);
                         callback(samples);
@@ -65,7 +65,7 @@ namespace GnarShredder.WaveLab
                     var bathymetry = bathymetryRequest.GetData<float>().ToArray();
                     AsyncGPUReadback.Request(_snapshot.BreakerState, 0, breakerRequest =>
                     {
-                        if (breakerRequest.hasError)
+                        if (breakerRequest.hasError || !_snapshot.IsValid || _snapshot.RollerEnergy == null)
                         {
                             FillInvalid(samples);
                             callback(samples);

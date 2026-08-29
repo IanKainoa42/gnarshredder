@@ -8,12 +8,14 @@ namespace GnarShredder.WaveLab
         private static readonly string[] ApprovedControlNames =
         {
             "Preset", "Swell Height", "Swell Period", "Direction", "Tide",
-            "Group Interval", "Pause", "Step", "Speed", "Reset", "Replay"
+            "Group Interval", "Pause", "Step", "Speed", "Reset", "Replay", "Paddle", "Sprint", "Pop to Feet"
         };
 
         private GUIStyle _panelStyle;
         private GUIStyle _buttonStyle;
         private GUIStyle _labelStyle;
+        private Vector2 _traceOrigin;
+        private bool _tracing;
 
         public IReadOnlyList<string> ControlNames => ApprovedControlNames;
 
@@ -84,6 +86,46 @@ namespace GnarShredder.WaveLab
             {
                 controller.SetSpeed(speed);
             }
+
+            DrawSurfControls(controller);
+        }
+
+        private void DrawSurfControls(WaveLabController controller)
+        {
+            var board = controller.Surfboard;
+            if (board == null)
+            {
+                return;
+            }
+
+            var y = Screen.height - 76f;
+            var paddleRect = new Rect(12f, y, 112f, 56f);
+            var sprintRect = new Rect(132f, y, 112f, 56f);
+            var popRect = new Rect(252f, y, 136f, 56f);
+            var mouse = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
+            var holding = Input.GetMouseButton(0);
+            var paddle = holding && paddleRect.Contains(mouse);
+            var sprint = holding && sprintRect.Contains(mouse);
+            var pop = holding && popRect.Contains(mouse);
+            GUI.Box(paddleRect, "Paddle", _buttonStyle);
+            GUI.Box(sprintRect, "Sprint", _buttonStyle);
+            GUI.Box(popRect, "Pop to Feet", _buttonStyle);
+
+            var trace = Vector2.zero;
+            if (holding && !paddle && !sprint && !pop)
+            {
+                if (!_tracing)
+                {
+                    _traceOrigin = mouse;
+                    _tracing = true;
+                }
+                trace = (mouse - _traceOrigin) / 80f;
+            }
+            else if (!holding)
+            {
+                _tracing = false;
+            }
+            board.SetControlInput(paddle, sprint, pop, trace);
         }
 
         private static float DrawSlider(
