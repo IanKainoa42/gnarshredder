@@ -60,5 +60,26 @@ namespace GnarShredder.WaveLab.Tests
                 () => new WaveGridDescriptor(1, 9, new Vector2(40f, 80f)),
                 Throws.InstanceOf<System.ArgumentException>());
         }
+
+        [Test]
+        public void OverviewCameraLooksOffshoreTowardIncomingWaveFaces()
+        {
+            var cameraObject = new GameObject("Overview Camera Test");
+            try
+            {
+                var camera = cameraObject.AddComponent<Camera>();
+                var rig = cameraObject.AddComponent<WaveLabCamera>();
+                rig.Bind(camera);
+
+                rig.SetView(WaveLabCamera.ViewMode.Overview);
+
+                Assert.That(cameraObject.transform.position.z, Is.GreaterThan(0f));
+                Assert.That(cameraObject.transform.forward.z, Is.LessThan(0f));
+            }
+            finally
+            {
+                Object.DestroyImmediate(cameraObject);
+            }
+        }
     }
 }

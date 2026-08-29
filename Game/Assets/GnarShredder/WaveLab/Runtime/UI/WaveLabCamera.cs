@@ -59,7 +59,7 @@ namespace GnarShredder.WaveLab
                 ViewMode.Side => new Vector3(-22f, 5.5f, 8f),
                 ViewMode.Overhead => new Vector3(0f, 28f, 8f),
                 ViewMode.FollowCrest => new Vector3(0f, 3.2f, -12f),
-                _ => new Vector3(0f, 18f, -28f)
+                _ => new Vector3(0f, 18f, 44f)
             };
             var target = view == ViewMode.Overhead ? new Vector3(0f, 0f, 8f) : lookAt;
             transform.SetPositionAndRotation(position, Quaternion.LookRotation(target - position, Vector3.up));
