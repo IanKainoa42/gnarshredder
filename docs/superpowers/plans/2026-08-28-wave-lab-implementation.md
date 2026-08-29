@@ -564,7 +564,7 @@ git commit -m "feat: add persistent breaking wave lifecycle"
 - Consumes: Active/Collapsing breaker-front cells, surface position, normal, velocity, roller energy.
 - Produces: bounded crest vertices carrying position, velocity, volume, age, active flag, and impact transfer back to the roller field.
 
-- [ ] **Step 1: Write the failing crest-capacity test**
+- [x] **Step 1: Write the failing crest-capacity test**
 
 ```csharp
 [UnityTest]
@@ -579,25 +579,25 @@ public IEnumerator CrestBuffersStayBoundedAndReturnMomentumOnImpact()
 }
 ```
 
-- [ ] **Step 2: Verify the test fails**
+- [x] **Step 2: Verify the test fails**
 
 Run: `./scripts/unity_test.sh playmode`
 
 Expected: compile failure for missing crest-sheet types.
 
-- [ ] **Step 3: Implement crest emission and advection**
+- [x] **Step 3: Implement crest emission and advection**
 
 Allocate a fixed `131072`-vertex structured buffer plus append/consume free lists. Emit one strip segment per active breaker-front cell when front slope exceeds `0.45`. Initial velocity is local surface velocity plus `0.6 * sqrt(g*depth)` along the breaker direction and `0.25 * sqrt(g*depth)` upward. Advect with gravity and sampled water velocity drag.
 
-- [ ] **Step 4: Implement collision and absorption**
+- [x] **Step 4: Implement collision and absorption**
 
 When a vertex crosses the base surface, accumulate its volume and horizontal momentum into an impact texture, deactivate it, and return its index to the free list. `BreakerSystem` consumes that impact texture on the next tick and adds the values to bore depth, momentum, and roller energy. Vertices older than `2.5 s` are absorbed at their projected surface position.
 
-- [ ] **Step 5: Render procedurally without CPU mesh rebuilds**
+- [x] **Step 5: Render procedurally without CPU mesh rebuilds**
 
 Use `Graphics.DrawProceduralIndirect` with the active count buffer. The shader draws connected ribbon triangles, shades them with the same water colors, and uses roller energy for opacity and foam. Renderer code does not modify crest physics buffers.
 
-- [ ] **Step 6: Run crest tests and commit**
+- [x] **Step 6: Run crest tests and commit**
 
 Run: `./scripts/unity_test.sh playmode`
 
@@ -620,7 +620,7 @@ git commit -m "feat: add overturning crest sheets"
 - Consumes: immutable `WaveFieldSnapshot`.
 - Produces: `WaterQueryService.RequestSamples(IReadOnlyList<Vector2>, Action<IReadOnlyList<WaveSample>>)` and a renderer that samples the same completed solver textures.
 
-- [ ] **Step 1: Write the failing query isolation test**
+- [x] **Step 1: Write the failing query isolation test**
 
 ```csharp
 [UnityTest]
@@ -635,21 +635,21 @@ public IEnumerator QueryReturnsSolverNormalAndBreakingState()
 }
 ```
 
-- [ ] **Step 2: Verify the query test fails**
+- [x] **Step 2: Verify the query test fails**
 
 Run: `./scripts/unity_test.sh playmode`
 
 Expected: compile failure for missing query and renderer types.
 
-- [ ] **Step 3: Implement physics-only sampling**
+- [x] **Step 3: Implement physics-only sampling**
 
 Dispatch a small query compute kernel against solver state textures and return results with `AsyncGPUReadback`. Each `WaveSample` contains height, surface normal, horizontal and vertical velocity, acceleration, depth, bathymetry normal, breaker phase/direction, roller energy, and crest occupancy/velocity. Reject positions outside the domain with `IsValid=false`; never clamp them to a misleading shoreline sample.
 
-- [ ] **Step 4: Implement tiled GPU displacement rendering**
+- [x] **Step 4: Implement tiled GPU displacement rendering**
 
 Create one static `256 x 256` grid mesh split into camera-centered tiles. The vertex shader converts each vertex to simulation UV, samples surface height, and displaces vertically. Normals come from neighboring solver samples. Foam color comes from roller energy and crest impact; it does not alter geometry or query output.
 
-- [ ] **Step 5: Run query/render smoke tests and commit**
+- [x] **Step 5: Run query/render smoke tests and commit**
 
 Run: `./scripts/unity_test.sh playmode`
 
@@ -678,7 +678,7 @@ git commit -m "feat: expose and render wave simulation state"
 - Consumes: all runtime systems from Tasks 2-8.
 - Produces: the playable Wave Lab scene with preset, swell, tide, timing, camera, overlay, reset, and replay controls.
 
-- [ ] **Step 1: Write the failing scene smoke test**
+- [x] **Step 1: Write the failing scene smoke test**
 
 ```csharp
 [UnityTest]
@@ -694,25 +694,25 @@ public IEnumerator WaveLabSceneExposesEveryApprovedControl()
 }
 ```
 
-- [ ] **Step 2: Verify the smoke test fails**
+- [x] **Step 2: Verify the smoke test fails**
 
 Run: `./scripts/unity_test.sh playmode`
 
 Expected: scene load or missing-type failure.
 
-- [ ] **Step 3: Implement scene composition and controls**
+- [x] **Step 3: Implement scene composition and controls**
 
 `WaveLabSceneBuilder.Build()` creates the camera, directional light, water renderer, solver controller, diagnostics, and UI document, then saves `WaveLab.unity`. Every parameter change validates settings and performs a deterministic reset. Pause stops public ticks; Step advances exactly one; speed changes real-time accumulation but not the public tick duration.
 
-- [ ] **Step 4: Add camera and diagnostics views**
+- [x] **Step 4: Add camera and diagnostics views**
 
 Implement Overview, Shoreline, Side, Overhead, and Follow Crest views. Diagnostic toggles display bathymetry contours, surface grid, velocity vectors, breaker fronts, crest vertices, roller heatmap, volume error, public tick, substep count, frame time, memory, and current `SolverFault`.
 
-- [ ] **Step 5: Make UI touch-safe**
+- [x] **Step 5: Make UI touch-safe**
 
 Use minimum `48 pt` controls, a collapsible right-side panel on Mac, and a bottom sheet occupying at most `40%` of portrait iPhone height. The water view remains visible while adjusting parameters. Pointer capture belongs to sliders only while dragged.
 
-- [ ] **Step 6: Run scene tests and commit**
+- [x] **Step 6: Run scene tests and commit**
 
 Run: `./scripts/unity_test.sh playmode`
 
@@ -740,7 +740,7 @@ git commit -m "feat: assemble interactive Wave Lab"
 - Consumes: the completed Wave Lab scene and metric stream.
 - Produces: deterministic XML/JSON regression results, a launchable macOS application, and an iOS Xcode project built with Xcode 26.6.
 
-- [ ] **Step 1: Write the failing regression inventory test**
+- [x] **Step 1: Write the failing regression inventory test**
 
 ```csharp
 [Test]
@@ -754,25 +754,25 @@ public void RegressionCatalogContainsAllRequiredScenarios()
 }
 ```
 
-- [ ] **Step 2: Verify the inventory test fails**
+- [x] **Step 2: Verify the inventory test fails**
 
 Run: `./scripts/unity_test.sh editmode`
 
 Expected: compile failure for missing `WaveRegressionRunner`.
 
-- [ ] **Step 3: Commit the two external reference cases**
+- [x] **Step 3: Commit the two external reference cases**
 
 Create fixture JSON with SI-unit bathymetry coordinates, still-water depth, incident height/period, measured gauge positions, measured surface-height series or published summary values, source DOI, source figure/table identifier, and digitization uncertainty. Transcribe the regular plane-slope and submerged-bar experimental cases reported by Madsen, Sørensen, and Schäffer (1997), DOI `10.1016/S0378-3839(97)00028-8`; do not derive expected values from this game's solver. A second person or a separate pass must compare every transcribed axis value and unit against the paper before the fixtures are accepted. `RegressionScenario.Load(TextAsset)` rejects a fixture unless every numeric value is finite, bathymetry coordinates are monotonically ordered, each gauge contains samples, the source locator names the exact figure or table, and digitization uncertainty is positive.
 
 The fixed JSON fields are `name`, `source.doiOrUrl`, `source.locator`, `source.digitizationUncertainty`, `stillWaterDepth`, `incidentWaveHeight`, `incidentWavePeriod`, `bathymetryXZ`, and `gauges`. The fixture-loader test includes malformed cases for zero period, empty bathymetry, empty gauges, descending coordinates, non-finite samples, and missing source locator.
 
-- [ ] **Step 4: Implement metric gates and failure artifacts**
+- [x] **Step 4: Implement metric gates and failure artifacts**
 
 Each scenario writes seed, settings, grid, tick count, volume ledger, maximum/mean surface height, break onset coordinates, peel speed, wave-height decay, substep maximum, faults, frame timings, and memory samples. Fail runs with non-finite values, unhandled negative depth, one-tick breaker flicker, orphaned crest vertices, more than `0.5%` volume error, more than `5%` point-mirror difference, or more than `10%` error against committed plane-beach/shelf fixtures.
 
 On failure, write `TestResults/WaveFailures/<scenario>-<seed>-<tick>.json` containing the full metric record and `TestResults/WaveFailures/<scenario>-<seed>-<tick>.png` containing the diagnostic camera capture. The JSON records the first failing cell, solver fault code, public tick, internal substep, settings, grid, and preset.
 
-- [ ] **Step 5: Add deterministic editor build entry points**
+- [x] **Step 5: Add deterministic editor build entry points**
 
 `WaveLabBuild.BuildMac()` builds `Builds/macOS/GnarShredder Wave Lab.app` for Apple silicon. `WaveLabBuild.BuildIOS()` builds `Builds/iOS` with bundle identifier `com.ianrichardson.gnarshredder`, IL2CPP, ARM64, Metal, and automatic signing left to the checked-in Xcode project settings.
 
@@ -789,7 +789,7 @@ unity_bin=/Applications/Unity/Hub/Editor/6000.3.22f1/Unity.app/Contents/MacOS/Un
 
 The iOS wrapper changes only the executed method to `BuildIOS` and log filename.
 
-- [ ] **Step 6: Run the complete automated gate**
+- [x] **Step 6: Run the complete automated gate**
 
 Run:
 
@@ -810,7 +810,7 @@ Expected: zero Unity test failures, a launchable Mac app, and a successful unsig
 
 Install and launch the iOS build on the available recent iPhone or iPad. Run a ten-minute Repeated Groups soak with diagnostics capture. Accept only if at least `95%` of frames meet `16.7 ms`, the public clock loses no accumulated time, memory plateaus, thermal state does not become critical, and no solver fault occurs. Capture slow-motion Beach Break and Right Point runs showing shoaling, progressive onset, peel, forward lip motion, whitewater transport, dissipation, and reformation.
 
-- [ ] **Step 8: Commit verified build and regression tooling**
+- [x] **Step 8: Commit verified build and regression tooling**
 
 ```bash
 git add Game/Assets/GnarShredder/WaveLab scripts README.md
