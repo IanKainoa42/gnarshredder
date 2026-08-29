@@ -33,7 +33,7 @@
 - Produces: `SurfControlState.Advance(bool paddleHeld, bool popHeld)`, `SurfInputState.Create(bool paddleHeld, bool sprintHeld, bool popHeld, Vector2 trace)`, and `SurfboardTuning.Validated()`.
 - Consumed by: `SurfboardController` in Task 3.
 
-- [ ] **Step 1: Write failing controls tests**
+- [x] **Step 1: Write failing controls tests**
 
 ```csharp
 [Test]
@@ -53,13 +53,13 @@ public void SprintIsIgnoredWithoutPaddling()
 }
 ```
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
 Run: `./scripts/unity_test.sh editmode`
 
 Expected: compilation failure because the new rider contracts are absent.
 
-- [ ] **Step 3: Implement the smallest contracts**
+- [x] **Step 3: Implement the smallest contracts**
 
 ```csharp
 public enum SurfControlState { Paddling, Popping, Standing, Recovering }
@@ -74,13 +74,13 @@ public static SurfControlState Advance(this SurfControlState state, bool paddleH
 
 Clamp trace magnitude to 1, make paddle multiplier zero without Paddle, and clamp all tuning values to finite positive ranges.
 
-- [ ] **Step 4: Run GREEN**
+- [x] **Step 4: Run GREEN**
 
 Run: `./scripts/unity_test.sh editmode`
 
 Expected: all EditMode tests pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add Game/Assets/GnarShredder/WaveLab/Runtime/Surfing Game/Assets/GnarShredder/WaveLab/Tests/EditMode/SurfControlStateTests.cs
@@ -289,4 +289,3 @@ Expected: a board floats on sampled water, responds to the three hold controls a
 git add docs/superpowers/specs/2026-08-29-first-playable-surfing-design.md
 git commit -m "docs: record playable surf verification"
 ```
-
