@@ -21,4 +21,26 @@ PlayMode tests use the same wrapper:
 ./scripts/unity_test.sh playmode
 ```
 
+Build the standalone Apple Silicon app or the iOS Xcode project with the pinned
+Unity editor:
+
+```bash
+./scripts/build_mac.sh
+./scripts/build_ios.sh
+DEVELOPER_DIR=/Applications/Xcode-26.6.0.app/Contents/Developer \
+  xcodebuild -project Builds/iOS/Unity-iPhone.xcodeproj \
+  -scheme Unity-iPhone -configuration Release \
+  -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+```
+
+The regression catalog covers still water, shoaling, plane-beach and submerged-
+shelf breaking, oblique point refraction, symmetry, repeated groups, parameter
+extremes, and forced faults. The two committed reference fixtures identify the
+source paper and the exact figure locator; their gauge series are kept separate
+from solver-generated expectations so later validation can compare them without
+silently calibrating to this implementation. The physical model reference is
+Madsen, Sørensen, and Schäffer, *Surf zone dynamics simulated by a Boussinesq
+type model. Part I* (Coastal Engineering 32, 255–287, 1997),
+[doi:10.1016/S0378-3839(97)00028-8](https://doi.org/10.1016/S0378-3839(97)00028-8).
+
 The approved design and implementation plan live under `docs/superpowers/`.
