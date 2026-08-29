@@ -28,6 +28,7 @@ namespace GnarShredder.WaveLab
         private GpuNearshoreSolver _solver;
         private WaterSurfaceRenderer _renderer;
         private Material _runtimeMaterial;
+        private GameObject _surfaceObject;
         private SimulationClock _clock;
         private bool _stepRequested;
         private bool _initialized;
@@ -261,6 +262,12 @@ namespace GnarShredder.WaveLab
                     ? new Material(shader)
                     : new Material(waterSurfaceMaterial);
                 _renderer = new WaterSurfaceRenderer(Grid, _runtimeMaterial);
+                _surfaceObject = new GameObject("Water Surface");
+                _surfaceObject.transform.SetParent(transform, false);
+                var filter = _surfaceObject.AddComponent<MeshFilter>();
+                filter.sharedMesh = _renderer.Mesh;
+                var surfaceRenderer = _surfaceObject.AddComponent<MeshRenderer>();
+                surfaceRenderer.sharedMaterial = _runtimeMaterial;
             }
 
             Metrics.Reset();
@@ -292,6 +299,18 @@ namespace GnarShredder.WaveLab
         {
             _renderer?.Dispose();
             _renderer = null;
+            if (_surfaceObject != null)
+            {
+                if (Application.isPlaying)
+                {
+                    Destroy(_surfaceObject);
+                }
+                else
+                {
+                    DestroyImmediate(_surfaceObject);
+                }
+                _surfaceObject = null;
+            }
             if (_runtimeMaterial != null)
             {
                 if (Application.isPlaying)
