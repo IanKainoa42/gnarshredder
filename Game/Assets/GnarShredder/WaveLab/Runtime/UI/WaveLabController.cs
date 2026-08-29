@@ -359,6 +359,7 @@ namespace GnarShredder.WaveLab
                 _surfboard.Setup(this);
             }
             _surfboard.ResetTo(new Vector3(0f, 1.4f, -12f));
+            CameraRig?.SetFollowTarget(_surfboard.transform);
         }
     }
 }

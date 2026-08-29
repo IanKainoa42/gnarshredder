@@ -81,5 +81,31 @@ namespace GnarShredder.WaveLab.Tests
                 Object.DestroyImmediate(cameraObject);
             }
         }
+
+        [Test]
+        public void FollowCameraStaysBehindAndAboveBoard()
+        {
+            var cameraObject = new GameObject("Follow Camera Test");
+            var boardObject = new GameObject("Board Target");
+            try
+            {
+                boardObject.transform.position = new Vector3(3f, 1f, -5f);
+                var camera = cameraObject.AddComponent<Camera>();
+                var rig = cameraObject.AddComponent<WaveLabCamera>();
+                rig.Bind(camera);
+                rig.SetFollowTarget(boardObject.transform);
+                rig.LateUpdate();
+
+                Assert.That(cameraObject.transform.position.x, Is.EqualTo(3f).Within(1e-5f));
+                Assert.That(cameraObject.transform.position.y, Is.EqualTo(3.5f).Within(1e-5f));
+                Assert.That(cameraObject.transform.position.z, Is.EqualTo(-10f).Within(1e-5f));
+                Assert.That(cameraObject.transform.forward.z, Is.GreaterThan(0f));
+            }
+            finally
+            {
+                Object.DestroyImmediate(cameraObject);
+                Object.DestroyImmediate(boardObject);
+            }
+        }
     }
 }

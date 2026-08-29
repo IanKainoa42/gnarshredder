@@ -16,6 +16,7 @@ namespace GnarShredder.WaveLab
         [SerializeField] private Camera targetCamera;
         [SerializeField] private ViewMode view = ViewMode.Overview;
         [SerializeField] private Vector3 lookAt = new Vector3(0f, 0f, 8f);
+        [SerializeField] private Transform followTarget;
 
         public Camera Camera => targetCamera;
 
@@ -46,10 +47,25 @@ namespace GnarShredder.WaveLab
             ApplyView();
         }
 
+        public void SetFollowTarget(Transform target)
+        {
+            followTarget = target;
+            ApplyView();
+        }
+
         private void ApplyView()
         {
             if (targetCamera == null)
             {
+                return;
+            }
+
+            if (followTarget != null)
+            {
+                var targetPosition = followTarget.position;
+                var followPosition = targetPosition - followTarget.forward * 5f + Vector3.up * 2.5f;
+                var focus = targetPosition + followTarget.forward * 3f + Vector3.up * 0.75f;
+                transform.SetPositionAndRotation(followPosition, Quaternion.LookRotation(focus - followPosition, Vector3.up));
                 return;
             }
 
