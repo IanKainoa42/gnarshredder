@@ -23,18 +23,28 @@ namespace GnarShredder.WaveLab
         /// travel direction — paddling out fast must never pop the rider up.</param>
         /// <param name="sitting">Sit input wins over everything: the surfer chose
         /// to sit, so no speed may stand them up until they release it.</param>
-        /// <param name="paddling">You can't stand mid-stroke: active paddle input
-        /// holds the rider prone, so the last strokes down the face happen on the
-        /// belly and the pop-up lands when the paddle is released.</param>
+        /// <param name="paddling">You can't stand mid-stroke, so an active
+        /// paddle blocks the pop-up and easing off is what lands it. It only
+        /// blocks the *transition*: a rider already on their feet who digs a
+        /// stroke to hold their line stays up.</param>
+        /// <param name="standing">The pose from the previous tick, which is
+        /// what makes the paddle gate one-way. Without it the solver has no
+        /// memory, and every stroke taken mid-ride would flatten the rider
+        /// back onto the deck.</param>
         public static RiderPose Select(
-            float speed, float steerMagnitude, bool ridingWave, bool sitting = false, bool paddling = false)
+            float speed,
+            float steerMagnitude,
+            bool ridingWave,
+            bool sitting = false,
+            bool paddling = false,
+            bool standing = false)
         {
             if (sitting)
             {
                 return RiderPose.Sitting;
             }
 
-            if (paddling || !ridingWave || speed < PopUpSpeed)
+            if ((paddling && !standing) || !ridingWave || speed < PopUpSpeed)
             {
                 return RiderPose.Prone;
             }

@@ -2,6 +2,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.EnhancedTouch;
 using Touch = UnityEngine.InputSystem.EnhancedTouch.Touch;
+using TouchPhase = UnityEngine.InputSystem.TouchPhase;
 
 namespace GnarShredder.WaveLab
 {
@@ -16,64 +17,86 @@ namespace GnarShredder.WaveLab
     /// input takes over from <see cref="AutoSurfer"/>; the HUD "Control"
     /// button hands back.
     ///
-    /// Surfing is a timing problem, not a button-mashing one, so the player
-    /// only makes the decisions that have a right moment: which way to point,
-    /// when to sit, and when to stop paddling. Stroke rate and the sprint for
-    /// an approaching set are handled by <see cref="SurfAssist"/>. That leaves
-    /// three touch controls — steer left, steer right, and one pose button
-    /// (hold to sit, tap to release the paddle and let the pop-up happen).
+    /// Touch is a single thumbstick plus a sit button. Push the stick forward
+    /// and you paddle; push it sideways and you lean; a diagonal does both,
+    /// which is what paddling actually is. Ease off and the stroke stops,
+    /// which is the moment <see cref="RiderPoseSolver"/> stands the rider up —
+    /// so the pop-up needs no button of its own, and letting go at the right
+    /// instant is the whole timing game.
     ///
-    /// Keyboard keeps the full manual set for desk testing: A/D or Left/Right
-    /// steer, S/Down sits, W/Up forces a paddle, Shift sprints, Space taps the
-    /// paddle release.
+    /// Keyboard is the same scheme on keys and is deliberately unchanged: A/D
+    /// or Left/Right steer, W/Up paddles, S/Down sits, Shift sprints.
+    ///
+    /// The stick's placement, size and behaviour are the player's to set from
+    /// the HUD's Experiments panel — see <see cref="ControlLayoutSettings"/>.
+    /// Nothing here hard-codes a position, because no single one suits both a
+    /// phone held upright and a tablet held sideways.
     ///
     /// On mobile (<see cref="Application.isMobilePlatform"/>) controls are
     /// drawn as an on-screen overlay and read directly from
     /// <see cref="Touchscreen"/> via <see cref="EnhancedTouchSupport"/>,
-    /// hit-testing every active finger against each control's Rect rather
-    /// than routing through legacy IMGUI buttons — IMGUI only synthesizes a
-    /// single emulated mouse pointer from touch, so steering and holding the
-    /// pose button at once would never register both.
+    /// tracking each finger by id rather than routing through legacy IMGUI
+    /// buttons — IMGUI only synthesizes a single emulated mouse pointer from
+    /// touch, so steering and holding the sit button at once would never
+    /// register both. Layout is computed in <see cref="Update"/>, not at draw
+    /// time, so the very first frames hit-test against real rectangles.
     /// </summary>
     public sealed class SurferInput : MonoBehaviour
     {
         private const float SeawardProbeDistance = 4f;
 
-        private const float TouchMargin = 24f;
-        private const float SteerWidth = 132f;
-        private const float SteerHeight = 96f;
-        private const float PoseWidth = 190f;
-        private const float PoseHeight = 108f;
-        // Clearance above the home indicator. A *hold* right on that edge is
-        // exactly the gesture iOS steals for the app switcher, so the pose
-        // button gets a second lift on top of the shared band.
+        /// <summary>Clearance above the home indicator. A *hold* right on that
+        /// edge is exactly the gesture iOS steals for the app switcher, so no
+        /// control may settle inside it.</summary>
         private const float GestureClearance = 22f;
-        private const float PoseClearance = 12f;
 
-        /// <summary>How far up from the safe-area bottom the controls reach, so
-        /// the HUD can keep its own text clear of them.</summary>
-        public const float BandHeight = GestureClearance + PoseHeight + PoseClearance;
+        /// <summary>Slop around the ring in Fixed mode. A thumb landing just
+        /// outside still counts — missing the stick is the failure this whole
+        /// scheme exists to avoid.</summary>
+        private const float FixedGrabSlack = 1.35f;
 
         private SurfboardBody _board;
         private AutoSurfer _brain;
         private WaterQueryService _query;
+
         private float _steer;
-        private float _paddleOverride;
+        private float _paddle;
         private bool _sprintOverride;
         private bool _sit;
-        private PoseButtonState _poseState;
-        private float _releaseUntil;
+        private bool _sitLatched;
 
-        private GUIStyle _touchButtonStyle;
-        private Rect _leftRect;
-        private Rect _rightRect;
-        private Rect _poseRect;
+        private ControlLayout _layout;
+        private bool _layoutPortrait;
+        private bool _layoutLoaded;
+        private Rect _guiSafe;
+        private Vector2 _stickCentre;
+        private Vector2 _stickThumb;
+        private Vector2 _sitCentre;
+        private int _stickTouch = -1;
+        private int _sitTouch = -1;
+        private int _dragTouch = -1;
+        private bool _draggingStick;
+
+        private GUIStyle _labelStyle;
+        private Texture2D _ringTexture;
+        private Texture2D _thumbTexture;
+        private Texture2D _sitTexture;
 
         public SurferControlMode Mode { get; private set; }
 
-        /// <summary>True while a tap is suppressing the paddle assist — the
-        /// window in which the pop-up either lands or the wave rolls past.</summary>
-        public bool PaddleReleased => Time.time < _releaseUntil;
+        /// <summary>True while the player is dragging the controls around from
+        /// the Experiments panel. The board takes no input in this state — you
+        /// are placing the stick, not surfing with it.</summary>
+        public bool LayoutEditing { get; set; }
+
+        public StickMode StickMode => _layout.Mode;
+
+        public float StickRadius => _layout.StickRadius;
+
+        /// <summary>How far up from the safe-area bottom the controls reach, so
+        /// the HUD can keep its own text clear of them. Depends on where the
+        /// player put the controls, so it cannot be a constant.</summary>
+        public float ControlBandHeight { get; private set; }
 
         public void Bind(SurfboardBody board, AutoSurfer brain)
         {
@@ -100,11 +123,12 @@ namespace GnarShredder.WaveLab
             if (mode == SurferControlMode.Auto)
             {
                 _steer = 0f;
-                _paddleOverride = 0f;
+                _paddle = 0f;
                 _sprintOverride = false;
                 _sit = false;
-                _poseState = default;
-                _releaseUntil = 0f;
+                _sitLatched = false;
+                _stickTouch = -1;
+                _sitTouch = -1;
                 // The auto brain overwrites steer/paddle every tick but never
                 // touches sit/sprint — clear them on the board or they latch.
                 if (_board != null)
@@ -113,6 +137,30 @@ namespace GnarShredder.WaveLab
                     _board.SetSprint(false);
                 }
             }
+        }
+
+        public void SetStickMode(StickMode mode)
+        {
+            _layout.Mode = mode;
+            _stickTouch = -1;
+            PersistLayout();
+        }
+
+        public void SetStickRadius(float radius)
+        {
+            _layout.StickRadius = radius;
+            _layout = ControlLayoutSettings.Sanitize(_layout, ShortEdge, Screen.dpi);
+            PersistLayout();
+        }
+
+        public void ResetLayout()
+        {
+            ControlLayoutSettings.Clear();
+            _layoutLoaded = false;
+            _stickTouch = -1;
+            _sitTouch = -1;
+            _dragTouch = -1;
+            RefreshLayout();
         }
 
         public void OnEnable()
@@ -125,47 +173,57 @@ namespace GnarShredder.WaveLab
 
         public void Update()
         {
+            RefreshLayout();
+
             var keyboard = Keyboard.current;
             var left = false;
             var right = false;
-            var paddle = false;
+            var paddleKey = false;
             var sprint = false;
-            var sit = false;
-            var posePressed = false;
-            var releaseTapped = false;
+            var sitKey = false;
 
             if (keyboard != null)
             {
                 left = keyboard.leftArrowKey.isPressed || keyboard.aKey.isPressed;
                 right = keyboard.rightArrowKey.isPressed || keyboard.dKey.isPressed;
-                paddle = keyboard.upArrowKey.isPressed || keyboard.wKey.isPressed;
+                paddleKey = keyboard.upArrowKey.isPressed || keyboard.wKey.isPressed;
                 sprint = keyboard.leftShiftKey.isPressed || keyboard.rightShiftKey.isPressed;
-                sit = keyboard.sKey.isPressed || keyboard.downArrowKey.isPressed;
-                releaseTapped = keyboard.spaceKey.wasPressedThisFrame;
+                sitKey = keyboard.sKey.isPressed || keyboard.downArrowKey.isPressed;
             }
+
+            var steer = (right ? 1f : 0f) - (left ? 1f : 0f);
+            var paddle = paddleKey ? 1f : 0f;
+            var touched = false;
 
             if (Application.isMobilePlatform)
             {
-                ReadTouch(out var touchLeft, out var touchRight, out posePressed);
-                left |= touchLeft;
-                right |= touchRight;
+                ReadTouch();
+                if (!LayoutEditing && _stickTouch >= 0)
+                {
+                    var stick = VirtualStick.Resolve(_stickThumb - _stickCentre, _layout.StickRadius);
+                    steer = Mathf.Clamp(steer + VirtualStick.Steer(stick), -1f, 1f);
+                    paddle = Mathf.Max(paddle, VirtualStick.Paddle(stick));
+                    touched = true;
+                }
+
+                touched |= _sitLatched || _sitTouch >= 0;
             }
 
-            var pose = PoseButton.Advance(ref _poseState, posePressed, Time.time);
-            sit |= pose.Sitting;
-            releaseTapped |= pose.Tapped;
-
-            if (releaseTapped)
+            // Placing controls is not surfing: hold the board steady so the
+            // player can judge the layout against a stationary scene.
+            if (LayoutEditing)
             {
-                _releaseUntil = Time.time + PoseButton.ReleaseSeconds;
+                steer = 0f;
+                paddle = 0f;
             }
 
-            _steer = (right ? 1f : 0f) - (left ? 1f : 0f);
-            _paddleOverride = paddle ? 1f : 0f;
+            _steer = steer;
+            _paddle = paddle;
             _sprintOverride = sprint;
-            _sit = sit;
+            _sit = sitKey || _sitLatched;
 
-            if (Mode == SurferControlMode.Auto && (left || right || paddle || sit || posePressed || releaseTapped))
+            if (Mode == SurferControlMode.Auto &&
+                (left || right || paddleKey || sitKey || sprint || touched))
             {
                 SetMode(SurferControlMode.Manual);
             }
@@ -178,13 +236,11 @@ namespace GnarShredder.WaveLab
                 return;
             }
 
-            var assist = SurfAssist.Decide(
-                _sit, PaddleReleased, _board.Speed, MovingWithWave(),
-                SeawardWaveHeight(), LocalWaveHeight());
+            var assist = SurfAssist.Decide(_sit, _paddle, _board.Speed, SeawardWaveHeight());
 
             _board.SetSteer(_steer);
-            _board.SetPaddle(Mathf.Max(assist.Paddle, _paddleOverride));
-            _board.SetSprint(assist.Sprint || _sprintOverride);
+            _board.SetPaddle(assist.Paddle);
+            _board.SetSprint(assist.Sprint || (_sprintOverride && _paddle > 0f));
             _board.SetSitting(_sit);
         }
 
@@ -203,75 +259,190 @@ namespace GnarShredder.WaveLab
             return seaward.IsValid ? seaward.SurfaceHeight : 0f;
         }
 
-        // The water the board is actually sitting in. Speed alone can't stand
-        // in for this — a sustained sprint tops out above the pop-up threshold
-        // on its own, so without a wave underneath the assist would cut the
-        // paddle and pop the rider up on flat water.
-        private float LocalWaveHeight()
+        private float ShortEdge => Mathf.Min(Screen.width, Screen.height);
+
+        private float SitRadius => _layout.StickRadius * ControlLayoutSettings.SitRadiusFraction;
+
+        private void RefreshLayout()
         {
-            var sample = _board.CenterSample;
-            return sample.IsValid ? sample.SurfaceHeight : 0f;
+            var portrait = Screen.height > Screen.width;
+            _guiSafe = ControlLayoutSettings.GuiSafeArea(Screen.safeArea, Screen.height);
+
+            if (!_layoutLoaded || portrait != _layoutPortrait)
+            {
+                _layoutPortrait = portrait;
+                _layout = ControlLayoutSettings.Load(portrait, ShortEdge, Screen.dpi);
+                _layoutLoaded = true;
+                _stickTouch = -1;
+                _dragTouch = -1;
+            }
+
+            var anchor = ControlLayoutSettings.ToGui(_layout.Stick, _guiSafe);
+            // A floating stick keeps the centre it sprang up at for as long as
+            // the thumb is down; everything else tracks the anchor.
+            if (_layout.Mode == StickMode.Fixed || _stickTouch < 0)
+            {
+                _stickCentre = ClampToSafe(anchor, _layout.StickRadius);
+                if (_stickTouch < 0)
+                {
+                    _stickThumb = _stickCentre;
+                }
+            }
+
+            _sitCentre = ClampToSafe(ControlLayoutSettings.ToGui(_layout.Sit, _guiSafe), SitRadius);
+
+            var top = Mathf.Min(_stickCentre.y - _layout.StickRadius, _sitCentre.y - SitRadius);
+            ControlBandHeight = Application.isMobilePlatform
+                ? Mathf.Max(0f, _guiSafe.yMax - top)
+                : 0f;
         }
 
-        // Distinguishes being carried by the wave from being shoved sideways or
-        // pushed back by whitewash: the board has to be making way *along* the
-        // direction the local break is travelling.
-        private bool MovingWithWave()
+        // Keeps a control fully on screen and off the home-indicator strip.
+        private Vector2 ClampToSafe(Vector2 centre, float radius) => new Vector2(
+            Mathf.Clamp(centre.x, _guiSafe.xMin + radius, Mathf.Max(_guiSafe.xMin + radius, _guiSafe.xMax - radius)),
+            Mathf.Clamp(
+                centre.y,
+                _guiSafe.yMin + radius,
+                Mathf.Max(_guiSafe.yMin + radius, _guiSafe.yMax - radius - GestureClearance)));
+
+        private void PersistLayout()
         {
-            var body = _board.Body;
-            if (body == null)
-            {
-                return false;
-            }
-
-            var flat = new Vector3(body.linearVelocity.x, 0f, body.linearVelocity.z);
-            if (flat.magnitude <= 0.5f)
-            {
-                return false;
-            }
-
-            var sample = _board.CenterSample;
-            var direction = sample.IsValid
-                ? new Vector3(sample.BreakerDirection.x, 0f, sample.BreakerDirection.y)
-                : Vector3.forward;
-            if (direction.sqrMagnitude <= 1e-6f)
-            {
-                direction = Vector3.forward;
-            }
-
-            return Vector3.Dot(flat.normalized, direction.normalized) > 0.25f;
+            _layout = ControlLayoutSettings.Sanitize(_layout, ShortEdge, Screen.dpi);
+            ControlLayoutSettings.Save(_layoutPortrait, _layout);
         }
 
         // Reads every active finger directly rather than through GUI.Button so
-        // a steer-hold and a pose-hold register on the same frame. Rects are
-        // laid out in OnGUI (screen space is only known there); this converts
-        // each touch's bottom-left-origin position into that same top-left GUI
-        // space before hit-testing. A finger that lifts simply stops appearing
-        // here, which is the release edge PoseButton needs.
-        private void ReadTouch(out bool left, out bool right, out bool pose)
+        // a stick-hold and a sit-tap register on the same frame, and tracks
+        // each by touchId so a thumb that slides keeps driving the control it
+        // started on. A finger that lifts simply stops appearing here, which is
+        // the release edge the stick needs to return to centre.
+        private void ReadTouch()
         {
-            left = false;
-            right = false;
-            pose = false;
-
             var touches = Touch.activeTouches;
+            var stickAlive = false;
+            var sitAlive = false;
+            var dragAlive = false;
+
             for (var i = 0; i < touches.Count; i++)
             {
                 var touch = touches[i];
-                if (touch.phase == UnityEngine.InputSystem.TouchPhase.Ended ||
-                    touch.phase == UnityEngine.InputSystem.TouchPhase.Canceled)
+                var id = touch.touchId;
+                var point = new Vector2(
+                    touch.screenPosition.x, Screen.height - touch.screenPosition.y);
+
+                if (touch.phase == TouchPhase.Ended || touch.phase == TouchPhase.Canceled)
+                {
+                    if (id == _dragTouch)
+                    {
+                        _dragTouch = -1;
+                        PersistLayout();
+                    }
+
+                    continue;
+                }
+
+                if (id == _dragTouch)
+                {
+                    dragAlive = true;
+                    DragAnchor(point);
+                    continue;
+                }
+
+                if (id == _stickTouch)
+                {
+                    stickAlive = true;
+                    _stickThumb = point;
+                    continue;
+                }
+
+                if (id == _sitTouch)
+                {
+                    sitAlive = true;
+                    continue;
+                }
+
+                // Only a fresh touch may claim a control. A finger that came
+                // down on the HUD and slid out must not grab the stick.
+                if (touch.phase != TouchPhase.Began || WaveLabHUD.PanelBlocks(point))
                 {
                     continue;
                 }
 
-                var screenPosition = touch.screenPosition;
-                var guiPoint = new Vector2(screenPosition.x, Screen.height - screenPosition.y);
+                if (LayoutEditing)
+                {
+                    if (Inside(point, _stickCentre, _layout.StickRadius))
+                    {
+                        _dragTouch = id;
+                        _draggingStick = true;
+                        dragAlive = true;
+                    }
+                    else if (Inside(point, _sitCentre, SitRadius))
+                    {
+                        _dragTouch = id;
+                        _draggingStick = false;
+                        dragAlive = true;
+                    }
 
-                if (_leftRect.Contains(guiPoint)) { left = true; }
-                if (_rightRect.Contains(guiPoint)) { right = true; }
-                if (_poseRect.Contains(guiPoint)) { pose = true; }
+                    continue;
+                }
+
+                if (Inside(point, _sitCentre, SitRadius))
+                {
+                    _sitTouch = id;
+                    sitAlive = true;
+                    // Sit is a mode, not a timing move, so it toggles on the
+                    // press rather than asking for a hold.
+                    _sitLatched = !_sitLatched;
+                    continue;
+                }
+
+                if (ClaimsStick(point))
+                {
+                    _stickTouch = id;
+                    stickAlive = true;
+                    _stickCentre = _layout.Mode == StickMode.Floating
+                        ? ClampToSafe(point, _layout.StickRadius)
+                        : _stickCentre;
+                    _stickThumb = point;
+                }
+            }
+
+            // Belt and braces: a lift that never reports an Ended phase (a
+            // dropped frame, an interrupted gesture) would otherwise leave the
+            // stick jammed at full deflection.
+            if (!stickAlive) { _stickTouch = -1; }
+            if (!sitAlive) { _sitTouch = -1; }
+            if (!dragAlive && _dragTouch >= 0) { _dragTouch = -1; }
+        }
+
+        private void DragAnchor(Vector2 point)
+        {
+            var normalized = ControlLayoutSettings.ToNormalized(point, _guiSafe);
+            if (_draggingStick)
+            {
+                _layout.Stick = normalized;
+            }
+            else
+            {
+                _layout.Sit = normalized;
             }
         }
+
+        // Floating gives the thumb the whole half of the screen the stick lives
+        // on; Fixed answers only near its own ring.
+        private bool ClaimsStick(Vector2 point)
+        {
+            if (_layout.Mode == StickMode.Fixed)
+            {
+                return Inside(point, _stickCentre, _layout.StickRadius * FixedGrabSlack);
+            }
+
+            var middle = _guiSafe.center.x;
+            return _layout.Stick.x <= 0.5f ? point.x <= middle : point.x >= middle;
+        }
+
+        private static bool Inside(Vector2 point, Vector2 centre, float radius) =>
+            (point - centre).sqrMagnitude <= radius * radius;
 
         public void OnGUI()
         {
@@ -282,53 +453,99 @@ namespace GnarShredder.WaveLab
 
             EnsureTouchStyles();
 
-            // Screen.safeArea has a bottom-left origin; GUI space is top-left.
-            var safeArea = Screen.safeArea;
-            var bandBottom = Screen.height - safeArea.yMin - GestureClearance;
+            var radius = _layout.StickRadius;
+            var ringTint = LayoutEditing ? new Color(1f, 0.78f, 0.25f, 1f) : Color.white;
+            var previous = GUI.color;
 
-            var steerY = bandBottom - SteerHeight;
-            _leftRect = new Rect(safeArea.xMin + TouchMargin, steerY, SteerWidth, SteerHeight);
-            _rightRect = new Rect(
-                safeArea.xMax - TouchMargin - SteerWidth, steerY, SteerWidth, SteerHeight);
-            _poseRect = new Rect(
-                (safeArea.xMin + safeArea.xMax - PoseWidth) * 0.5f,
-                bandBottom - PoseHeight - PoseClearance,
-                PoseWidth,
-                PoseHeight);
+            GUI.color = ringTint;
+            GUI.DrawTexture(Centred(_stickCentre, radius), _ringTexture);
 
-            var poseKey = _board != null && _board.Sitting
-                ? Localization.Key.TouchPoseSitting
-                : Localization.Key.TouchPose;
+            // The knob rides under the thumb, pinned inside the ring so a thumb
+            // dragged off the edge still reads as full deflection.
+            var offset = _stickThumb - _stickCentre;
+            if (offset.magnitude > radius)
+            {
+                offset = offset.normalized * radius;
+            }
 
-            // Visual only — GUI.Box never consumes touches, so the raw
-            // Touchscreen read above is the sole source of truth for state.
-            GUI.Box(_leftRect, "◀", _touchButtonStyle);
-            GUI.Box(_rightRect, "▶", _touchButtonStyle);
-            GUI.Box(_poseRect, Localization.Get(poseKey), _touchButtonStyle);
+            GUI.DrawTexture(Centred(_stickCentre + offset, radius * 0.42f), _thumbTexture);
+
+            var sitRadius = SitRadius;
+            GUI.DrawTexture(Centred(_sitCentre, sitRadius), _sitTexture);
+            GUI.color = previous;
+
+            var sitting = _board != null && _board.Sitting;
+            var sitKey = sitting ? Localization.Key.TouchStand : Localization.Key.TouchSit;
+            GUI.Label(
+                new Rect(_sitCentre.x - sitRadius, _sitCentre.y - 10f, sitRadius * 2f, 20f),
+                Localization.Get(sitKey),
+                _labelStyle);
+
+            if (LayoutEditing)
+            {
+                GUI.Label(
+                    new Rect(_guiSafe.xMin, _guiSafe.yMax - 26f, _guiSafe.width, 22f),
+                    Localization.Get(Localization.Key.LayoutEditHint),
+                    _labelStyle);
+            }
         }
+
+        private static Rect Centred(Vector2 centre, float radius) =>
+            new Rect(centre.x - radius, centre.y - radius, radius * 2f, radius * 2f);
 
         private void EnsureTouchStyles()
         {
-            if (_touchButtonStyle != null)
+            if (_labelStyle != null)
             {
                 return;
             }
 
-            var texture = new Texture2D(1, 1);
-            texture.SetPixel(0, 0, new Color(0.015f, 0.045f, 0.07f, 0.72f));
-            texture.Apply();
-
-            _touchButtonStyle = new GUIStyle(GUI.skin.box)
+            _labelStyle = new GUIStyle(GUI.skin.label)
             {
-                fontSize = 18,
+                fontSize = 16,
                 alignment = TextAnchor.MiddleCenter,
-                wordWrap = true,
-                normal =
-                {
-                    background = texture,
-                    textColor = Color.white
-                }
+                normal = { textColor = Color.white }
             };
+
+            _ringTexture = MakeDisc(96, 0.82f, new Color(0.55f, 0.85f, 1f, 0.36f));
+            _thumbTexture = MakeDisc(64, 0f, new Color(0.75f, 0.93f, 1f, 0.72f));
+            _sitTexture = MakeDisc(64, 0.74f, new Color(0.55f, 0.85f, 1f, 0.42f));
+        }
+
+        // A filled disc, or an annulus when innerFraction is above zero. IMGUI
+        // has no circle primitive and a square control does not read as a
+        // thumbstick, so the shape is baked into the texture's alpha.
+        private static Texture2D MakeDisc(int size, float innerFraction, Color color)
+        {
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+
+            var centre = (size - 1) * 0.5f;
+            var outer = centre;
+            var inner = outer * innerFraction;
+
+            for (var y = 0; y < size; y++)
+            {
+                for (var x = 0; x < size; x++)
+                {
+                    var distance = Mathf.Sqrt((x - centre) * (x - centre) + (y - centre) * (y - centre));
+                    // One pixel of falloff on each edge keeps the rim from
+                    // stair-stepping at the sizes a thumb sees up close.
+                    var alpha = Mathf.Clamp01(outer - distance);
+                    if (inner > 0f)
+                    {
+                        alpha = Mathf.Min(alpha, Mathf.Clamp01(distance - inner));
+                    }
+
+                    texture.SetPixel(x, y, new Color(color.r, color.g, color.b, color.a * alpha));
+                }
+            }
+
+            texture.Apply();
+            return texture;
         }
     }
 }

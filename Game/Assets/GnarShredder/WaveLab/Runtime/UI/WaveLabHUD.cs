@@ -8,14 +8,26 @@ namespace GnarShredder.WaveLab
         private static readonly string[] ApprovedControlNames =
         {
             "Preset", "Swell Height", "Swell Period", "Direction", "Tide",
-            "Group Interval", "Pause", "Step", "Speed", "Reset", "Replay", "Surfer", "Control", "View"
+            "Group Interval", "Pause", "Step", "Speed", "Reset", "Replay", "Surfer", "Control", "View",
+            "Experiments"
         };
+
+        // Where the panels are this frame, so SurferInput can ignore fingers
+        // that land on them. IMGUI consumes clicks for its own widgets, but the
+        // touch controls read the raw touch stream and would otherwise treat a
+        // slider drag as a paddle stroke.
+        private static Rect _mainPanelRect;
+        private static Rect _experimentsPanelRect;
 
         private GUIStyle _panelStyle;
         private GUIStyle _buttonStyle;
         private GUIStyle _labelStyle;
+        private bool _experimentsOpen;
 
         public IReadOnlyList<string> ControlNames => ApprovedControlNames;
+
+        public static bool PanelBlocks(Vector2 guiPoint) =>
+            _mainPanelRect.Contains(guiPoint) || _experimentsPanelRect.Contains(guiPoint);
 
         public void OnGUI()
         {
@@ -36,6 +48,7 @@ namespace GnarShredder.WaveLab
                 ? new Rect(12f, 12f, panelWidth, panelHeight)
                 : new Rect(Screen.width - panelWidth - 12f, 12f, panelWidth, panelHeight);
             GUI.Box(panel, GUIContent.none, _panelStyle);
+            _mainPanelRect = panel;
 
             var x = panel.x + 14f;
             var y = panel.y + 12f;
@@ -102,9 +115,19 @@ namespace GnarShredder.WaveLab
             var viewLabel = rig == null
                 ? Localization.Get(Localization.Key.ViewLabelNone)
                 : Localization.Format(Localization.Key.ViewLabel, Localization.GetViewName(rig.View));
-            if (GUI.Button(new Rect(x, y, width, 48f), viewLabel, _buttonStyle) && rig != null)
+            // View shares its row with Experiments rather than taking one of
+            // its own — the panel is already sized to the shortest screen the
+            // app runs on, and another full row overflows it in portrait.
+            if (GUI.Button(new Rect(x, y, half, 48f), viewLabel, _buttonStyle) && rig != null)
             {
                 controller.SetView(NextView(rig.View));
+            }
+            if (GUI.Button(
+                    new Rect(x + half + 8f, y, half, 48f),
+                    Localization.Get(Localization.Key.ButtonExperiments),
+                    _buttonStyle))
+            {
+                _experimentsOpen = !_experimentsOpen;
             }
             y += 56f;
             GUI.Label(new Rect(x, y, width, 20f), Localization.Format(Localization.Key.SpeedLabel, controller.Speed.ToString("0.00")), _labelStyle);
@@ -122,14 +145,104 @@ namespace GnarShredder.WaveLab
                 var boardSpeed = controller.Surfer == null ? 0f : controller.Surfer.Speed;
                 var hintKey = Application.isMobilePlatform ? Localization.Key.SurfHintTouch : Localization.Key.SurfHint;
                 // On mobile the bottom of the screen is the control band, so
-                // the hint sits above it rather than underneath the buttons.
+                // the hint sits above it rather than underneath the controls.
+                // The band depends on where the player dragged them, so it is
+                // asked for rather than assumed.
+                var band = surferInput != null ? surferInput.ControlBandHeight : 0f;
                 var hintY = Application.isMobilePlatform
-                    ? Screen.height - Screen.safeArea.yMin - SurferInput.BandHeight - 28f
+                    ? Screen.height - Screen.safeArea.yMin - band - 28f
                     : Screen.height - 34f;
                 GUI.Label(
                     new Rect(12f, hintY, Screen.width - 24f, 24f),
                     Localization.Format(hintKey, Localization.Get(modeKey), boardSpeed.ToString("0.0")),
                     _labelStyle);
+            }
+
+            DrawExperiments(panel, portrait, surferInput);
+        }
+
+        // Opens opposite the main panel so it never covers the sliders, and
+        // never over the bottom band where the controls being placed live.
+        private void DrawExperiments(Rect main, bool portrait, SurferInput surferInput)
+        {
+            if (!_experimentsOpen)
+            {
+                _experimentsPanelRect = Rect.zero;
+                return;
+            }
+
+            var width = Mathf.Min(340f, Screen.width - 24f);
+            var height = Application.isMobilePlatform ? 300f : 190f;
+            var panel = portrait
+                ? new Rect(12f, Mathf.Min(main.yMax + 12f, Screen.height - height - 12f), width, height)
+                : new Rect(12f, 12f, width, height);
+            GUI.Box(panel, GUIContent.none, _panelStyle);
+            _experimentsPanelRect = panel;
+
+            var x = panel.x + 14f;
+            var y = panel.y + 12f;
+            var inner = panel.width - 28f;
+            GUI.Label(new Rect(x, y, inner, 24f), Localization.Get(Localization.Key.ExperimentsTitle), _labelStyle);
+            y += 30f;
+
+            if (!Application.isMobilePlatform || surferInput == null)
+            {
+                GUI.Label(
+                    new Rect(x, y, inner, 96f),
+                    Localization.Get(Localization.Key.ExperimentsDesktop),
+                    _labelStyle);
+                y = panel.yMax - 60f;
+                if (GUI.Button(new Rect(x, y, inner, 48f), Localization.Get(Localization.Key.ButtonClose), _buttonStyle))
+                {
+                    _experimentsOpen = false;
+                }
+
+                return;
+            }
+
+            var placeKey = surferInput.LayoutEditing
+                ? Localization.Key.ButtonPlaceControlsOff
+                : Localization.Key.ButtonPlaceControlsOn;
+            if (GUI.Button(new Rect(x, y, inner, 48f), Localization.Get(placeKey), _buttonStyle))
+            {
+                surferInput.LayoutEditing = !surferInput.LayoutEditing;
+            }
+            y += 56f;
+
+            var modeKey = surferInput.StickMode == StickMode.Fixed
+                ? Localization.Key.ButtonStickFixed
+                : Localization.Key.ButtonStickFloating;
+            if (GUI.Button(new Rect(x, y, inner, 48f), Localization.Get(modeKey), _buttonStyle))
+            {
+                surferInput.SetStickMode(
+                    surferInput.StickMode == StickMode.Fixed ? StickMode.Floating : StickMode.Fixed);
+            }
+            y += 56f;
+
+            GUI.Label(
+                new Rect(x, y, inner, 20f),
+                Localization.Format(Localization.Key.SliderStickSize, surferInput.StickRadius.ToString("0")),
+                _labelStyle);
+            var radius = GUI.HorizontalSlider(
+                new Rect(x, y + 24f, inner, 22f),
+                surferInput.StickRadius,
+                ControlLayoutSettings.MinimumRadius,
+                ControlLayoutSettings.MaximumRadius);
+            if (Mathf.Abs(radius - surferInput.StickRadius) > 0.5f)
+            {
+                surferInput.SetStickRadius(radius);
+            }
+            y += 54f;
+
+            var half = (inner - 8f) / 2f;
+            if (GUI.Button(new Rect(x, y, half, 48f), Localization.Get(Localization.Key.ButtonResetLayout), _buttonStyle))
+            {
+                surferInput.ResetLayout();
+            }
+            if (GUI.Button(new Rect(x + half + 8f, y, half, 48f), Localization.Get(Localization.Key.ButtonClose), _buttonStyle))
+            {
+                surferInput.LayoutEditing = false;
+                _experimentsOpen = false;
             }
         }
 

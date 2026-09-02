@@ -18,7 +18,8 @@ namespace GnarShredder.WaveLab.Tests
             Assert.That(root.Hud.ControlNames, Is.EquivalentTo(new[]
             {
                 "Preset", "Swell Height", "Swell Period", "Direction", "Tide",
-                "Group Interval", "Pause", "Step", "Speed", "Reset", "Replay", "Surfer", "Control", "View"
+                "Group Interval", "Pause", "Step", "Speed", "Reset", "Replay", "Surfer", "Control", "View",
+                "Experiments"
             }));
             Assert.That(root.IsReady, Is.True);
         }

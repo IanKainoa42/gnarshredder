@@ -62,7 +62,11 @@ namespace GnarShredder.WaveLab
                     _board.Steer,
                     _rideTimer >= RideConfirmSeconds,
                     _board.Sitting,
-                    _board.PaddleEffort > 0.05f);
+                    _board.PaddleEffort > 0.05f,
+                    // Last tick's pose is the solver's only memory: it lets a
+                    // stroke block standing up without knocking down a rider
+                    // who is already on their feet.
+                    Pose == RiderPose.PopUp || Pose == RiderPose.Riding || Pose == RiderPose.Carving);
             }
 
             ApplyPose(Pose, 1f - Mathf.Exp(-BlendRate * Time.deltaTime));

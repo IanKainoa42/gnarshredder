@@ -46,8 +46,19 @@ namespace GnarShredder.WaveLab
             SurfHintTouch,
             SurfModeManual,
             SurfModeAuto,
-            TouchPose,
-            TouchPoseSitting
+            TouchSit,
+            TouchStand,
+            ButtonExperiments,
+            ExperimentsTitle,
+            ExperimentsDesktop,
+            ButtonPlaceControlsOn,
+            ButtonPlaceControlsOff,
+            SliderStickSize,
+            ButtonStickFloating,
+            ButtonStickFixed,
+            ButtonResetLayout,
+            ButtonClose,
+            LayoutEditHint
         }
 
         private static readonly Dictionary<Key, string> English = new()
@@ -82,21 +93,36 @@ namespace GnarShredder.WaveLab
             { Key.SpeedLabel, "Speed  {0}x" },
             {
                 Key.SurfHint,
-                "SURF [{0}]  {1} m/s    paddling is automatic  ·  A/D or ←/→ steer  ·  " +
-                "S/↓ sit + pivot  ·  Space releases the paddle to pop up  ·  " +
-                "W/↑ and Shift override the assist  ·  any key takes over  ·  " +
-                "\"Control\" hands back  ·  gauge bands = 0.5 m"
+                "SURF [{0}]  {1} m/s    hold W/↑ to paddle  ·  A/D or ←/→ steer  ·  " +
+                "S/↓ sit + pivot  ·  Shift digs harder  ·  let go of the paddle to pop up  ·  " +
+                "any key takes over  ·  \"Control\" hands back  ·  gauge bands = 0.5 m"
             },
             {
                 Key.SurfHintTouch,
-                "SURF [{0}]  {1} m/s    paddling is automatic  ·  ◀/▶ steer  ·  " +
-                "hold to sit + pivot  ·  tap to let go and pop up  ·  " +
-                "any control takes over  ·  \"Control\" hands back  ·  gauge bands = 0.5 m"
+                "SURF [{0}]  {1} m/s    push the stick forward to paddle  ·  sideways to lean  ·  " +
+                "ease off to pop up  ·  SIT to rest and pivot  ·  " +
+                "\"Experiments\" moves the controls  ·  gauge bands = 0.5 m"
             },
             { Key.SurfModeManual, "MANUAL" },
             { Key.SurfModeAuto, "AUTO" },
-            { Key.TouchPose, "HOLD  SIT\nTAP  GO" },
-            { Key.TouchPoseSitting, "SITTING\nRELEASE TO PADDLE" }
+            { Key.TouchSit, "SIT" },
+            { Key.TouchStand, "UP" },
+            { Key.ButtonExperiments, "Experiments" },
+            { Key.ExperimentsTitle, "EXPERIMENTS  /  CONTROLS" },
+            {
+                Key.ExperimentsDesktop,
+                "Control placement is for touch screens.\n\n" +
+                "On this Mac: hold W/↑ to paddle, A/D or ←/→ to steer,\n" +
+                "S/↓ to sit, Shift to dig harder."
+            },
+            { Key.ButtonPlaceControlsOn, "Place Controls: On" },
+            { Key.ButtonPlaceControlsOff, "Place Controls: Off" },
+            { Key.SliderStickSize, "Stick Size  {0}" },
+            { Key.ButtonStickFloating, "Stick: Floating" },
+            { Key.ButtonStickFixed, "Stick: Fixed" },
+            { Key.ButtonResetLayout, "Reset Layout" },
+            { Key.ButtonClose, "Close" },
+            { Key.LayoutEditHint, "Drag the stick and SIT where you want them." }
         };
 
         public static string Get(Key key) => English[key];

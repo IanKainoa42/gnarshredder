@@ -52,6 +52,28 @@ namespace GnarShredder.WaveLab.Tests
         }
 
         [Test]
+        public void AStrokeTakenMidRideDoesNotFlattenTheRider()
+        {
+            Assert.That(
+                RiderPoseSolver.Select(5f, 0f, true, paddling: true, standing: true),
+                Is.EqualTo(RiderPose.Riding),
+                "hold-to-paddle means the stick is forward often; that must not undo a pop-up");
+        }
+
+        [Test]
+        public void BeingUpAlreadyStillDoesNotSurviveLosingTheWave()
+        {
+            Assert.That(
+                RiderPoseSolver.Select(5f, 0f, false, paddling: false, standing: true),
+                Is.EqualTo(RiderPose.Prone),
+                "the standing feedback only relaxes the paddle gate, nothing else");
+            Assert.That(
+                RiderPoseSolver.Select(1f, 0f, true, paddling: false, standing: true),
+                Is.EqualTo(RiderPose.Prone),
+                "and it never outranks the speed threshold");
+        }
+
+        [Test]
         public void SittingWinsAtAnySpeed()
         {
             Assert.That(RiderPoseSolver.Select(0.2f, 0f, false, sitting: true), Is.EqualTo(RiderPose.Sitting));
