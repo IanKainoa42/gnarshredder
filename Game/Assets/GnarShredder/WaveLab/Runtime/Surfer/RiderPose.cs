@@ -16,6 +16,12 @@ namespace GnarShredder.WaveLab
     {
         // Above what a released board keeps after paddling — a wave has taken over.
         public const float PopUpSpeed = 2.6f;
+        /// <summary>Below this the ride is over and the rider goes back down.
+        /// Well under <see cref="PopUpSpeed"/> on purpose: the gap between the
+        /// two is the hysteresis that lets a rider ride a wave out instead of
+        /// being dropped by one slow frame.</summary>
+        public const float DropSpeed = 1.2f;
+
         public const float RideSpeed = 3.4f;
         public const float CarveSteer = 0.35f;
 
@@ -37,14 +43,29 @@ namespace GnarShredder.WaveLab
             bool ridingWave,
             bool sitting = false,
             bool paddling = false,
-            bool standing = false)
+            bool standing = false,
+            bool alreadyStanding = false)
         {
             if (sitting)
             {
                 return RiderPose.Sitting;
             }
 
-            if ((paddling && !standing) || !ridingWave || speed < PopUpSpeed)
+            // Getting up is hard; staying up is not. Standing costs a confirmed
+            // wave and PopUpSpeed, but once the rider is on their feet only
+            // DropSpeed puts them back down — the ride ends when the water runs
+            // out from under it, not the first frame the face goes soft, the
+            // roller lulls, or a hand touches the water. Re-deriving the pose
+            // from scratch every frame is what made a caught wave flicker the
+            // rider prone and then sit them down.
+            if (alreadyStanding)
+            {
+                if (speed < DropSpeed)
+                {
+                    return RiderPose.Prone;
+                }
+            }
+            else if ((paddling && !standing) || !ridingWave || speed < PopUpSpeed)
             {
                 return RiderPose.Prone;
             }

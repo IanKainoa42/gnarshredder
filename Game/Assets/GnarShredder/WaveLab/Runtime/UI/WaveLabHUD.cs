@@ -268,12 +268,22 @@ namespace GnarShredder.WaveLab
         }
 
         // Chase is entered by turning the surfer on, not by cycling.
-        private static WaveLabCamera.ViewMode NextView(WaveLabCamera.ViewMode mode) => mode switch
+        // Every member of ViewMode has to appear here: a mode missing from the
+        // chain is one the player can never select. Chase sat in the enum,
+        // named and implemented, but no arm pointed at it and Overhead fell
+        // through the default straight back to FollowCrest — so "Chase Surfer"
+        // was unreachable from the button that is supposed to reach it.
+        public static WaveLabCamera.ViewMode NextView(WaveLabCamera.ViewMode mode) => mode switch
         {
-            WaveLabCamera.ViewMode.FollowCrest => WaveLabCamera.ViewMode.Overview,
+            WaveLabCamera.ViewMode.FollowCrest => WaveLabCamera.ViewMode.Behind,
+            WaveLabCamera.ViewMode.Behind => WaveLabCamera.ViewMode.Shoulder,
+            WaveLabCamera.ViewMode.Shoulder => WaveLabCamera.ViewMode.Wide,
+            WaveLabCamera.ViewMode.Wide => WaveLabCamera.ViewMode.Chase,
+            WaveLabCamera.ViewMode.Chase => WaveLabCamera.ViewMode.Overview,
             WaveLabCamera.ViewMode.Overview => WaveLabCamera.ViewMode.Shoreline,
             WaveLabCamera.ViewMode.Shoreline => WaveLabCamera.ViewMode.Side,
             WaveLabCamera.ViewMode.Side => WaveLabCamera.ViewMode.Overhead,
+            WaveLabCamera.ViewMode.Overhead => WaveLabCamera.ViewMode.FollowCrest,
             _ => WaveLabCamera.ViewMode.FollowCrest
         };
 

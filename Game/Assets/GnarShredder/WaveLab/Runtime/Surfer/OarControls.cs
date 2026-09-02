@@ -344,7 +344,11 @@ namespace GnarShredder.WaveLab
                 Steer = _steer,
                 Paddle = _thrust,
                 Sprint = _thrust >= SprintThrust,
-                Sit = bothHold || scissoring || (resting && speed <= IdleSitSpeed),
+                // The idle sit is for a rider drifting about on their belly
+                // doing nothing, never for one who just asked to stand: a
+                // pop-up that lands slow used to get sat down out from under
+                // the player a beat later.
+                Sit = bothHold || scissoring || (resting && speed <= IdleSitSpeed && !standing),
                 Stand = standing,
                 Engaged = anyDown || _thrust > 0f || standing || scissoring
             };

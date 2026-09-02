@@ -11,7 +11,19 @@ namespace GnarShredder.WaveLab
     public sealed class StickRider : MonoBehaviour
     {
         private const float BlendRate = 8f;
-        private const float RideConfirmSeconds = 0.5f;
+
+        /// <summary>How long the board has to run with the wave before a
+        /// pop-up is accepted. Short on purpose — this is a sanity check that
+        /// the wave has the board, not a waiting period, and every tenth of a
+        /// second here is felt as swipe lag.</summary>
+        private const float RideConfirmSeconds = 0.25f;
+
+        /// <summary>The confirm timer bleeds down at this multiple of real time
+        /// instead of snapping to zero. A single frame where the velocity dot
+        /// dips — spray, a lull between rollers, a nudge off the face — used to
+        /// throw away the whole confirmation and restart it, which is what put
+        /// a dead window under the swipe.</summary>
+        private const float RideDecayRate = 2f;
 
         private SurfboardBody _board;
         private Material _material;
@@ -64,24 +76,28 @@ namespace GnarShredder.WaveLab
                 var movingWithWave = flat.magnitude > 0.5f &&
                                      Vector3.Dot(flat.normalized, waveDirection.normalized) > 0.25f &&
                                      Vector3.Dot(flat, forwardFlat) > 0f;
-                _rideTimer = movingWithWave ? _rideTimer + Time.deltaTime : 0f;
+                _rideTimer = movingWithWave
+                    ? Mathf.Min(_rideTimer + Time.deltaTime, RideConfirmSeconds)
+                    : Mathf.Max(0f, _rideTimer - Time.deltaTime * RideDecayRate);
                 RideReady = _rideTimer >= RideConfirmSeconds &&
                             _board.Speed >= RiderPoseSolver.PopUpSpeed;
+                // Two separate memories, deliberately not merged. "Stand held"
+                // only unblocks standing mid-stroke, so the button can never
+                // stand a rider on flat water. "Already up" is last tick's pose
+                // and is what lets the solver switch to its ride-it-out
+                // threshold — merging them would let the button cheat past the
+                // wave check.
+                var alreadyStanding = Pose == RiderPose.PopUp ||
+                                      Pose == RiderPose.Riding ||
+                                      Pose == RiderPose.Carving;
                 Pose = RiderPoseSolver.Select(
                     _board.Speed,
                     _board.Steer,
                     _rideTimer >= RideConfirmSeconds,
                     _board.Sitting,
                     _board.PaddleEffort > 0.05f,
-                    // Last tick's pose is the solver's only memory: it lets a
-                    // stroke block standing up without knocking down a rider
-                    // who is already on their feet. Holding the stand button
-                    // opens the same gate deliberately, so you can come to your
-                    // feet mid-stroke instead of having to let go first — and
-                    // once up, the memory above keeps you there on release, so
-                    // the button needs no latch and nothing to clear.
-                    _board.Standing ||
-                    Pose == RiderPose.PopUp || Pose == RiderPose.Riding || Pose == RiderPose.Carving);
+                    _board.Standing,
+                    alreadyStanding);
             }
 
             ApplyPose(Pose, 1f - Mathf.Exp(-BlendRate * Time.deltaTime));

@@ -106,5 +106,53 @@ namespace GnarShredder.WaveLab.Tests
             Assert.That(RiderPoseSolver.Select(5f, 0.6f, true, sitting: true), Is.EqualTo(RiderPose.Sitting),
                 "the surfer chose to sit; no speed may stand them up");
         }
+
+        [Test]
+        public void RiderStaysUpThroughASlowFrameOnceStanding()
+        {
+            // The complaint this encodes: a caught wave dropped the rider the
+            // first frame the face went soft. Below PopUpSpeed but above
+            // DropSpeed is exactly that frame, and a standing rider rides it.
+            var slow = (RiderPoseSolver.PopUpSpeed + RiderPoseSolver.DropSpeed) * 0.5f;
+            Assert.That(
+                RiderPoseSolver.Select(slow, 0f, false, alreadyStanding: true),
+                Is.Not.EqualTo(RiderPose.Prone),
+                "a standing rider must ride out a lull, not be dropped by it");
+        }
+
+        [Test]
+        public void RiderStaysUpWhenTheWaveConfirmationLapses()
+        {
+            Assert.That(
+                RiderPoseSolver.Select(5f, 0f, false, alreadyStanding: true),
+                Is.EqualTo(RiderPose.Riding),
+                "losing the ride confirmation mid-ride must not knock a rider down");
+        }
+
+        [Test]
+        public void RiderGoesDownWhenTheRideActuallyDies()
+        {
+            Assert.That(
+                RiderPoseSolver.Select(RiderPoseSolver.DropSpeed - 0.1f, 0f, true, alreadyStanding: true),
+                Is.EqualTo(RiderPose.Prone),
+                "the ride still has to end once the water runs out from under it");
+        }
+
+        [Test]
+        public void StandingHasHysteresis()
+        {
+            Assert.That(RiderPoseSolver.DropSpeed, Is.LessThan(RiderPoseSolver.PopUpSpeed),
+                "the exit threshold must sit below the entry threshold or the pose flickers");
+        }
+
+        [Test]
+        public void HoldingStandCannotStandARiderOnFlatWater()
+        {
+            Assert.That(
+                RiderPoseSolver.Select(1.5f, 0f, false, standing: true),
+                Is.EqualTo(RiderPose.Prone),
+                "the stand request unblocks a stroke, it does not bypass the wave check");
+        }
+
     }
 }

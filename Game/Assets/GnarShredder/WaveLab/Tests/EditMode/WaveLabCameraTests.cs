@@ -71,5 +71,53 @@ namespace GnarShredder.WaveLab.Tests
             Assert.That(Mathf.Abs(yaw), Is.LessThanOrEqualTo(75.01f));
             Assert.That(clamped.x, Is.GreaterThan(0.5f), "still leans toward the target side");
         }
+
+        [Test]
+        public void ViewButtonReachesEveryView()
+        {
+            // The View button is the only way to change shot, so any mode it
+            // cannot walk to is dead code the player will never see. Chase
+            // shipped that way: implemented, named, and unreachable.
+            var modes = (WaveLabCamera.ViewMode[])System.Enum.GetValues(typeof(WaveLabCamera.ViewMode));
+            var seen = new System.Collections.Generic.HashSet<WaveLabCamera.ViewMode>();
+            var mode = WaveLabCamera.ViewMode.FollowCrest;
+            for (var i = 0; i < modes.Length + 1; i++)
+            {
+                seen.Add(mode);
+                mode = WaveLabHUD.NextView(mode);
+            }
+
+            CollectionAssert.AreEquivalent(modes, seen,
+                "every ViewMode must be reachable by pressing View repeatedly");
+        }
+
+        [Test]
+        public void ViewCycleReturnsToWhereItStarted()
+        {
+            var modes = (WaveLabCamera.ViewMode[])System.Enum.GetValues(typeof(WaveLabCamera.ViewMode));
+            var mode = WaveLabCamera.ViewMode.FollowCrest;
+            for (var i = 0; i < modes.Length; i++)
+            {
+                mode = WaveLabHUD.NextView(mode);
+            }
+
+            Assert.That(mode, Is.EqualTo(WaveLabCamera.ViewMode.FollowCrest),
+                "the cycle must be a single loop, not a chain with a dead end");
+        }
+
+        [Test]
+        public void EveryViewHasItsOwnName()
+        {
+            var modes = (WaveLabCamera.ViewMode[])System.Enum.GetValues(typeof(WaveLabCamera.ViewMode));
+            var names = new System.Collections.Generic.HashSet<string>();
+            foreach (var mode in modes)
+            {
+                var name = Localization.GetViewName(mode);
+                Assert.That(name, Is.Not.Null.And.Not.Empty, mode.ToString());
+                Assert.That(names.Add(name), Is.True,
+                    $"two views share the label '{name}' — the HUD cannot tell them apart");
+            }
+        }
+
     }
 }

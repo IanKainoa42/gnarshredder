@@ -11,7 +11,10 @@ namespace GnarShredder.WaveLab
             Side,
             Overhead,
             FollowCrest,
-            Chase
+            Chase,
+            Behind,
+            Wide,
+            Shoulder
         }
 
         [SerializeField] private Camera targetCamera;
@@ -148,10 +151,24 @@ namespace GnarShredder.WaveLab
             // Swapping framing on the pose meant the rider changed size and
             // position the instant they sat down, which reads as losing them
             // rather than as a camera move.
-            if (followTarget != null && (view == ViewMode.Chase || view == ViewMode.FollowCrest))
+            if (followTarget != null)
             {
-                ApplyChaseView();
-                return;
+                switch (view)
+                {
+                    case ViewMode.Chase:
+                    case ViewMode.FollowCrest:
+                        ApplyChaseView();
+                        return;
+                    case ViewMode.Behind:
+                        ApplyRiderView(BehindDistance, BehindHeight, BehindAimAhead, 0.9f, 4f, false);
+                        return;
+                    case ViewMode.Wide:
+                        ApplyRiderView(WideDistance, WideHeight, WideAimAhead, 0.6f, 2f, false);
+                        return;
+                    case ViewMode.Shoulder:
+                        ApplyRiderView(ShoulderDistance, ShoulderHeight, ShoulderAimAhead, 1f, 6f, true);
+                        return;
+                }
             }
 
             if (view == ViewMode.FollowCrest && _hasCrest)
@@ -224,6 +241,24 @@ namespace GnarShredder.WaveLab
         /// the water they are paddling into shares the frame with them, close
         /// enough that a prone rider is still a fifth of the frame's height on
         /// a handset lens rather than the speck nine metres produced.</summary>
+        // Shots that sit *behind* the rider, seaward of them, looking shoreward
+        // down the line the way a surfer actually sees a wave. None of these
+        // pass through ClampFacingTheWave: that clamp exists to keep the
+        // spectator views from turning their back on the swell, and a
+        // behind-the-rider shot points at +Z by definition, which the clamp
+        // would refuse.
+        private const float BehindDistance = 7f;
+        private const float BehindHeight = 2.6f;
+        private const float BehindAimAhead = 6f;
+
+        private const float WideDistance = 16f;
+        private const float WideHeight = 7f;
+        private const float WideAimAhead = 10f;
+
+        private const float ShoulderDistance = 4.5f;
+        private const float ShoulderHeight = 1.9f;
+        private const float ShoulderAimAhead = 8f;
+
         private const float ChaseDistance = 6.5f;
 
         /// <summary>And how far above. Keeps roughly a thirty-degree look-down,
@@ -239,6 +274,42 @@ namespace GnarShredder.WaveLab
         /// point is pushed into. Biasing the shot seaward gives the incoming
         /// set the top of the frame instead of the sky.</summary>
         private const float ChaseSeawardBias = 4f;
+
+        /// <summary>Parks the camera behind the rider and looks past them
+        /// down-wave. <paramref name="headingLocked"/> picks which "behind"
+        /// this is: false is world-behind — always seaward of the board, so a
+        /// paddle-around turns the surfer in frame instead of swinging the
+        /// whole shot through 180 degrees; true is board-behind, which orbits
+        /// with the nose so a carve reads as the world turning under you.</summary>
+        private void ApplyRiderView(
+            float distance,
+            float height,
+            float aimAhead,
+            float aimHeight,
+            float responsiveness,
+            bool headingLocked)
+        {
+            var heading = Vector3.forward;
+            if (headingLocked)
+            {
+                var forward = followTarget.forward;
+                var flat = new Vector3(forward.x, 0f, forward.z);
+                if (flat.sqrMagnitude > 1e-4f)
+                {
+                    heading = flat.normalized;
+                }
+            }
+
+            var desired = followTarget.position - heading * distance + Vector3.up * height;
+            var blend = Application.isPlaying ? 1f - Mathf.Exp(-responsiveness * Time.deltaTime) : 1f;
+            var position = Vector3.Lerp(transform.position, desired, blend);
+            var lookTarget = followTarget.position + heading * aimAhead + Vector3.up * aimHeight;
+            var targetRotation = Quaternion.LookRotation(lookTarget - position, Vector3.up);
+            var rotation = Application.isPlaying
+                ? Quaternion.Slerp(transform.rotation, targetRotation, blend)
+                : targetRotation;
+            transform.SetPositionAndRotation(position, rotation);
+        }
 
         private void ApplyChaseView()
         {
