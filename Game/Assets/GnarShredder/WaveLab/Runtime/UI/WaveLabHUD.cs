@@ -12,22 +12,56 @@ namespace GnarShredder.WaveLab
             "Experiments"
         };
 
-        // Where the panels are this frame, so SurferInput can ignore fingers
-        // that land on them. IMGUI consumes clicks for its own widgets, but the
-        // touch controls read the raw touch stream and would otherwise treat a
-        // slider drag as a paddle stroke.
-        private static Rect _mainPanelRect;
-        private static Rect _experimentsPanelRect;
-
         private GUIStyle _panelStyle;
         private GUIStyle _buttonStyle;
         private GUIStyle _labelStyle;
-        private bool _experimentsOpen;
+
+        // Static because SurferInput asks about it from Update, and there is
+        // exactly one HUD.
+        private static bool _experimentsOpen;
 
         public IReadOnlyList<string> ControlNames => ApprovedControlNames;
 
+        private static bool Portrait => Screen.height > Screen.width;
+
+        /// <summary>Where the settings panel sits. Derived on demand rather
+        /// than cached from the last draw: <see cref="SurferInput"/> asks in
+        /// Update, which runs before OnGUI, so a cached rect is a frame stale —
+        /// and on the frame the device rotates that stale rect is on the wrong
+        /// side of the screen entirely.</summary>
+        private static Rect MainPanel()
+        {
+            var width = Mathf.Min(370f, Screen.width - 24f);
+            var height = Portrait ? Mathf.Min(652f, Screen.height * 0.48f) : 682f;
+            // Both orientations anchor to the top: the bottom band belongs to
+            // the touch controls (see SurferInput), and in portrait the panel
+            // used to sit right on top of them.
+            return Portrait
+                ? new Rect(12f, 12f, width, height)
+                : new Rect(Screen.width - width - 12f, 12f, width, height);
+        }
+
+        private static Rect ExperimentsPanel()
+        {
+            if (!_experimentsOpen)
+            {
+                return Rect.zero;
+            }
+
+            var width = Mathf.Min(340f, Screen.width - 24f);
+            var height = Application.isMobilePlatform ? 300f : 190f;
+            // Opens opposite the main panel so it never covers the sliders.
+            return Portrait
+                ? new Rect(12f, Mathf.Min(MainPanel().yMax + 12f, Screen.height - height - 12f), width, height)
+                : new Rect(12f, 12f, width, height);
+        }
+
+        /// <summary>True where a finger belongs to the HUD rather than to the
+        /// touch controls. IMGUI consumes clicks for its own widgets, but the
+        /// controls read the raw touch stream and would otherwise take a slider
+        /// drag for a paddle stroke.</summary>
         public static bool PanelBlocks(Vector2 guiPoint) =>
-            _mainPanelRect.Contains(guiPoint) || _experimentsPanelRect.Contains(guiPoint);
+            MainPanel().Contains(guiPoint) || ExperimentsPanel().Contains(guiPoint);
 
         public void OnGUI()
         {
@@ -38,17 +72,9 @@ namespace GnarShredder.WaveLab
             }
 
             EnsureStyles();
-            var portrait = Screen.height > Screen.width;
-            var panelWidth = Mathf.Min(370f, Screen.width - 24f);
-            var panelHeight = portrait ? Mathf.Min(652f, Screen.height * 0.48f) : 682f;
-            // Both orientations anchor to the top: the bottom band belongs to
-            // the touch controls (see SurferInput), and in portrait the panel
-            // used to sit right on top of them.
-            var panel = portrait
-                ? new Rect(12f, 12f, panelWidth, panelHeight)
-                : new Rect(Screen.width - panelWidth - 12f, 12f, panelWidth, panelHeight);
+            var portrait = Portrait;
+            var panel = MainPanel();
             GUI.Box(panel, GUIContent.none, _panelStyle);
-            _mainPanelRect = panel;
 
             var x = panel.x + 14f;
             var y = panel.y + 12f;
@@ -158,26 +184,18 @@ namespace GnarShredder.WaveLab
                     _labelStyle);
             }
 
-            DrawExperiments(panel, portrait, surferInput);
+            DrawExperiments(surferInput);
         }
 
-        // Opens opposite the main panel so it never covers the sliders, and
-        // never over the bottom band where the controls being placed live.
-        private void DrawExperiments(Rect main, bool portrait, SurferInput surferInput)
+        private void DrawExperiments(SurferInput surferInput)
         {
             if (!_experimentsOpen)
             {
-                _experimentsPanelRect = Rect.zero;
                 return;
             }
 
-            var width = Mathf.Min(340f, Screen.width - 24f);
-            var height = Application.isMobilePlatform ? 300f : 190f;
-            var panel = portrait
-                ? new Rect(12f, Mathf.Min(main.yMax + 12f, Screen.height - height - 12f), width, height)
-                : new Rect(12f, 12f, width, height);
+            var panel = ExperimentsPanel();
             GUI.Box(panel, GUIContent.none, _panelStyle);
-            _experimentsPanelRect = panel;
 
             var x = panel.x + 14f;
             var y = panel.y + 12f;

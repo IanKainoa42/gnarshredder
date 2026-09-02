@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.EnhancedTouch;
@@ -76,6 +77,12 @@ namespace GnarShredder.WaveLab
         private int _sitTouch = -1;
         private int _dragTouch = -1;
         private bool _draggingStick;
+
+        // Every finger id seen last frame, and the set being filled this frame.
+        // Two sets swapped rather than one rebuilt, so the per-frame scan
+        // allocates nothing.
+        private HashSet<int> _seenTouches = new HashSet<int>();
+        private HashSet<int> _seenScratch = new HashSet<int>();
 
         private GUIStyle _labelStyle;
         private Texture2D _ringTexture;
@@ -322,6 +329,7 @@ namespace GnarShredder.WaveLab
             var stickAlive = false;
             var sitAlive = false;
             var dragAlive = false;
+            _seenScratch.Clear();
 
             for (var i = 0; i < touches.Count; i++)
             {
@@ -332,6 +340,8 @@ namespace GnarShredder.WaveLab
 
                 if (touch.phase == TouchPhase.Ended || touch.phase == TouchPhase.Canceled)
                 {
+                    // Deliberately not recorded as seen: the finger is gone, and
+                    // if its id is ever recycled the next one must read as new.
                     if (id == _dragTouch)
                     {
                         _dragTouch = -1;
@@ -340,6 +350,9 @@ namespace GnarShredder.WaveLab
 
                     continue;
                 }
+
+                var fresh = !_seenTouches.Contains(id);
+                _seenScratch.Add(id);
 
                 if (id == _dragTouch)
                 {
@@ -363,7 +376,13 @@ namespace GnarShredder.WaveLab
 
                 // Only a fresh touch may claim a control. A finger that came
                 // down on the HUD and slid out must not grab the stick.
-                if (touch.phase != TouchPhase.Began || WaveLabHUD.PanelBlocks(point))
+                //
+                // Freshness is "this id was not on screen last frame" rather
+                // than TouchPhase.Began: activeTouches reports a finger's
+                // *latest* phase, so one that lands and moves within a single
+                // frame is already Moved by the time it is read, and gating on
+                // Began would leave the controls dead.
+                if (!fresh || WaveLabHUD.PanelBlocks(point))
                 {
                     continue;
                 }
@@ -413,6 +432,8 @@ namespace GnarShredder.WaveLab
             if (!stickAlive) { _stickTouch = -1; }
             if (!sitAlive) { _sitTouch = -1; }
             if (!dragAlive && _dragTouch >= 0) { _dragTouch = -1; }
+
+            (_seenTouches, _seenScratch) = (_seenScratch, _seenTouches);
         }
 
         private void DragAnchor(Vector2 point)
