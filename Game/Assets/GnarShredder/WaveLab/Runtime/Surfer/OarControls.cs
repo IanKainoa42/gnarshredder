@@ -43,9 +43,13 @@ namespace GnarShredder.WaveLab
     ///   dragging a hand and sitting up are the same manoeuvre; at speed it is
     ///   a rail-drag carve and the rider stays on their feet.
     /// * Both thumbs down is both hands in: a straight stop, no rotation.
-    /// * Two taps on the *same* side pop the rider up. Same-side is what makes
-    ///   this unambiguous — a paddle stroke always crosses to the other thumb,
-    ///   so a stroke pair can never read as a double tap.
+    /// * A thumb pushed *up* the band pops the rider up. Every other gesture
+    ///   here is timing on a stationary thumb, so travel is the one dimension
+    ///   nothing else uses — and it is the motion itself: palms on the rails,
+    ///   push. Timing alone could not carry it. Tapping both thumbs together
+    ///   used to, and it sat a hair either side of holding both thumbs to
+    ///   stop; two gestures that far apart in meaning cannot be told apart by
+    ///   260 ms on the same two thumbs.
     /// * Resting sits, once the board has actually come to rest. The speed gate
     ///   is the "don't sit me while I'm prone" rule: a rider still gliding out
     ///   through the impact zone is not resting, they are between strokes.
@@ -61,13 +65,6 @@ namespace GnarShredder.WaveLab
         /// a stroke. Set past a comfortable tap but well short of a deliberate
         /// hold, so neither gesture has to be performed carefully.</summary>
         public const float HoldSeconds = 0.26f;
-
-        /// <summary>How close together the two thumbs have to land to read as
-        /// one two-handed press rather than two separate oars. This is the
-        /// pop-up, and it is both hands because that is how a pop-up is done:
-        /// palms on the rails, push. Same-side double tap used to own the
-        /// gesture, but a one-armed paddling rhythm is that exact input.</summary>
-        public const float PopUpPairSeconds = 0.18f;
 
         /// <summary>How long a pop-up request stays asserted. Only long enough
         /// for the pose solver to see it — <see cref="StickRider"/> remembers
@@ -160,6 +157,12 @@ namespace GnarShredder.WaveLab
         private float _lean;
         private float _standUntil = float.NegativeInfinity;
         private readonly bool[] _wasHolding = new bool[2];
+
+        /// <summary>Which thumbs have travelled far enough up the band to have
+        /// become a pop-up. A swiped thumb is out of the oar game until it
+        /// lifts: it ends no stroke and never matures into a hand in the
+        /// water, so the push that stands you up cannot also stop you.</summary>
+        private readonly bool[] _swiped = new bool[2];
         private int _lastLiftSide = -1;
         private float _lastLiftTime;
         private float _scissorUntil = float.NegativeInfinity;
@@ -175,6 +178,8 @@ namespace GnarShredder.WaveLab
             _down[1] = false;
             _wasHolding[0] = false;
             _wasHolding[1] = false;
+            _swiped[0] = false;
+            _swiped[1] = false;
             _lastStrokeSide = -1;
             _lastLiftSide = -1;
             _lastStrokeTime = time;
@@ -198,24 +203,24 @@ namespace GnarShredder.WaveLab
 
             _down[index] = true;
             _pressTime[index] = time;
+            _swiped[index] = false;
             _lastActivityTime = time;
+        }
 
-            if (!_down[1 - index] || time - _pressTime[1 - index] > PopUpPairSeconds)
-            {
-                return;
-            }
-
-            // Pop-up: both hands landed together. The thrust is dropped because
-            // you cannot stand mid-stroke — leaving it up would have the pose
-            // solver refuse the very request that just came in — and the stroke
-            // history is cleared so neither thumb pairs with what came before.
-            //
-            // Holding the same two thumbs past HoldSeconds is the stop instead,
-            // and that resolves itself: sitting outranks standing downstream, so
-            // a press that matures into a hold simply overrides this.
+        /// <summary>That thumb has been pushed up the band: pop up. Caller owns
+        /// the distance, because distance is screen space and this class has no
+        /// screen — see <see cref="OarZones.SwipeUpDistance"/>.
+        ///
+        /// Unlike every other gesture here it leaves the thrust alone. The pose
+        /// solver refuses to stand a rider mid-stroke *unless* standing was
+        /// asked for, and it was; killing the paddle would only bleed off the
+        /// speed the stand gate is about to measure.</summary>
+        public void Swipe(OarSide side, float time)
+        {
+            var index = (int)side;
+            _swiped[index] = true;
             _standUntil = time + StandHoldSeconds;
-            _lastStrokeSide = -1;
-            _thrust = 0f;
+            _lastActivityTime = time;
         }
 
         public void Release(OarSide side, float time)
@@ -228,6 +233,15 @@ namespace GnarShredder.WaveLab
 
             _down[index] = false;
             _lastActivityTime = time;
+
+            if (_swiped[index])
+            {
+                // The thumb that just pushed you to your feet is not also a
+                // paddle stroke on the way back down.
+                _swiped[index] = false;
+                _lastStrokeSide = -1;
+                return;
+            }
 
             if (time - _pressTime[index] > HoldSeconds)
             {
@@ -272,8 +286,8 @@ namespace GnarShredder.WaveLab
         /// sits the rider down, whatever the board is doing.</param>
         public OarCommand Step(float time, float deltaTime, float speed)
         {
-            var leftHold = _down[0] && time - _pressTime[0] >= HoldSeconds;
-            var rightHold = _down[1] && time - _pressTime[1] >= HoldSeconds;
+            var leftHold = _down[0] && !_swiped[0] && time - _pressTime[0] >= HoldSeconds;
+            var rightHold = _down[1] && !_swiped[1] && time - _pressTime[1] >= HoldSeconds;
             var holding = leftHold || rightHold;
             var bothHold = leftHold && rightHold;
 
@@ -312,11 +326,12 @@ namespace GnarShredder.WaveLab
                         (holding ? HoldBrakeSeconds : StrokeDecaySeconds);
             _thrust = Mathf.Max(0f, _thrust - drain);
 
-            if (holding)
+            if (bothHold)
             {
-                // A pop-up is both thumbs tapped; leaving either one in the
-                // water is the stop instead, so the hold retracts the request
-                // rather than firing it and having sitting swallow it.
+                // Both hands in the water is "put me down" — it retracts a
+                // live pop-up rather than firing alongside it and leaving
+                // sitting to swallow the request downstream. One hand in is
+                // not: that is the drag you steer with, standing or prone.
                 _standUntil = float.NegativeInfinity;
             }
 
@@ -439,6 +454,20 @@ namespace GnarShredder.WaveLab
             var x = side == OarSide.Left ? guiSafe.xMin : guiSafe.xMax - half;
             return new Rect(x, top, half, height);
         }
+
+        /// <summary>Share of the band a thumb must travel up before it reads as
+        /// a pop-up rather than an oar. A third of the band is far enough that
+        /// a thumb rocking on its own knuckle never reaches it and short enough
+        /// to be one flick.</summary>
+        public const float SwipeUpFraction = 0.34f;
+
+        /// <summary>Floor on that travel, in pixels, for small viewports.</summary>
+        public const float MinimumSwipeUp = 60f;
+
+        /// <summary>How far up the screen a claimed thumb has to move to pop the
+        /// rider up.</summary>
+        public static float SwipeUpDistance(Rect guiSafe) => Mathf.Max(
+            BandHeight(guiSafe) * SwipeUpFraction, MinimumSwipeUp);
 
         /// <summary>Which oar a touch lands on, or null for the gap, the
         /// gesture strip and everything above the band.</summary>

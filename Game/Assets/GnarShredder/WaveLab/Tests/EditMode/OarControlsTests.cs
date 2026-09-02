@@ -7,7 +7,8 @@ namespace GnarShredder.WaveLab.Tests
     /// The gesture rules, exercised directly. This is the only lane that can
     /// verify them: the scheme is two thumbs at once and the iOS Simulator
     /// offers a single mouse pointer, so nothing about cadence, a two-hand
-    /// hold, or a double tap can be reproduced by driving the app.
+    /// hold, or a swipe on one thumb while the other works can be reproduced
+    /// by driving the app.
     /// </summary>
     public sealed class OarPaddleTests
     {
@@ -264,32 +265,108 @@ namespace GnarShredder.WaveLab.Tests
             Assert.That(command.Steer, Is.EqualTo(0f).Within(1e-4f),
                 "both hands in is the stop, and must not be mistaken for the spin");
             Assert.That(command.Stand, Is.False,
-                "the two thumbs that ask for a pop-up retract it by staying in the water");
+                "two thumbs landing together is a stop; standing up is a push up the band");
         }
 
         [Test]
-        public void BothThumbsTogetherPopsUp()
+        public void PushingAThumbUpTheBandPopsYouUp()
         {
             var oars = Fresh();
             oars.Press(OarSide.Left, 0f);
-            oars.Press(OarSide.Right, 0.06f);
+            oars.Swipe(OarSide.Left, 0.1f);
 
-            var command = Peek(oars, 0.07f);
-
-            Assert.That(command.Stand, Is.True, "palms on the rails, push — that is a pop-up");
-            Assert.That(command.Paddle, Is.EqualTo(0f),
-                "RiderPoseSolver refuses a pop-up mid-stroke, so the stroke has to go");
+            Assert.That(Peek(oars, 0.11f).Stand, Is.True,
+                "palms on the rails, push — that is a pop-up");
         }
 
         [Test]
-        public void TwoThumbsFarApartAreTwoOarsNotAPopUp()
+        public void APopUpKeepsTheSpeedThatEarnedIt()
+        {
+            var oars = Fresh();
+            Stroke(oars, OarSide.Left, 0f);
+            Stroke(oars, OarSide.Right, 0.3f);
+            var paddling = Peek(oars, 0.38f).Paddle;
+
+            oars.Press(OarSide.Right, 0.4f);
+            oars.Swipe(OarSide.Right, 0.5f);
+
+            Assert.That(paddling, Is.GreaterThan(0f));
+            Assert.That(Peek(oars, 0.5f).Paddle, Is.GreaterThan(0f),
+                "the stand gate measures speed, so killing the paddle would sabotage the request");
+        }
+
+        [Test]
+        public void TheThumbThatPoppedYouUpIsNotAlsoAStroke()
         {
             var oars = Fresh();
             oars.Press(OarSide.Left, 0f);
-            oars.Press(OarSide.Right, OarPaddle.PopUpPairSeconds + 0.05f);
+            oars.Swipe(OarSide.Left, 0.1f);
+            oars.Release(OarSide.Left, 0.15f);
 
-            Assert.That(Peek(oars, OarPaddle.PopUpPairSeconds + 0.06f).Stand, Is.False,
-                "landing one hand and then the other is reaching for the water, not standing up");
+            Assert.That(Peek(oars, 0.16f).Paddle, Is.EqualTo(0f),
+                "the push that stands you up must not land a paddle pulse on the way back down");
+        }
+
+        [Test]
+        public void ASwipedThumbNeverBecomesAHandInTheWater()
+        {
+            var oars = Fresh();
+            oars.Press(OarSide.Left, 0f);
+            oars.Swipe(OarSide.Left, 0.1f);
+
+            var command = oars.Step(0.5f, 0.5f, 3f);
+
+            Assert.That(command.Steer, Is.EqualTo(0f).Within(1e-4f),
+                "resting the thumb at the top of its push is not a drag");
+            Assert.That(command.Sit, Is.False);
+            Assert.That(command.Stand, Is.True);
+        }
+
+        [Test]
+        public void BothHandsInTheWaterPutAStandingRiderBackDown()
+        {
+            var oars = Fresh();
+            oars.Press(OarSide.Left, 0f);
+            oars.Swipe(OarSide.Left, 0.1f);
+            oars.Release(OarSide.Left, 0.15f);
+
+            oars.Press(OarSide.Left, 0.2f);
+            oars.Press(OarSide.Right, 0.25f);
+            var command = oars.Step(0.55f, 0.35f, 3f);
+
+            Assert.That(command.Sit, Is.True);
+            Assert.That(command.Stand, Is.False,
+                "both hands down is how you ask to come off your feet");
+        }
+
+        [Test]
+        public void OneHandInTheWaterTurnsAStandingRiderWithoutDroppingThem()
+        {
+            var oars = Fresh();
+            oars.Press(OarSide.Left, 0f);
+            oars.Swipe(OarSide.Left, 0.1f);
+            oars.Release(OarSide.Left, 0.15f);
+
+            oars.Press(OarSide.Right, 0.2f);
+            var command = oars.Step(0.5f, 0.3f, 3f);
+
+            Assert.That(command.Steer, Is.GreaterThan(0f),
+                "leaning on a rail is how a standing rider turns");
+            Assert.That(command.Stand, Is.True,
+                "one hand down is a turn, not a request to sit");
+            Assert.That(command.Sit, Is.False);
+        }
+
+        [Test]
+        public void ResetForgetsAPopUp()
+        {
+            var oars = Fresh();
+            oars.Press(OarSide.Left, 0f);
+            oars.Swipe(OarSide.Left, 0.1f);
+
+            oars.Reset(0.2f);
+
+            Assert.That(Peek(oars, 0.25f).Stand, Is.False);
         }
 
         [Test]
@@ -301,7 +378,7 @@ namespace GnarShredder.WaveLab.Tests
                 var side = (i % 2) == 0 ? OarSide.Left : OarSide.Right;
                 Stroke(oars, side, i * 0.16f);
                 Assert.That(Peek(oars, i * 0.16f + 0.09f).Stand, Is.False,
-                    "a stroke lifts before the next lands, so the two thumbs are never down together");
+                    "a thumb that never travels up the band is an oar, whatever its rhythm");
             }
         }
 
@@ -313,7 +390,7 @@ namespace GnarShredder.WaveLab.Tests
             {
                 Stroke(oars, OarSide.Right, i * 0.2f);
                 Assert.That(Peek(oars, i * 0.2f + 0.09f).Stand, Is.False,
-                    "the gesture that used to stand you up is now how you paddle one-armed");
+                    "the gestures that used to stand you up are both ordinary paddling now");
             }
         }
 
@@ -472,6 +549,18 @@ namespace GnarShredder.WaveLab.Tests
                 OarZones.BandHeight(shortGui),
                 Is.GreaterThanOrEqualTo(OarZones.MinimumBandHeight - 1e-3f),
                 "a third of a landscape phone's height is not much to aim at");
+        }
+
+        [Test]
+        public void APopUpSwipeIsShorterThanTheBandButLongerThanAThumbRoll()
+        {
+            var gui = Gui;
+            var swipe = OarZones.SwipeUpDistance(gui);
+
+            Assert.That(swipe, Is.GreaterThanOrEqualTo(OarZones.MinimumSwipeUp - 1e-3f),
+                "a swipe short enough to happen by accident would stand the rider up at random");
+            Assert.That(swipe, Is.LessThan(OarZones.BandHeight(gui)),
+                "a thumb cannot travel further up than the band it started in");
         }
 
         [Test]

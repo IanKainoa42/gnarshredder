@@ -182,9 +182,32 @@ namespace GnarShredder.WaveLab
                     new Rect(12f, hintY, Screen.width - 24f, 24f),
                     Localization.Format(hintKey, Localization.Get(modeKey), boardSpeed.ToString("0.0")),
                     _labelStyle);
+
+                DrawStandCue(controller, hintY);
             }
 
             DrawExperiments();
+        }
+
+        // The pop-up gesture only opens a gate: the pose solver still wants a
+        // wave under the board and riding speed on top of it, so on flat water
+        // a perfect swipe does nothing and the player has no way to tell that
+        // from a control that is broken. This is the difference — it appears
+        // exactly when the swipe would be accepted, and only while the rider is
+        // still down.
+        private void DrawStandCue(WaveLabController controller, float hintY)
+        {
+            var rider = controller.Rider;
+            if (rider == null || !rider.RideReady ||
+                rider.Pose != RiderPose.Prone && rider.Pose != RiderPose.Sitting)
+            {
+                return;
+            }
+
+            GUI.Label(
+                new Rect(12f, hintY - 30f, Screen.width - 24f, 26f),
+                Localization.Get(Localization.Key.StandCue),
+                _labelStyle);
         }
 
         // Nothing here is configurable any more: the oar zones are half the

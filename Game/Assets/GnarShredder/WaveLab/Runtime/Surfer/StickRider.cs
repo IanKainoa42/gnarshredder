@@ -28,6 +28,14 @@ namespace GnarShredder.WaveLab
 
         public RiderPose Pose { get; private set; }
 
+        /// <summary>Whether a pop-up would actually be accepted right now: the
+        /// board is running with a wave and carrying enough speed for
+        /// <see cref="RiderPoseSolver"/> to stand the rider up. The gesture
+        /// only opens the gate — on flat water the perfect swipe does nothing —
+        /// so the HUD reads this to say when the gate is open rather than
+        /// leaving the player pushing at a wall.</summary>
+        public bool RideReady { get; private set; }
+
         public void Bind(SurfboardBody board)
         {
             _board = board;
@@ -57,6 +65,8 @@ namespace GnarShredder.WaveLab
                                      Vector3.Dot(flat.normalized, waveDirection.normalized) > 0.25f &&
                                      Vector3.Dot(flat, forwardFlat) > 0f;
                 _rideTimer = movingWithWave ? _rideTimer + Time.deltaTime : 0f;
+                RideReady = _rideTimer >= RideConfirmSeconds &&
+                            _board.Speed >= RiderPoseSolver.PopUpSpeed;
                 Pose = RiderPoseSolver.Select(
                     _board.Speed,
                     _board.Steer,

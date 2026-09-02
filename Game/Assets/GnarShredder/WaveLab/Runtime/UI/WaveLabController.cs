@@ -92,6 +92,11 @@ namespace GnarShredder.WaveLab
 
         public SurfboardBody Surfer { get; private set; }
 
+        /// <summary>The rider riding <see cref="Surfer"/>, so the HUD can read
+        /// the pose and whether a pop-up would be accepted. Null whenever the
+        /// surfer is off.</summary>
+        public StickRider Rider => _rider;
+
         public WaterQueryService Query => _query;
 
         public CrestSheetSystem CrestSheets => _crestSheets;

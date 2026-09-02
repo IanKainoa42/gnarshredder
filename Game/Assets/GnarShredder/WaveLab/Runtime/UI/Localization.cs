@@ -44,6 +44,7 @@ namespace GnarShredder.WaveLab
             SpeedLabel,
             SurfHint,
             SurfHintTouch,
+            StandCue,
             SurfModeManual,
             SurfModeAuto,
             TouchOarLeft,
@@ -96,8 +97,10 @@ namespace GnarShredder.WaveLab
                 "SURF [{0}]  {1} m/s    thumbs are oars  ·  tap to paddle, faster = quicker  ·  " +
                 "tap one side only and you arc the other way  ·  hold one to drag that hand and pivot  ·  " +
                 "hold both to stop  ·  hold one then the other to sit and spin  ·  " +
-                "tap both together to pop up  ·  gauge bands = 0.5 m"
+                "swipe a thumb UP the band to pop up, once you have the wave  ·  " +
+                "standing, hold a thumb to lean and turn that way  ·  gauge bands = 0.5 m"
             },
+            { Key.StandCue, "▲  SWIPE UP TO STAND" },
             { Key.SurfModeManual, "MANUAL" },
             { Key.SurfModeAuto, "AUTO" },
             { Key.TouchOarLeft, "LEFT OAR" },
@@ -123,7 +126,14 @@ namespace GnarShredder.WaveLab
                 "Hold both to stop.\n" +
                 "Hold one, then the other, over and\n" +
                 "over to sit up and spin.\n\n" +
-                "Tap both together to pop up.\n" +
+                "Swipe a thumb UP the band to\n" +
+                "pop up. It only works once you\n" +
+                "have the wave and the speed —\n" +
+                "SWIPE UP TO STAND appears when\n" +
+                "the board is ready.\n\n" +
+                "On your feet, hold a thumb to\n" +
+                "lean on that rail and turn that\n" +
+                "way. Let go to run straight.\n\n" +
                 "Rest and you sit up."
             },
             { Key.ButtonClose, "Close" }

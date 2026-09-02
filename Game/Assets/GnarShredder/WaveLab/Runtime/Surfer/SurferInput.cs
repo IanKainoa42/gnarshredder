@@ -22,9 +22,12 @@ namespace GnarShredder.WaveLab
     /// of the screen is split into a left oar and a right oar, and every
     /// control falls out of how long a thumb stays down and which one went
     /// before it: alternate them to paddle, hold one to put that hand in the
-    /// water and pivot, hold both to stop, tap the same one twice to pop up,
+    /// water and pivot, hold both to stop, push one up the screen to pop up,
     /// rest and you sit. <see cref="OarPaddle"/> owns those rules; this class
-    /// only turns fingers into presses and releases and draws the zones.
+    /// turns fingers into presses, releases and swipes and draws the zones.
+    /// The swipe is the one gesture that wants a position rather than a clock,
+    /// so the distance is measured here and the paddle is only told it
+    /// happened.
     ///
     /// Keyboard is the same scheme on keys and is deliberately unchanged: A/D
     /// or Left/Right steer, W/Up paddles, S/Down sits, Shift sprints. Space
@@ -57,6 +60,12 @@ namespace GnarShredder.WaveLab
         private Rect _guiSafe;
         private bool _guiSafeKnown;
         private readonly int[] _oarTouch = { -1, -1 };
+
+        // Where each claimed thumb landed, so the distance it has since
+        // travelled up the screen can be measured. IMGUI coordinates, so up is
+        // a *smaller* y and the rise is press-minus-now.
+        private readonly float[] _oarPressY = { 0f, 0f };
+        private readonly bool[] _oarSwiped = { false, false };
 
         // Every finger id seen last frame, and the set being filled this frame.
         // Two sets swapped rather than one rebuilt, so the per-frame scan
@@ -280,8 +289,8 @@ namespace GnarShredder.WaveLab
                 var fresh = !_seenTouches.Contains(id);
                 _seenScratch.Add(id);
 
-                if (id == _oarTouch[0]) { leftAlive = true; continue; }
-                if (id == _oarTouch[1]) { rightAlive = true; continue; }
+                if (id == _oarTouch[0]) { leftAlive = true; TrackSwipe(0, point.y, now); continue; }
+                if (id == _oarTouch[1]) { rightAlive = true; TrackSwipe(1, point.y, now); continue; }
 
                 // Only a fresh touch may claim an oar. A finger that came down
                 // on the HUD and slid into the band must not start a stroke.
@@ -312,6 +321,8 @@ namespace GnarShredder.WaveLab
                 }
 
                 _oarTouch[index] = id;
+                _oarPressY[index] = point.y;
+                _oarSwiped[index] = false;
                 if (index == 0) { leftAlive = true; } else { rightAlive = true; }
                 _oars.Press(side.Value, now);
             }
@@ -323,6 +334,21 @@ namespace GnarShredder.WaveLab
             if (!rightAlive) { ReleaseSide(OarSide.Right, now); }
 
             (_seenTouches, _seenScratch) = (_seenScratch, _seenTouches);
+        }
+
+        // A claimed thumb pushed far enough up the screen is the pop-up. The
+        // travel is measured from where the finger landed and fires once, so a
+        // thumb that keeps sliding does not re-request it every frame; the flag
+        // is cleared when that oar is claimed again.
+        private void TrackSwipe(int index, float y, float now)
+        {
+            if (_oarSwiped[index] || _oarPressY[index] - y < OarZones.SwipeUpDistance(_guiSafe))
+            {
+                return;
+            }
+
+            _oarSwiped[index] = true;
+            _oars.Swipe((OarSide)index, now);
         }
 
         private void ReleaseIfClaimed(int id, float now)
