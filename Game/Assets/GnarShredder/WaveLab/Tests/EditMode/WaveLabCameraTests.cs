@@ -218,5 +218,56 @@ namespace GnarShredder.WaveLab.Tests
                 Cleanup(facingOut);
             }
         }
+
+        /// <summary>The opening frame is the whole report: a Mac player that
+        /// loses focus stops updating (runInBackground), so whatever the very
+        /// first frames showed is what stays on screen. If the camera is still
+        /// flying in from its parked seaward pose, that frozen frame is empty
+        /// ocean - which is exactly how "there's no surfer" gets reported.
+        /// </summary>
+        [Test]
+        public void FollowTargetIsInFrameImmediately()
+        {
+            var rider = new GameObject("Rider");
+            rider.transform.position = new Vector3(-12f, 0.1f, 15.6f);
+
+            var host = new GameObject("Camera");
+            var camera = host.AddComponent<Camera>();
+            camera.fieldOfView = 52f;
+            camera.aspect = 2.44f;
+            var rig = host.AddComponent<WaveLabCamera>();
+            rig.Awake();
+            rig.SetView(WaveLabCamera.ViewMode.FollowCrest);
+
+            // The parked pose Awake() lands on with nobody to follow.
+            host.transform.position = new Vector3(0f, 3.2f, -24f);
+
+            rig.SetFollowTarget(rider.transform);
+
+            // Inside the frustum is not the bar: the parked pose is 41 m out,
+            // which keeps the rider technically on screen as a handful of
+            // pixels. The chase shot sits ~7 m back, so anything past 12 m
+            // means the camera is still flying in.
+            var viewport = camera.WorldToViewportPoint(rider.transform.position);
+            Assert.That(viewport.z, Is.GreaterThan(0f), "rider is behind the camera");
+            Assert.That(viewport.x, Is.InRange(0.25f, 0.75f), "rider is not centred");
+            Assert.That(viewport.y, Is.InRange(0.1f, 0.9f), "rider is off frame vertically");
+            Assert.That(
+                Vector3.Distance(camera.transform.position, rider.transform.position),
+                Is.LessThan(12f), "camera has not closed on the rider");
+
+            Object.DestroyImmediate(host);
+            Object.DestroyImmediate(rider);
+        }
+
+        /// <summary>A wave pool that stops solving the moment another window
+        /// takes focus reads as a broken build: the surfer is frozen wherever
+        /// the last frame left them, and clicking back in snaps time forward.
+        /// </summary>
+        [Test]
+        public void ThePlayerKeepsRunningWithoutFocus()
+        {
+            Assert.That(UnityEditor.PlayerSettings.runInBackground, Is.True);
+        }
     }
 }

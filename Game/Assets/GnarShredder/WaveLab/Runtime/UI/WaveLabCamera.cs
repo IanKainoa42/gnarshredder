@@ -26,6 +26,7 @@ namespace GnarShredder.WaveLab
         private Vector2 _crestDirection = Vector2.up;
         private float _crestRadius;
         private bool _hasCrest;
+        private bool _snapFollow;
 
         public Camera Camera => targetCamera;
 
@@ -137,7 +138,24 @@ namespace GnarShredder.WaveLab
         public void SetFollowTarget(Transform target)
         {
             followTarget = target;
+
+            // Snap, don't glide. The smoothing keeps a moving rider from
+            // jittering, but on the frame a surfer first appears the camera is
+            // still parked 40 m out to sea, and easing in from there spends a
+            // second showing empty water. A Mac player that never takes focus
+            // freezes on exactly those frames, which is how a surfer that did
+            // spawn gets reported missing.
+            _snapFollow = true;
+            ApplyView();
+            _snapFollow = false;
         }
+
+        /// <summary>Per-frame follow weight, or a hard 1 when the shot has to
+        /// land this frame: outside play mode, or on a target change.</summary>
+        private float FollowBlend(float responsiveness) =>
+            Application.isPlaying && !_snapFollow
+                ? 1f - Mathf.Exp(-responsiveness * Time.deltaTime)
+                : 1f;
 
         private void ApplyView()
         {
@@ -301,13 +319,11 @@ namespace GnarShredder.WaveLab
             }
 
             var desired = followTarget.position - heading * distance + Vector3.up * height;
-            var blend = Application.isPlaying ? 1f - Mathf.Exp(-responsiveness * Time.deltaTime) : 1f;
+            var blend = FollowBlend(responsiveness);
             var position = Vector3.Lerp(transform.position, desired, blend);
             var lookTarget = followTarget.position + heading * aimAhead + Vector3.up * aimHeight;
             var targetRotation = Quaternion.LookRotation(lookTarget - position, Vector3.up);
-            var rotation = Application.isPlaying
-                ? Quaternion.Slerp(transform.rotation, targetRotation, blend)
-                : targetRotation;
+            var rotation = Quaternion.Slerp(transform.rotation, targetRotation, blend);
             transform.SetPositionAndRotation(position, rotation);
         }
 
@@ -321,14 +337,12 @@ namespace GnarShredder.WaveLab
             // watching in the same frame no matter which way the board points.
             var desired = followTarget.position + Vector3.forward * ChaseDistance +
                           Vector3.up * ChaseHeight;
-            var blend = Application.isPlaying ? 1f - Mathf.Exp(-4f * Time.deltaTime) : 1f;
+            var blend = FollowBlend(4f);
             var position = Vector3.Lerp(transform.position, desired, blend);
             var lookTarget = followTarget.position + Vector3.up * ChaseAimHeight +
                              Vector3.back * ChaseSeawardBias;
             var targetRotation = Quaternion.LookRotation(lookTarget - position, Vector3.up);
-            var rotation = Application.isPlaying
-                ? Quaternion.Slerp(transform.rotation, targetRotation, blend)
-                : targetRotation;
+            var rotation = Quaternion.Slerp(transform.rotation, targetRotation, blend);
             transform.SetPositionAndRotation(position, rotation);
         }
     }

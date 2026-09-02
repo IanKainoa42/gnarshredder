@@ -108,6 +108,7 @@ namespace GnarShredder.WaveLab
             Hud = GetComponent<WaveLabHUD>() ?? gameObject.AddComponent<WaveLabHUD>();
             Diagnostics = GetComponent<WaveDiagnostics>() ?? gameObject.AddComponent<WaveDiagnostics>();
             CameraRig = FindFirstObjectByType<WaveLabCamera>();
+            WaveLabFrameCapture.AttachIfRequested(gameObject);
             InitializeSimulation();
         }
 
@@ -375,6 +376,17 @@ namespace GnarShredder.WaveLab
             _surferObject = Surfer.gameObject;
             _rider = Surfer.GetComponentInChildren<StickRider>();
             CameraRig?.SetFollowTarget(Surfer.transform);
+
+            // "There's no surfer" has been reported five times and has never
+            // once reproduced in the editor, so the player log has to be able
+            // to answer it without a debugger: where the rig landed, and
+            // whether a camera is actually pointed at it.
+            Debug.Log(
+                $"WaveLab surfer spawned at {Surfer.transform.position} " +
+                $"camera={(CameraRig == null ? "none" : CameraRig.View.ToString())} " +
+                $"camPos={(CameraRig == null || CameraRig.Camera == null ? Vector3.zero : CameraRig.Camera.transform.position)} " +
+                $"fov={(CameraRig == null || CameraRig.Camera == null ? 0f : CameraRig.Camera.fieldOfView)} " +
+                $"screen={Screen.width}x{Screen.height}");
         }
 
         private void DespawnSurfer()
