@@ -10,11 +10,52 @@ namespace GnarShredder.WaveLab
     {
         private readonly WaveGridDescriptor _grid;
         private readonly WaveFieldSnapshot _snapshot;
+        private bool _refreshInFlight;
+        private float _pendingSimTime = float.NaN;
 
         public WaterQueryService(WaveGridDescriptor grid, WaveFieldSnapshot snapshot)
         {
             _grid = grid;
             _snapshot = snapshot;
+            Cache = new WaveFieldCache(grid);
+        }
+
+        public WaveFieldCache Cache { get; }
+
+        public WaveGridDescriptor Grid => _grid;
+
+        /// <summary>
+        /// Kicks one asynchronous readback of the wave field into <see cref="Cache"/>.
+        /// Call once per frame; overlapping calls while a readback is in flight are ignored.
+        /// </summary>
+        /// <param name="simTime">Current simulation time; consecutive refreshes use it to
+        /// derive the surface's vertical velocity. NaN disables the derivative.</param>
+        public void Refresh(float simTime = float.NaN)
+        {
+            if (_refreshInFlight || !_snapshot.IsValid)
+            {
+                return;
+            }
+
+            _refreshInFlight = true;
+            _pendingSimTime = simTime;
+            ReadbackAll(
+                (hydrodynamics, bathymetry, breakers, rollers) =>
+                {
+                    Cache.Store(hydrodynamics, bathymetry, breakers, rollers, _pendingSimTime);
+                    _refreshInFlight = false;
+                },
+                () => _refreshInFlight = false);
+        }
+
+        /// <summary>
+        /// Synchronous sample from the cached wave field. Returns false until the
+        /// first <see cref="Refresh"/> completes or when the position is outside the domain.
+        /// </summary>
+        public bool TrySample(Vector2 position, out WaveSample sample)
+        {
+            sample = Cache.Sample(position);
+            return sample.IsValid;
         }
 
         public void RequestSamples(IReadOnlyList<Vector2> positions, Action<IReadOnlyList<WaveSample>> callback)
@@ -43,32 +84,56 @@ namespace GnarShredder.WaveLab
                 return;
             }
 
-            AsyncGPUReadback.Request(_snapshot.Hydrodynamics, 0, request =>
-            {
-                if (request.hasError)
+            ReadbackAll(
+                (hydrodynamics, bathymetry, breakers, rollers) =>
+                {
+                    for (var index = 0; index < copiedPositions.Length; index++)
+                    {
+                        samples[index] = WaveFieldCache.Sample(
+                            _grid, copiedPositions[index], hydrodynamics, bathymetry, breakers, rollers);
+                    }
+                    callback(samples);
+                },
+                () =>
                 {
                     FillInvalid(samples);
                     callback(samples);
+                });
+        }
+
+        private void ReadbackAll(Action<Vector4[], float[], Vector4[], float[]> onComplete, Action onError)
+        {
+            // Each nested request re-validates its texture: a simulation reset can
+            // destroy the snapshot's RenderTextures while a chain is in flight.
+            if (_snapshot.Hydrodynamics == null)
+            {
+                onError();
+                return;
+            }
+
+            AsyncGPUReadback.Request(_snapshot.Hydrodynamics, 0, request =>
+            {
+                if (request.hasError || _snapshot.Bathymetry == null)
+                {
+                    onError();
                     return;
                 }
 
                 var hydrodynamics = request.GetData<Vector4>().ToArray();
                 AsyncGPUReadback.Request(_snapshot.Bathymetry, 0, bathymetryRequest =>
                 {
-                    if (bathymetryRequest.hasError)
+                    if (bathymetryRequest.hasError || _snapshot.BreakerState == null)
                     {
-                        FillInvalid(samples);
-                        callback(samples);
+                        onError();
                         return;
                     }
 
                     var bathymetry = bathymetryRequest.GetData<float>().ToArray();
                     AsyncGPUReadback.Request(_snapshot.BreakerState, 0, breakerRequest =>
                     {
-                        if (breakerRequest.hasError)
+                        if (breakerRequest.hasError || _snapshot.RollerEnergy == null)
                         {
-                            FillInvalid(samples);
-                            callback(samples);
+                            onError();
                             return;
                         }
 
@@ -77,78 +142,16 @@ namespace GnarShredder.WaveLab
                         {
                             if (rollerRequest.hasError)
                             {
-                                FillInvalid(samples);
-                                callback(samples);
+                                onError();
                                 return;
                             }
 
                             var rollers = rollerRequest.GetData<float>().ToArray();
-                            PopulateSamples(copiedPositions, hydrodynamics, bathymetry, breakers, rollers, samples);
-                            callback(samples);
+                            onComplete(hydrodynamics, bathymetry, breakers, rollers);
                         });
                     });
                 });
             });
-        }
-
-        private void PopulateSamples(
-            IReadOnlyList<Vector2> positions,
-            IReadOnlyList<Vector4> hydrodynamics,
-            IReadOnlyList<float> bathymetry,
-            IReadOnlyList<Vector4> breakers,
-            IReadOnlyList<float> rollers,
-            IList<WaveSample> destination)
-        {
-            for (var index = 0; index < positions.Count; index++)
-            {
-                var position = positions[index];
-                if (!_grid.Contains(position))
-                {
-                    destination[index] = WaveSample.Invalid;
-                    continue;
-                }
-
-                var cell = _grid.WorldToCell(position);
-                var cellIndex = cell.y * _grid.Width + cell.x;
-                var hydro = hydrodynamics[cellIndex];
-                var depth = Mathf.Max(hydro.x, GpuNearshoreSolver.DryDepth);
-                var eta = hydro.w;
-                var left = hydrodynamics[cell.y * _grid.Width + Mathf.Max(cell.x - 1, 0)].w;
-                var right = hydrodynamics[cell.y * _grid.Width + Mathf.Min(cell.x + 1, _grid.Width - 1)].w;
-                var back = hydrodynamics[Mathf.Max(cell.y - 1, 0) * _grid.Width + cell.x].w;
-                var front = hydrodynamics[Mathf.Min(cell.y + 1, _grid.Height - 1) * _grid.Width + cell.x].w;
-                var normal = new Vector3(
-                    -(right - left) / (2f * _grid.CellSize.x),
-                    1f,
-                    -(front - back) / (2f * _grid.CellSize.y)).normalized;
-
-                var bathyLeft = bathymetry[cell.y * _grid.Width + Mathf.Max(cell.x - 1, 0)];
-                var bathyRight = bathymetry[cell.y * _grid.Width + Mathf.Min(cell.x + 1, _grid.Width - 1)];
-                var bathyBack = bathymetry[Mathf.Max(cell.y - 1, 0) * _grid.Width + cell.x];
-                var bathyFront = bathymetry[Mathf.Min(cell.y + 1, _grid.Height - 1) * _grid.Width + cell.x];
-                var bathymetryNormal = new Vector3(
-                    (bathyRight - bathyLeft) / (2f * _grid.CellSize.x),
-                    1f,
-                    (bathyFront - bathyBack) / (2f * _grid.CellSize.y)).normalized;
-
-                var breaker = breakers[cellIndex];
-                var phase = (BreakerPhase)Mathf.Clamp(Mathf.RoundToInt(breaker.y), 0, (int)BreakerPhase.Dissipated);
-                var direction = new Vector2(breaker.z, breaker.w);
-                destination[index] = new WaveSample(
-                    true,
-                    eta,
-                    normal,
-                    new Vector2(hydro.y, hydro.z) / depth,
-                    0f,
-                    Vector3.zero,
-                    depth,
-                    bathymetryNormal,
-                    phase,
-                    direction.sqrMagnitude > 1e-8f ? direction.normalized : Vector2.up,
-                    Mathf.Max(0f, rollers[cellIndex]),
-                    false,
-                    Vector3.zero);
-            }
         }
 
         private static void FillInvalid(IList<WaveSample> samples)

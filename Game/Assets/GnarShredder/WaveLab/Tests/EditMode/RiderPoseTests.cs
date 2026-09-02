@@ -1,0 +1,62 @@
+using NUnit.Framework;
+
+namespace GnarShredder.WaveLab.Tests
+{
+    public sealed class RiderPoseTests
+    {
+        [Test]
+        public void SlowBoardKeepsRiderProne()
+        {
+            Assert.That(RiderPoseSolver.Select(0.5f, 0f, true), Is.EqualTo(RiderPose.Prone));
+        }
+
+        [Test]
+        public void FastPaddleOutAgainstTheWaveStaysProne()
+        {
+            Assert.That(RiderPoseSolver.Select(5f, 0f, false), Is.EqualTo(RiderPose.Prone),
+                "moving against the wave direction must never pop the rider up");
+        }
+
+        [Test]
+        public void SprintPaddleSpeedStaysProne()
+        {
+            Assert.That(RiderPoseSolver.Select(1.9f, 0f, true), Is.EqualTo(RiderPose.Prone));
+        }
+
+        [Test]
+        public void IntermediateSpeedPopsUp()
+        {
+            Assert.That(RiderPoseSolver.Select(3f, 0f, true), Is.EqualTo(RiderPose.PopUp));
+        }
+
+        [Test]
+        public void FastStraightLineRides()
+        {
+            Assert.That(RiderPoseSolver.Select(3.6f, 0.1f, true), Is.EqualTo(RiderPose.Riding));
+        }
+
+        [Test]
+        public void HardSteerCarvesInBothDirections()
+        {
+            Assert.That(RiderPoseSolver.Select(3.6f, 0.6f, true), Is.EqualTo(RiderPose.Carving));
+            Assert.That(RiderPoseSolver.Select(3.6f, -0.6f, true), Is.EqualTo(RiderPose.Carving));
+        }
+
+        [Test]
+        public void PaddlingHoldsTheRiderProneUntilReleased()
+        {
+            Assert.That(RiderPoseSolver.Select(5f, 0f, true, paddling: true), Is.EqualTo(RiderPose.Prone),
+                "the last strokes down the face happen on the belly");
+            Assert.That(RiderPoseSolver.Select(5f, 0f, true, paddling: false), Is.EqualTo(RiderPose.Riding),
+                "releasing the paddle with the wave under the board is the pop-up");
+        }
+
+        [Test]
+        public void SittingWinsAtAnySpeed()
+        {
+            Assert.That(RiderPoseSolver.Select(0.2f, 0f, false, sitting: true), Is.EqualTo(RiderPose.Sitting));
+            Assert.That(RiderPoseSolver.Select(5f, 0.6f, true, sitting: true), Is.EqualTo(RiderPose.Sitting),
+                "the surfer chose to sit; no speed may stand them up");
+        }
+    }
+}

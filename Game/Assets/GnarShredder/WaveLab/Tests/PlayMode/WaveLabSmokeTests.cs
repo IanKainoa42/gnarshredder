@@ -18,7 +18,7 @@ namespace GnarShredder.WaveLab.Tests
             Assert.That(root.Hud.ControlNames, Is.EquivalentTo(new[]
             {
                 "Preset", "Swell Height", "Swell Period", "Direction", "Tide",
-                "Group Interval", "Pause", "Step", "Speed", "Reset", "Replay"
+                "Group Interval", "Pause", "Step", "Speed", "Reset", "Replay", "Surfer", "Control", "View"
             }));
             Assert.That(root.IsReady, Is.True);
         }
@@ -48,9 +48,10 @@ namespace GnarShredder.WaveLab.Tests
             root.StepOnce();
             yield return null;
             Assert.That(root.Solver.Tick, Is.EqualTo(1));
-            root.SetPreset(BathymetryPresetKind.RightPoint);
+            // Must differ from the boot default (RightPoint) or SetPreset no-ops.
+            root.SetPreset(BathymetryPresetKind.LeftPoint);
             Assert.That(root.Solver.Tick, Is.EqualTo(0));
-            Assert.That(root.Preset, Is.EqualTo(BathymetryPresetKind.RightPoint));
+            Assert.That(root.Preset, Is.EqualTo(BathymetryPresetKind.LeftPoint));
         }
     }
 }

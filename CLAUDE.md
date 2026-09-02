@@ -19,8 +19,8 @@ Toolchain is pinned: Unity `6000.3.22f1` at `/Applications/Unity/Hub/Editor/6000
 ```bash
 ./scripts/unity_test.sh editmode    # EditMode tests → TestResults/editmode.xml + .log
 ./scripts/unity_test.sh playmode    # PlayMode tests (need GPU/Metal) → TestResults/playmode.xml
-./scripts/build_mac.sh              # → Builds/macOS/GnarShredder Wave Lab.app
-./scripts/build_ios.sh              # → Builds/iOS Xcode project
+./scripts/build_mac.sh              # → Game/Builds/macOS/GnarShredder Wave Lab.app
+./scripts/build_ios.sh              # → Game/Builds/iOS Xcode project
 ```
 
 Single test class/method (the wrapper doesn't expose filtering — call Unity directly):
@@ -36,7 +36,7 @@ Compile the exported iOS project:
 
 ```bash
 DEVELOPER_DIR=/Applications/Xcode-26.6.0.app/Contents/Developer \
-  xcodebuild -project Builds/iOS/Unity-iPhone.xcodeproj -scheme Unity-iPhone \
+  xcodebuild -project Game/Builds/iOS/Unity-iPhone.xcodeproj -scheme Unity-iPhone \
   -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```
 

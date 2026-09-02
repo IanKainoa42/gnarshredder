@@ -11,21 +11,41 @@ namespace GnarShredder.WaveLab
         [SerializeField] private Material waterSurfaceMaterial;
 
         [Header("Grid")]
-        [SerializeField] private int gridWidth = 96;
-        [SerializeField] private int gridHeight = 192;
-        [SerializeField] private Vector2 domainSize = new Vector2(30f, 60f);
+        // 60×120 m at the same ~0.31 m cell the solver was tuned on. The
+        // normalized bathymetry stretches with the domain, so the beach slope
+        // halves — a longer shoaling runway and a longer peel to actually ride.
+        [SerializeField] private int gridWidth = 192;
+        [SerializeField] private int gridHeight = 384;
+        [SerializeField] private Vector2 domainSize = new Vector2(60f, 120f);
         [SerializeField] private float fixedDeltaTime = 1f / 60f;
 
         [Header("Wave controls")]
-        [SerializeField] private BathymetryPresetKind preset = BathymetryPresetKind.BeachBreak;
-        [SerializeField] private float swellHeight = 0.8f;
-        [SerializeField] private float swellPeriod = 8f;
+        // Right Point is the boot preset: it peels — the rideable wave is the
+        // whole point, and Beach Break mostly closes out.
+        [SerializeField] private BathymetryPresetKind preset = BathymetryPresetKind.RightPoint;
+        // Default swell sized so the break actually pitches: a 9 s swell in this
+        // pool is a 45 m-long mound that never steepens; 2.2 m at 6.5 s shoals
+        // into a genuinely steep front that throws a lip.
+        [SerializeField] private float swellHeight = 2.2f;
+        [SerializeField] private float swellPeriod = 6.5f;
         [SerializeField] private float directionDegrees;
         [SerializeField] private float tide;
         [SerializeField] private float groupInterval = 12f;
         [SerializeField] private float speed = 1f;
 
+        [Header("Surfer")]
+        // On by default: the rideable wave is the milestone's whole point, and
+        // booting into an empty lineup reads as "where's the surfer".
+        [SerializeField] private bool surferEnabled = true;
+
         private GpuNearshoreSolver _solver;
+        private WaterQueryService _query;
+        private CrestSheetSystem _crestSheets;
+        private CrestSheetRenderer _crestRenderer;
+        private BarrelLipRenderer _barrelRenderer;
+        private GaugePoleRig _gaugePoles;
+        private GameObject _surferObject;
+        private StickRider _rider;
         private WaterSurfaceRenderer _renderer;
         private Material _runtimeMaterial;
         private GameObject _surfaceObject;
@@ -68,6 +88,16 @@ namespace GnarShredder.WaveLab
 
         public bool IsReady => _initialized && _solver != null;
 
+        public bool SurferEnabled => surferEnabled;
+
+        public SurfboardBody Surfer { get; private set; }
+
+        public WaterQueryService Query => _query;
+
+        public CrestSheetSystem CrestSheets => _crestSheets;
+
+        public BarrelLipRenderer BarrelLip => _barrelRenderer;
+
         public void Awake()
         {
             Hud = GetComponent<WaveLabHUD>() ?? gameObject.AddComponent<WaveLabHUD>();
@@ -105,7 +135,31 @@ namespace GnarShredder.WaveLab
             }
 
             Metrics.Record(_solver, _clock, (Time.realtimeSinceStartup - frameStart) * 1000f);
-            _renderer?.Render(_solver.Snapshot, CameraRig == null ? null : CameraRig.Camera);
+            if (CameraRig != null && _rider != null)
+            {
+                CameraRig.SetFollowPose(_rider.Pose);
+            }
+            _query?.Refresh(_solver.Tick * fixedDeltaTime);
+            if (tickCount > 0 && _crestSheets != null && _query != null && _query.Cache.HasData)
+            {
+                CrestSheetDriver.EmitFromCache(_crestSheets, _query.Cache, Grid);
+                _crestSheets.Step(tickCount * fixedDeltaTime);
+                _barrelRenderer?.UpdateFromCache(_query.Cache, tickCount * fixedDeltaTime);
+                if (CameraRig != null && _barrelRenderer != null)
+                {
+                    CameraRig.SetCrestTarget(
+                        _barrelRenderer.StrongestLipPosition,
+                        _barrelRenderer.StrongestLipDirection,
+                        _barrelRenderer.StrongestLipRadius,
+                        _barrelRenderer.StrongestLipCurl);
+                }
+            }
+
+            var viewCamera = CameraRig == null ? null : CameraRig.Camera;
+            _renderer?.Render(_solver.Snapshot, viewCamera);
+            // Mesh view: crest droplets deliberately not drawn — the sheets still
+            // step (their state couples back into the bore) but nothing may
+            // obscure the wave geometry itself.
         }
 
         public void OnDestroy()
@@ -191,6 +245,24 @@ namespace GnarShredder.WaveLab
             CameraRig?.SetView(view);
         }
 
+        public void SetSurferEnabled(bool value)
+        {
+            if (surferEnabled == value)
+            {
+                return;
+            }
+
+            surferEnabled = value;
+            if (surferEnabled)
+            {
+                SpawnSurfer();
+            }
+            else
+            {
+                DespawnSurfer();
+            }
+        }
+
         public void ConfigureAssets(ComputeShader solver, ComputeShader breaker, Material surfaceMaterial)
         {
             waveSolverShader = solver;
@@ -270,10 +342,60 @@ namespace GnarShredder.WaveLab
                 surfaceRenderer.sharedMaterial = _runtimeMaterial;
             }
 
+            _query = new WaterQueryService(Grid, _solver.Snapshot);
+            _crestSheets = new CrestSheetSystem();
+            _crestRenderer = new CrestSheetRenderer(Grid);
+            _barrelRenderer = new BarrelLipRenderer(Grid, transform);
+            if (Application.isPlaying && _gaugePoles == null)
+            {
+                _gaugePoles = GaugePoleRig.Build(transform, Grid);
+            }
+
             Metrics.Reset();
             IsPaused = false;
             _stepRequested = false;
             _initialized = true;
+
+            // After _initialized: a surfer spawn failure must not brick the sim loop.
+            if (surferEnabled && Application.isPlaying)
+            {
+                SpawnSurfer();
+            }
+        }
+
+        private void SpawnSurfer()
+        {
+            if (_surferObject != null || _query == null || !Application.isPlaying)
+            {
+                return;
+            }
+
+            Surfer = SurferRig.Build(transform, _query, preset, Grid);
+            _surferObject = Surfer.gameObject;
+            _rider = Surfer.GetComponentInChildren<StickRider>();
+            CameraRig?.SetFollowTarget(Surfer.transform);
+        }
+
+        private void DespawnSurfer()
+        {
+            if (_surferObject == null)
+            {
+                return;
+            }
+
+            _rider = null;
+            CameraRig?.SetFollowTarget(null);
+            if (Application.isPlaying)
+            {
+                Destroy(_surferObject);
+            }
+            else
+            {
+                DestroyImmediate(_surferObject);
+            }
+
+            _surferObject = null;
+            Surfer = null;
         }
 
         private bool AdvanceSolverTick()
@@ -297,6 +419,14 @@ namespace GnarShredder.WaveLab
 
         private void DisposeSimulation()
         {
+            DespawnSurfer();
+            _query = null;
+            _barrelRenderer?.Dispose();
+            _barrelRenderer = null;
+            _crestRenderer?.Dispose();
+            _crestRenderer = null;
+            _crestSheets?.Dispose();
+            _crestSheets = null;
             _renderer?.Dispose();
             _renderer = null;
             if (_surfaceObject != null)

@@ -11,10 +11,70 @@ namespace GnarShredder.WaveLab.Editor
     {
         private const string ScenePath = "Assets/GnarShredder/WaveLab/Scenes/WaveLab.unity";
         private const string MaterialPath = "Assets/GnarShredder/WaveLab/Runtime/Rendering/WaterSurface.mat";
+        private const string SurferMaterialPath = "Assets/GnarShredder/WaveLab/Resources/SurferSolid.mat";
+        private const string CrestMaterialPath = "Assets/GnarShredder/WaveLab/Resources/CrestSheet.mat";
+        private const string BarrelMaterialPath = "Assets/GnarShredder/WaveLab/Resources/BarrelLip.mat";
+
+        // Shader.Find and RenderPipelineAsset.defaultMaterial return null in player
+        // builds, so runtime-spawned objects (the surfer) need a shipped material
+        // asset. Resources folders are always included in builds.
+        [MenuItem("GnarShredder/Wave Lab/Ensure Surfer Material")]
+        public static void EnsureSurferMaterial()
+        {
+            if (AssetDatabase.LoadAssetAtPath<Material>(SurferMaterialPath) != null)
+            {
+                return;
+            }
+
+            EnsureFolder("Assets/GnarShredder/WaveLab/Resources");
+            var shader = Shader.Find("Universal Render Pipeline/Lit");
+            var material = new Material(shader) { name = "SurferSolid" };
+            AssetDatabase.CreateAsset(material, SurferMaterialPath);
+            AssetDatabase.SaveAssets();
+            AssetDatabase.Refresh();
+            Debug.Log($"Created surfer material at {SurferMaterialPath}");
+        }
+
+        [MenuItem("GnarShredder/Wave Lab/Ensure Crest Material")]
+        public static void EnsureCrestMaterial()
+        {
+            if (AssetDatabase.LoadAssetAtPath<Material>(CrestMaterialPath) != null)
+            {
+                return;
+            }
+
+            EnsureFolder("Assets/GnarShredder/WaveLab/Resources");
+            var shader = Shader.Find("GnarShredder/WaveLab/CrestSheet");
+            var material = new Material(shader) { name = "CrestSheet" };
+            AssetDatabase.CreateAsset(material, CrestMaterialPath);
+            AssetDatabase.SaveAssets();
+            AssetDatabase.Refresh();
+            Debug.Log($"Created crest sheet material at {CrestMaterialPath}");
+        }
+
+        [MenuItem("GnarShredder/Wave Lab/Ensure Barrel Material")]
+        public static void EnsureBarrelMaterial()
+        {
+            if (AssetDatabase.LoadAssetAtPath<Material>(BarrelMaterialPath) != null)
+            {
+                return;
+            }
+
+            EnsureFolder("Assets/GnarShredder/WaveLab/Resources");
+            var shader = Shader.Find("GnarShredder/WaveLab/BarrelLip");
+            var material = new Material(shader) { name = "BarrelLip" };
+            AssetDatabase.CreateAsset(material, BarrelMaterialPath);
+            AssetDatabase.SaveAssets();
+            AssetDatabase.Refresh();
+            Debug.Log($"Created barrel lip material at {BarrelMaterialPath}");
+        }
 
         [MenuItem("GnarShredder/Wave Lab/Build Scene")]
         public static void Build()
         {
+            EnsureSurferMaterial();
+            EnsureCrestMaterial();
+            EnsureBarrelMaterial();
             EnsureFolder("Assets/GnarShredder/WaveLab/Scenes");
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
@@ -31,7 +91,9 @@ namespace GnarShredder.WaveLab.Editor
             var cameraObject = new GameObject("Wave Lab Camera");
             var camera = cameraObject.AddComponent<Camera>();
             camera.clearFlags = CameraClearFlags.SolidColor;
-            camera.backgroundColor = new Color(0.015f, 0.06f, 0.1f, 1f);
+            // Light sky so the wave silhouettes against it — the mesh view lives
+            // or dies on shape contrast, and a black sky swallowed the crest line.
+            camera.backgroundColor = new Color(0.6f, 0.74f, 0.86f, 1f);
             camera.fieldOfView = 52f;
             camera.nearClipPlane = 0.05f;
             camera.farClipPlane = 500f;
@@ -46,10 +108,12 @@ namespace GnarShredder.WaveLab.Editor
             light.color = new Color(0.78f, 0.9f, 1f);
             lightObject.transform.rotation = Quaternion.Euler(45f, -28f, 0f);
 
-            RenderSettings.ambientLight = new Color(0.05f, 0.11f, 0.16f);
+            RenderSettings.ambientLight = new Color(0.38f, 0.44f, 0.5f);
             RenderSettings.fog = true;
-            RenderSettings.fogColor = new Color(0.02f, 0.08f, 0.12f);
-            RenderSettings.fogDensity = 0.008f;
+            // Fog fades to the sky color so the horizon reads as distance, not
+            // as a black wall behind the wave.
+            RenderSettings.fogColor = new Color(0.6f, 0.74f, 0.86f);
+            RenderSettings.fogDensity = 0.004f;
 
             EditorSceneManager.SaveScene(scene, ScenePath);
             EditorBuildSettings.scenes = new[]

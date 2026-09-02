@@ -1,0 +1,139 @@
+using NUnit.Framework;
+using UnityEngine;
+
+namespace GnarShredder.WaveLab.Tests
+{
+    public sealed class SurfboardPhysicsTests
+    {
+        private static readonly SurfboardTuning Tuning = SurfboardTuning.Default;
+
+        [Test]
+        public void ProbeAboveSurfaceGetsNoForce()
+        {
+            var sample = MakeSample(surfaceHeight: 0f);
+            var force = SurfboardPhysics.BuoyancyForce(sample, new Vector3(0f, 0.5f, 0f), Vector3.zero, Tuning);
+            Assert.That(force, Is.EqualTo(Vector3.zero));
+        }
+
+        [Test]
+        public void InvalidSampleGetsNoForce()
+        {
+            Assert.That(
+                SurfboardPhysics.BuoyancyForce(WaveSample.Invalid, new Vector3(0f, -5f, 0f), Vector3.zero, Tuning),
+                Is.EqualTo(Vector3.zero));
+            Assert.That(
+                SurfboardPhysics.HydrodynamicForce(WaveSample.Invalid, Vector3.zero, Vector3.forward, 1f, Tuning),
+                Is.EqualTo(Vector3.zero));
+        }
+
+        [Test]
+        public void SubmergedProbeIsPushedUpAndScalesWithDepth()
+        {
+            var sample = MakeSample(surfaceHeight: 0f);
+            var shallow = SurfboardPhysics.BuoyancyForce(sample, new Vector3(0f, -0.1f, 0f), Vector3.zero, Tuning);
+            var deep = SurfboardPhysics.BuoyancyForce(sample, new Vector3(0f, -0.3f, 0f), Vector3.zero, Tuning);
+            var beyondCap = SurfboardPhysics.BuoyancyForce(sample, new Vector3(0f, -3f, 0f), Vector3.zero, Tuning);
+
+            Assert.That(shallow.y, Is.GreaterThan(0f));
+            Assert.That(deep.y, Is.GreaterThan(shallow.y));
+            Assert.That(beyondCap.y, Is.EqualTo(Tuning.BuoyancyStrength).Within(1e-3f));
+        }
+
+        [Test]
+        public void SlopedFacePushesTheBoardDownhill()
+        {
+            var sample = new WaveSample(
+                true, 0.5f, new Vector3(-0.3f, 1f, 0f).normalized, Vector2.zero, 0f, Vector3.zero, 2f,
+                Vector3.up, BreakerPhase.None, Vector2.up, 0f, false, Vector3.zero);
+            var force = SurfboardPhysics.BuoyancyForce(sample, new Vector3(0f, 0.2f, 0f), Vector3.zero, Tuning);
+
+            Assert.That(force.y, Is.GreaterThan(0f));
+            Assert.That(force.x, Is.LessThan(0f), "surface rising toward +X must push the board toward -X (downhill)");
+        }
+
+        [Test]
+        public void RisingProbeIsDamped()
+        {
+            var sample = MakeSample(surfaceHeight: 0f);
+            var still = SurfboardPhysics.BuoyancyForce(sample, new Vector3(0f, -0.2f, 0f), Vector3.zero, Tuning);
+            var rising = SurfboardPhysics.BuoyancyForce(sample, new Vector3(0f, -0.2f, 0f), new Vector3(0f, 1f, 0f), Tuning);
+            Assert.That(rising.y, Is.LessThan(still.y));
+        }
+
+        [Test]
+        public void LateralSlipResistsMoreThanForwardGlide()
+        {
+            var sample = MakeSample(surfaceHeight: 0f);
+            var forwardGlide = SurfboardPhysics.HydrodynamicForce(
+                sample, new Vector3(0f, 0f, 3f), Vector3.forward, 1f, Tuning);
+            var lateralSlip = SurfboardPhysics.HydrodynamicForce(
+                sample, new Vector3(3f, 0f, 0f), Vector3.forward, 1f, Tuning);
+
+            Assert.That(lateralSlip.magnitude, Is.GreaterThan(forwardGlide.magnitude * 3f));
+            Assert.That(lateralSlip.x, Is.LessThan(0f), "grip must oppose the sideways slip");
+        }
+
+        [Test]
+        public void RailGripStiffensWithBoardSpeed()
+        {
+            var sample = MakeSample(surfaceHeight: 0f);
+            // Same lateral slip, but the fast board is also running along its
+            // own axis — carve grip must resist the slip harder.
+            var drifting = SurfboardPhysics.HydrodynamicForce(
+                sample, new Vector3(2f, 0f, 0f), Vector3.forward, 1f, Tuning);
+            var carving = SurfboardPhysics.HydrodynamicForce(
+                sample, new Vector3(2f, 0f, 4f), Vector3.forward, 1f, Tuning);
+
+            Assert.That(Mathf.Abs(carving.x), Is.GreaterThan(Mathf.Abs(drifting.x)),
+                "along-board speed must add rail grip so turns carve instead of skidding");
+        }
+
+        [Test]
+        public void BrokenWaterPushesAlongBreakerDirection()
+        {
+            var sample = new WaveSample(
+                true, 0.4f, Vector3.up, Vector2.zero, 0f, Vector3.zero, 1f, Vector3.up,
+                BreakerPhase.Bore, new Vector2(1f, 0f), 1f, false, Vector3.zero);
+            var force = SurfboardPhysics.HydrodynamicForce(sample, Vector3.zero, Vector3.forward, 1f, Tuning);
+            Assert.That(force.x, Is.GreaterThan(0f));
+        }
+
+        [Test]
+        public void PlaningLiftGrowsWithSpeedSquaredAndCaps()
+        {
+            var sample = MakeSample(surfaceHeight: 0f);
+            Assert.That(SurfboardPhysics.PlaningLift(sample, Vector3.zero, 1f, Tuning), Is.EqualTo(Vector3.zero));
+            Assert.That(SurfboardPhysics.PlaningLift(sample, new Vector3(0f, 0f, 2f), 0f, Tuning), Is.EqualTo(Vector3.zero), "dry board gets no lift");
+
+            var slow = SurfboardPhysics.PlaningLift(sample, new Vector3(0f, 0f, 2f), 1f, Tuning).y;
+            var fast = SurfboardPhysics.PlaningLift(sample, new Vector3(0f, 0f, 4f), 1f, Tuning).y;
+            Assert.That(fast, Is.EqualTo(slow * 4f).Within(1e-3f));
+
+            var extreme = SurfboardPhysics.PlaningLift(sample, new Vector3(0f, 0f, 40f), 1f, Tuning).y;
+            Assert.That(extreme, Is.LessThanOrEqualTo(450f), "lift must stay below body weight");
+        }
+
+        [Test]
+        public void TerminalPaddleSpeedMatchesAStrongSurfer()
+        {
+            var terminal = Tuning.PaddleThrust / Tuning.ForwardDrag;
+            Assert.That(terminal, Is.InRange(1.4f, 2.3f),
+                "flat-water paddle terminal speed must sit in a strong surfer's sprint range (m/s)");
+        }
+
+        [Test]
+        public void CalmUnbrokenWaterExertsNoHorizontalForceOnStillBoard()
+        {
+            var sample = MakeSample(surfaceHeight: 0f);
+            var force = SurfboardPhysics.HydrodynamicForce(sample, Vector3.zero, Vector3.forward, 1f, Tuning);
+            Assert.That(force.magnitude, Is.LessThan(1e-4f));
+        }
+
+        private static WaveSample MakeSample(float surfaceHeight)
+        {
+            return new WaveSample(
+                true, surfaceHeight, Vector3.up, Vector2.zero, 0f, Vector3.zero, 2f, Vector3.up,
+                BreakerPhase.None, Vector2.up, 0f, false, Vector3.zero);
+        }
+    }
+}

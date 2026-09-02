@@ -15,12 +15,12 @@ RenderSettings:
   m_ObjectHideFlags: 0
   serializedVersion: 10
   m_Fog: 1
-  m_FogColor: {r: 0.02, g: 0.08, b: 0.12, a: 1}
+  m_FogColor: {r: 0.6, g: 0.74, b: 0.86, a: 1}
   m_FogMode: 3
-  m_FogDensity: 0.008
+  m_FogDensity: 0.004
   m_LinearFogStart: 0
   m_LinearFogEnd: 300
-  m_AmbientSkyColor: {r: 0.05, g: 0.11, b: 0.16, a: 1}
+  m_AmbientSkyColor: {r: 0.38, g: 0.44, b: 0.5, a: 1}
   m_AmbientEquatorColor: {r: 0.114, g: 0.125, b: 0.133, a: 1}
   m_AmbientGroundColor: {r: 0.047, g: 0.043, b: 0.035, a: 1}
   m_AmbientIntensity: 1
@@ -119,7 +119,7 @@ NavMeshSettings:
     debug:
       m_Flags: 0
   m_NavMeshData: {fileID: 0}
---- !u!1 &1106115971
+--- !u!1 &445453897
 GameObject:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -127,99 +127,10 @@ GameObject:
   m_PrefabAsset: {fileID: 0}
   serializedVersion: 6
   m_Component:
-  - component: {fileID: 1106115975}
-  - component: {fileID: 1106115974}
-  - component: {fileID: 1106115973}
-  - component: {fileID: 1106115972}
-  m_Layer: 0
-  m_Name: Wave Lab
-  m_TagString: Untagged
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!114 &1106115972
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1106115971}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 325392996c48a4d0a87c7b670f75cd73, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: GnarShredder.WaveLab.Runtime::GnarShredder.WaveLab.WaveDiagnostics
-  visible: 1
-  showGrid: 0
-  showVelocity: 0
-  showBreakers: 1
-  showCrests: 1
---- !u!114 &1106115973
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1106115971}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 688f98d0761d0460bab430aa871f69ea, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: GnarShredder.WaveLab.Runtime::GnarShredder.WaveLab.WaveLabHUD
---- !u!114 &1106115974
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1106115971}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 48e03f8b7882f4ff3bf2ab9c8c4a1e07, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: GnarShredder.WaveLab.Runtime::GnarShredder.WaveLab.WaveLabController
-  waveSolverShader: {fileID: 7200000, guid: 32381cc9ba8ed4e6b8781d9b5ccde688, type: 3}
-  breakerShader: {fileID: 7200000, guid: 48102d3747d7a418f83a5ed63aa1b1da, type: 3}
-  waterSurfaceMaterial: {fileID: 2100000, guid: 605c3b63db973433c94fd685f3501e97, type: 2}
-  gridWidth: 96
-  gridHeight: 192
-  domainSize: {x: 30, y: 60}
-  fixedDeltaTime: 0.016666668
-  preset: 0
-  swellHeight: 0.8
-  swellPeriod: 8
-  directionDegrees: 0
-  tide: 0
-  groupInterval: 12
-  speed: 1
---- !u!4 &1106115975
-Transform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1106115971}
-  serializedVersion: 2
-  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children: []
-  m_Father: {fileID: 0}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!1 &1141149124
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 1141149128}
-  - component: {fileID: 1141149127}
-  - component: {fileID: 1141149126}
-  - component: {fileID: 1141149125}
+  - component: {fileID: 445453901}
+  - component: {fileID: 445453900}
+  - component: {fileID: 445453899}
+  - component: {fileID: 445453898}
   m_Layer: 0
   m_Name: Wave Lab Camera
   m_TagString: Untagged
@@ -227,40 +138,41 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
---- !u!114 &1141149125
+--- !u!114 &445453898
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1141149124}
+  m_GameObject: {fileID: 445453897}
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: adb26fbf23f42405e925b4e9a236e6c0, type: 3}
   m_Name: 
   m_EditorClassIdentifier: GnarShredder.WaveLab.Runtime::GnarShredder.WaveLab.WaveLabCamera
-  targetCamera: {fileID: 1141149127}
-  view: 0
-  lookAt: {x: 0, y: 0, z: 8}
---- !u!81 &1141149126
+  targetCamera: {fileID: 445453900}
+  view: 4
+  lookAt: {x: 0, y: 0, z: 16}
+  followTarget: {fileID: 0}
+--- !u!81 &445453899
 AudioListener:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1141149124}
+  m_GameObject: {fileID: 445453897}
   m_Enabled: 1
---- !u!20 &1141149127
+--- !u!20 &445453900
 Camera:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1141149124}
+  m_GameObject: {fileID: 445453897}
   m_Enabled: 1
   serializedVersion: 2
   m_ClearFlags: 2
-  m_BackGroundColor: {r: 0.015, g: 0.06, b: 0.1, a: 1}
+  m_BackGroundColor: {r: 0.6, g: 0.74, b: 0.86, a: 1}
   m_projectionMatrixMode: 1
   m_GateFitMode: 2
   m_FOVAxisMode: 0
@@ -301,13 +213,13 @@ Camera:
   m_OcclusionCulling: 1
   m_StereoConvergence: 10
   m_StereoSeparation: 0.022
---- !u!4 &1141149128
+--- !u!4 &445453901
 Transform:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1141149124}
+  m_GameObject: {fileID: 445453897}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
@@ -316,7 +228,7 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!1 &1298534684
+--- !u!1 &1186402393
 GameObject:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -324,8 +236,8 @@ GameObject:
   m_PrefabAsset: {fileID: 0}
   serializedVersion: 6
   m_Component:
-  - component: {fileID: 1298534686}
-  - component: {fileID: 1298534685}
+  - component: {fileID: 1186402395}
+  - component: {fileID: 1186402394}
   m_Layer: 0
   m_Name: Sun
   m_TagString: Untagged
@@ -333,13 +245,13 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
---- !u!108 &1298534685
+--- !u!108 &1186402394
 Light:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1298534684}
+  m_GameObject: {fileID: 1186402393}
   m_Enabled: 1
   serializedVersion: 12
   m_Type: 1
@@ -398,15 +310,105 @@ Light:
   m_LightUnit: 1
   m_LuxAtDistance: 1
   m_EnableSpotReflector: 1
---- !u!4 &1298534686
+--- !u!4 &1186402395
 Transform:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1298534684}
+  m_GameObject: {fileID: 1186402393}
   serializedVersion: 2
   m_LocalRotation: {x: 0.37131613, y: -0.22350669, z: 0.09257951, w: 0.89643633}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &1779413433
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1779413437}
+  - component: {fileID: 1779413436}
+  - component: {fileID: 1779413435}
+  - component: {fileID: 1779413434}
+  m_Layer: 0
+  m_Name: Wave Lab
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &1779413434
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1779413433}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 325392996c48a4d0a87c7b670f75cd73, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: GnarShredder.WaveLab.Runtime::GnarShredder.WaveLab.WaveDiagnostics
+  visible: 1
+  showGrid: 0
+  showVelocity: 0
+  showBreakers: 1
+  showCrests: 1
+--- !u!114 &1779413435
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1779413433}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 688f98d0761d0460bab430aa871f69ea, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: GnarShredder.WaveLab.Runtime::GnarShredder.WaveLab.WaveLabHUD
+--- !u!114 &1779413436
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1779413433}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 48e03f8b7882f4ff3bf2ab9c8c4a1e07, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: GnarShredder.WaveLab.Runtime::GnarShredder.WaveLab.WaveLabController
+  waveSolverShader: {fileID: 7200000, guid: 32381cc9ba8ed4e6b8781d9b5ccde688, type: 3}
+  breakerShader: {fileID: 7200000, guid: 48102d3747d7a418f83a5ed63aa1b1da, type: 3}
+  waterSurfaceMaterial: {fileID: 2100000, guid: 605c3b63db973433c94fd685f3501e97, type: 2}
+  gridWidth: 192
+  gridHeight: 384
+  domainSize: {x: 60, y: 120}
+  fixedDeltaTime: 0.016666668
+  preset: 1
+  swellHeight: 2.2
+  swellPeriod: 6.5
+  directionDegrees: 0
+  tide: 0
+  groupInterval: 12
+  speed: 1
+  surferEnabled: 1
+--- !u!4 &1779413437
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1779413433}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -417,6 +419,6 @@ Transform:
 SceneRoots:
   m_ObjectHideFlags: 0
   m_Roots:
-  - {fileID: 1106115975}
-  - {fileID: 1141149128}
-  - {fileID: 1298534686}
+  - {fileID: 1779413437}
+  - {fileID: 445453901}
+  - {fileID: 1186402395}

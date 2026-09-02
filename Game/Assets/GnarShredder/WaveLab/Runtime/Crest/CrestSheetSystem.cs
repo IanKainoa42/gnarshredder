@@ -62,8 +62,10 @@ namespace GnarShredder.WaveLab
         private const float Drag = 1.4f;
 
         private readonly CrestVertex[] _vertices;
+        private readonly CrestVertex[] _activeScratch;
         private readonly Stack<int> _freeIndices;
         private readonly GraphicsBuffer _vertexBuffer;
+        private readonly GraphicsBuffer _activeBuffer;
         private readonly GraphicsBuffer _drawArgs;
         private bool _disposed;
 
@@ -81,6 +83,12 @@ namespace GnarShredder.WaveLab
                 MaxVertices,
                 Marshal.SizeOf<CrestVertex>());
             _vertexBuffer.name = "Crest Sheet Vertices";
+            _activeScratch = new CrestVertex[MaxVertices];
+            _activeBuffer = new GraphicsBuffer(
+                GraphicsBuffer.Target.Structured,
+                MaxVertices,
+                Marshal.SizeOf<CrestVertex>());
+            _activeBuffer.name = "Crest Sheet Active Vertices";
             _drawArgs = new GraphicsBuffer(
                 GraphicsBuffer.Target.IndirectArguments,
                 1,
@@ -90,6 +98,9 @@ namespace GnarShredder.WaveLab
         }
 
         public GraphicsBuffer VertexBuffer => _vertexBuffer;
+
+        /// <summary>Live particles compacted to the front of the buffer, refreshed each Step; renderers draw the first <see cref="ActiveVertexCount"/> entries.</summary>
+        public GraphicsBuffer ActiveBuffer => _activeBuffer;
 
         public GraphicsBuffer DrawArgs => _drawArgs;
 
@@ -149,6 +160,7 @@ namespace GnarShredder.WaveLab
                 throw new ArgumentOutOfRangeException(nameof(deltaTime));
             }
 
+            var compactCount = 0;
             for (var index = 0; index < _vertices.Length; index++)
             {
                 if (_vertices[index].Active < 0.5f)
@@ -171,8 +183,17 @@ namespace GnarShredder.WaveLab
                     _freeIndices.Push(index);
                     ActiveVertexCount--;
                 }
+                else
+                {
+                    _activeScratch[compactCount++] = vertex;
+                }
 
                 _vertices[index] = vertex;
+            }
+
+            if (compactCount > 0)
+            {
+                _activeBuffer.SetData(_activeScratch, 0, 0, compactCount);
             }
 
             if (ActiveVertexCount < 0 || ActiveVertexCount > MaxVertices || _freeIndices.Count + ActiveVertexCount != MaxVertices)
@@ -209,6 +230,7 @@ namespace GnarShredder.WaveLab
 
             _disposed = true;
             _vertexBuffer.Dispose();
+            _activeBuffer.Dispose();
             _drawArgs.Dispose();
         }
 

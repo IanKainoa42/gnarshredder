@@ -52,6 +52,30 @@ namespace GnarShredder.WaveLab.Tests
         }
 
         [UnityTest]
+        public IEnumerator RefreshPopulatesCacheForSynchronousSampling()
+        {
+            var grid = new WaveGridDescriptor(16, 32, new Vector2(15f, 31f));
+            var settings = new WaveSimulationSettings(0.5f, 8f, 0f, 0f, 60f).Validated();
+            var bathymetry = BathymetryGenerator.Generate(BathymetryPresetKind.BeachBreak, grid);
+            var maker = new WaveMaker(settings, 7f, 8);
+            var shader = UnityEditor.AssetDatabase.LoadAssetAtPath<ComputeShader>(
+                "Assets/GnarShredder/WaveLab/Runtime/Solver/WaveSolver.compute");
+            using (var solver = new GpuNearshoreSolver(grid, bathymetry, settings, maker, shader, 1f / 60f))
+            {
+                solver.Step();
+                var query = new WaterQueryService(grid, solver.Snapshot);
+                Assert.That(query.TrySample(Vector2.zero, out _), Is.False, "no cache before the first refresh");
+
+                query.Refresh();
+                yield return new WaitUntil(() => query.Cache.HasData);
+
+                Assert.That(query.TrySample(Vector2.zero, out var sample), Is.True);
+                Assert.That(sample.SurfaceNormal.y, Is.GreaterThan(0.9f));
+                Assert.That(query.TrySample(new Vector2(99f, 99f), out _), Is.False, "out of domain stays invalid");
+            }
+        }
+
+        [UnityTest]
         public IEnumerator RendererConsumesSnapshotWithoutReadback()
         {
             var grid = new WaveGridDescriptor(8, 8, new Vector2(7f, 7f));

@@ -24,9 +24,18 @@ Material:
     serializedVersion: 3
     m_TexEnvs: []
     m_Ints: []
-    m_Floats: []
+    m_Floats:
+    - _Glossiness: 0.94
+    - _SSSIntensity: 2.2
+    - _SSSPower: 5
+    - _WireframeOpacity: 0
     m_Colors:
-    - _FoamColor: {r: 0.9, g: 0.97999996, b: 1, a: 1}
-    - _WaterColor: {r: 0.03, g: 0.24999997, b: 0.41999996, a: 0.88}
+    - _FoamColor: {r: 0.92, g: 0.98, b: 1, a: 1}
+    - _ScatterColor: {r: 0.16, g: 0.78, b: 0.68, a: 1}
+    - _SkyHorizonColor: {r: 0.65, g: 0.82, b: 0.96, a: 1}
+    - _SkyZenithColor: {r: 0.32, g: 0.58, b: 0.88, a: 1}
+    - _SunColor: {r: 1, g: 0.98, b: 0.92, a: 1}
+    - _WaterColor: {r: 0.04, g: 0.22, b: 0.38, a: 1}
+    - _WaterShallowColor: {r: 0.08, g: 0.52, b: 0.62, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

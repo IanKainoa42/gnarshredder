@@ -8,7 +8,7 @@ namespace GnarShredder.WaveLab
         private static readonly string[] ApprovedControlNames =
         {
             "Preset", "Swell Height", "Swell Period", "Direction", "Tide",
-            "Group Interval", "Pause", "Step", "Speed", "Reset", "Replay"
+            "Group Interval", "Pause", "Step", "Speed", "Reset", "Replay", "Surfer", "Control", "View"
         };
 
         private GUIStyle _panelStyle;
@@ -28,67 +28,114 @@ namespace GnarShredder.WaveLab
             EnsureStyles();
             var portrait = Screen.height > Screen.width;
             var panelWidth = Mathf.Min(370f, Screen.width - 24f);
-            var panelHeight = portrait ? Mathf.Min(540f, Screen.height * 0.4f) : 570f;
+            var panelHeight = portrait ? Mathf.Min(652f, Screen.height * 0.48f) : 682f;
+            // Both orientations anchor to the top: the bottom band belongs to
+            // the touch controls (see SurferInput), and in portrait the panel
+            // used to sit right on top of them.
             var panel = portrait
-                ? new Rect(12f, Screen.height - panelHeight - 12f, panelWidth, panelHeight)
+                ? new Rect(12f, 12f, panelWidth, panelHeight)
                 : new Rect(Screen.width - panelWidth - 12f, 12f, panelWidth, panelHeight);
             GUI.Box(panel, GUIContent.none, _panelStyle);
 
             var x = panel.x + 14f;
             var y = panel.y + 12f;
             var width = panel.width - 28f;
-            GUI.Label(new Rect(x, y, width, 28f), "GNARSHREDDER  /  WAVE LAB", _labelStyle);
+            GUI.Label(new Rect(x, y, width, 28f), Localization.Get(Localization.Key.HeaderTitle), _labelStyle);
             y += 34f;
 
-            GUI.Label(new Rect(x, y, width, 20f), "PRESET", _labelStyle);
+            GUI.Label(new Rect(x, y, width, 20f), Localization.Get(Localization.Key.PresetSectionLabel), _labelStyle);
             y += 24f;
             var buttonWidth = (width - 12f) / 3f;
-            DrawPresetButton(controller, new Rect(x, y, buttonWidth, 48f), BathymetryPresetKind.BeachBreak, "Beach");
-            DrawPresetButton(controller, new Rect(x + buttonWidth + 6f, y, buttonWidth, 48f), BathymetryPresetKind.RightPoint, "Right Point");
-            DrawPresetButton(controller, new Rect(x + (buttonWidth + 6f) * 2f, y, buttonWidth, 48f), BathymetryPresetKind.LeftPoint, "Left Point");
+            DrawPresetButton(controller, new Rect(x, y, buttonWidth, 48f), BathymetryPresetKind.BeachBreak, Localization.Key.PresetBeach);
+            DrawPresetButton(controller, new Rect(x + buttonWidth + 6f, y, buttonWidth, 48f), BathymetryPresetKind.RightPoint, Localization.Key.PresetRightPoint);
+            DrawPresetButton(controller, new Rect(x + (buttonWidth + 6f) * 2f, y, buttonWidth, 48f), BathymetryPresetKind.LeftPoint, Localization.Key.PresetLeftPoint);
             y += 56f;
 
-            y = DrawSlider(controller, "Swell Height", controller.SwellHeight, WaveSimulationSettings.MinimumSwellHeight, WaveSimulationSettings.MaximumSwellHeight, y, width, controller.SetSwellHeight, "0.00 m");
-            y = DrawSlider(controller, "Swell Period", controller.SwellPeriod, WaveSimulationSettings.MinimumSwellPeriod, WaveSimulationSettings.MaximumSwellPeriod, y, width, controller.SetSwellPeriod, "0.0 s");
-            y = DrawSlider(controller, "Direction", controller.DirectionDegrees, WaveSimulationSettings.MinimumDirectionDegrees, WaveSimulationSettings.MaximumDirectionDegrees, y, width, controller.SetDirection, "0°");
-            y = DrawSlider(controller, "Tide", controller.Tide, WaveSimulationSettings.MinimumTide, WaveSimulationSettings.MaximumTide, y, width, controller.SetTide, "0.00 m");
-            y = DrawSlider(controller, "Group Interval", controller.GroupInterval, WaveSimulationSettings.MinimumGroupInterval, WaveSimulationSettings.MaximumGroupInterval, y, width, controller.SetGroupInterval, "0.0 s");
+            y = DrawSlider(controller, Localization.Key.SliderSwellHeight, controller.SwellHeight, WaveSimulationSettings.MinimumSwellHeight, WaveSimulationSettings.MaximumSwellHeight, y, width, controller.SetSwellHeight, "0.00 m");
+            y = DrawSlider(controller, Localization.Key.SliderSwellPeriod, controller.SwellPeriod, WaveSimulationSettings.MinimumSwellPeriod, WaveSimulationSettings.MaximumSwellPeriod, y, width, controller.SetSwellPeriod, "0.0 s");
+            y = DrawSlider(controller, Localization.Key.SliderDirection, controller.DirectionDegrees, WaveSimulationSettings.MinimumDirectionDegrees, WaveSimulationSettings.MaximumDirectionDegrees, y, width, controller.SetDirection, "0°");
+            y = DrawSlider(controller, Localization.Key.SliderTide, controller.Tide, WaveSimulationSettings.MinimumTide, WaveSimulationSettings.MaximumTide, y, width, controller.SetTide, "0.00 m");
+            y = DrawSlider(controller, Localization.Key.SliderGroupInterval, controller.GroupInterval, WaveSimulationSettings.MinimumGroupInterval, WaveSimulationSettings.MaximumGroupInterval, y, width, controller.SetGroupInterval, "0.0 s");
 
             if (portrait)
             {
-                y = panel.y + panel.height - 112f;
+                y = panel.y + panel.height - 224f;
             }
 
             var half = (width - 8f) / 2f;
-            if (GUI.Button(new Rect(x, y, half, 48f), controller.IsPaused ? "Resume" : "Pause", _buttonStyle))
+            var pauseKey = controller.IsPaused ? Localization.Key.ButtonResume : Localization.Key.ButtonPause;
+            if (GUI.Button(new Rect(x, y, half, 48f), Localization.Get(pauseKey), _buttonStyle))
             {
                 controller.TogglePause();
             }
-            if (GUI.Button(new Rect(x + half + 8f, y, half, 48f), "Step", _buttonStyle))
+            if (GUI.Button(new Rect(x + half + 8f, y, half, 48f), Localization.Get(Localization.Key.ButtonStep), _buttonStyle))
             {
                 controller.StepOnce();
             }
             y += 56f;
-            if (GUI.Button(new Rect(x, y, half, 48f), "Reset", _buttonStyle))
+            if (GUI.Button(new Rect(x, y, half, 48f), Localization.Get(Localization.Key.ButtonReset), _buttonStyle))
             {
                 controller.ResetSimulation();
             }
-            if (GUI.Button(new Rect(x + half + 8f, y, half, 48f), "Replay", _buttonStyle))
+            if (GUI.Button(new Rect(x + half + 8f, y, half, 48f), Localization.Get(Localization.Key.ButtonReplay), _buttonStyle))
             {
                 controller.Replay();
             }
             y += 56f;
-            GUI.Label(new Rect(x, y, width, 20f), $"Speed  {controller.Speed:0.00}x", _labelStyle);
+            var surferKey = controller.SurferEnabled ? Localization.Key.ButtonSurferOn : Localization.Key.ButtonSurferOff;
+            if (GUI.Button(new Rect(x, y, half, 48f), Localization.Get(surferKey), _buttonStyle))
+            {
+                controller.SetSurferEnabled(!controller.SurferEnabled);
+            }
+            var surferInput = controller.Surfer == null ? null : controller.Surfer.GetComponent<SurferInput>();
+            var controlKey = surferInput != null && surferInput.Mode == SurferControlMode.Manual
+                ? Localization.Key.ButtonControlManual
+                : Localization.Key.ButtonControlAuto;
+            if (GUI.Button(new Rect(x + half + 8f, y, half, 48f), Localization.Get(controlKey), _buttonStyle) && surferInput != null)
+            {
+                surferInput.SetMode(surferInput.Mode == SurferControlMode.Manual
+                    ? SurferControlMode.Auto
+                    : SurferControlMode.Manual);
+            }
+            y += 56f;
+            var rig = controller.CameraRig;
+            var viewLabel = rig == null
+                ? Localization.Get(Localization.Key.ViewLabelNone)
+                : Localization.Format(Localization.Key.ViewLabel, Localization.GetViewName(rig.View));
+            if (GUI.Button(new Rect(x, y, width, 48f), viewLabel, _buttonStyle) && rig != null)
+            {
+                controller.SetView(NextView(rig.View));
+            }
+            y += 56f;
+            GUI.Label(new Rect(x, y, width, 20f), Localization.Format(Localization.Key.SpeedLabel, controller.Speed.ToString("0.00")), _labelStyle);
             var speed = GUI.HorizontalSlider(new Rect(x, y + 26f, width, 22f), controller.Speed, 0f, 4f);
             if (Mathf.Abs(speed - controller.Speed) > 0.001f)
             {
                 controller.SetSpeed(speed);
             }
+
+            if (controller.SurferEnabled)
+            {
+                var modeKey = surferInput != null && surferInput.Mode == SurferControlMode.Manual
+                    ? Localization.Key.SurfModeManual
+                    : Localization.Key.SurfModeAuto;
+                var boardSpeed = controller.Surfer == null ? 0f : controller.Surfer.Speed;
+                var hintKey = Application.isMobilePlatform ? Localization.Key.SurfHintTouch : Localization.Key.SurfHint;
+                // On mobile the bottom of the screen is the control band, so
+                // the hint sits above it rather than underneath the buttons.
+                var hintY = Application.isMobilePlatform
+                    ? Screen.height - Screen.safeArea.yMin - SurferInput.BandHeight - 28f
+                    : Screen.height - 34f;
+                GUI.Label(
+                    new Rect(12f, hintY, Screen.width - 24f, 24f),
+                    Localization.Format(hintKey, Localization.Get(modeKey), boardSpeed.ToString("0.0")),
+                    _labelStyle);
+            }
         }
 
         private static float DrawSlider(
             WaveLabController controller,
-            string label,
+            Localization.Key labelKey,
             float value,
             float minimum,
             float maximum,
@@ -100,7 +147,7 @@ namespace GnarShredder.WaveLab
             var x = Screen.width > Screen.height
                 ? Screen.width - Mathf.Min(370f, Screen.width - 24f) - 12f + 14f
                 : 26f;
-            GUI.Label(new Rect(x, y, width, 20f), $"{label}  {value.ToString(format)}", GUI.skin.label);
+            GUI.Label(new Rect(x, y, width, 20f), Localization.Format(labelKey, value.ToString(format)), GUI.skin.label);
             var next = GUI.HorizontalSlider(new Rect(x, y + 24f, width, 22f), value, minimum, maximum);
             if (Mathf.Abs(next - value) > 0.0001f)
             {
@@ -109,9 +156,19 @@ namespace GnarShredder.WaveLab
             return y + 52f;
         }
 
-        private static void DrawPresetButton(WaveLabController controller, Rect rect, BathymetryPresetKind value, string label)
+        // Chase is entered by turning the surfer on, not by cycling.
+        private static WaveLabCamera.ViewMode NextView(WaveLabCamera.ViewMode mode) => mode switch
         {
-            if (GUI.Button(rect, label, GUI.skin.button))
+            WaveLabCamera.ViewMode.FollowCrest => WaveLabCamera.ViewMode.Overview,
+            WaveLabCamera.ViewMode.Overview => WaveLabCamera.ViewMode.Shoreline,
+            WaveLabCamera.ViewMode.Shoreline => WaveLabCamera.ViewMode.Side,
+            WaveLabCamera.ViewMode.Side => WaveLabCamera.ViewMode.Overhead,
+            _ => WaveLabCamera.ViewMode.FollowCrest
+        };
+
+        private static void DrawPresetButton(WaveLabController controller, Rect rect, BathymetryPresetKind value, Localization.Key labelKey)
+        {
+            if (GUI.Button(rect, Localization.Get(labelKey), GUI.skin.button))
             {
                 controller.SetPreset(value);
             }

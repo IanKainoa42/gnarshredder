@@ -139,7 +139,6 @@ void Dilate(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     uint candidateNeighbors = 0;
-    bool touchesExistingFront = false;
     for (int z = -1; z <= 1; z++)
     {
         for (int x = -1; x <= 1; x++)
@@ -157,13 +156,15 @@ void Dilate(uint3 dispatchThreadId : SV_DispatchThreadID)
             }
 
             candidateNeighbors += _CandidateRead[neighbor] > 0.5 ? 1u : 0u;
-            float phase = _BreakerStateRead[neighbor].y;
-            touchesExistingFront = touchesExistingFront ||
-                (phase >= PHASE_ONSET && phase <= PHASE_BORE);
         }
     }
 
-    _CandidateWrite[cell] = (touchesExistingFront || candidateNeighbors >= 2u) ? 1.0 : 0.0;
+    // Gap fill only: a non-candidate joins the front when flanked by at least
+    // two detected candidates. Seeding from the previous tick's phases made
+    // breaking contagious (every front cell re-armed its neighbors each step,
+    // regardless of the water there), so the front is rebuilt from fresh
+    // per-cell metrics every step instead — matching BreakerClassifier.
+    _CandidateWrite[cell] = candidateNeighbors >= 2u ? 1.0 : 0.0;
 }
 
 [numthreads(8, 8, 1)]
