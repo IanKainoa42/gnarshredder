@@ -119,5 +119,104 @@ namespace GnarShredder.WaveLab.Tests
             }
         }
 
+        /// <summary>Places a rider and a camera rig in an empty scene and
+        /// settles the shot. EditMode means <c>Application.isPlaying</c> is
+        /// false, so the smoothing collapses and the camera lands on its
+        /// desired pose in one call - the geometry is exact, not converged.</summary>
+        private static (WaveLabCamera Rig, GameObject Rider) RigCamera(
+            WaveLabCamera.ViewMode view, Vector3 riderPosition, Vector3 riderForward)
+        {
+            var rider = new GameObject("Rider");
+            rider.transform.SetPositionAndRotation(
+                riderPosition, Quaternion.LookRotation(riderForward, Vector3.up));
+
+            var host = new GameObject("Camera");
+            host.AddComponent<Camera>();
+            var rig = host.AddComponent<WaveLabCamera>();
+            rig.Awake();
+            rig.SetFollowTarget(rider.transform);
+            rig.SetView(view);
+            return (rig, rider);
+        }
+
+        private static void Cleanup((WaveLabCamera Rig, GameObject Rider) rig)
+        {
+            Object.DestroyImmediate(rig.Rig.gameObject);
+            Object.DestroyImmediate(rig.Rider);
+        }
+
+        // The one geometric fact the rider views exist for. A sign flip here
+        // still compiles, still passes every enum test, and silently puts the
+        // camera out in front of the rider looking back at them - which is the
+        // exact shot the "follow behind the surfer" work was replacing.
+        [TestCase(WaveLabCamera.ViewMode.Behind)]
+        [TestCase(WaveLabCamera.ViewMode.Wide)]
+        [TestCase(WaveLabCamera.ViewMode.Shoulder)]
+        public void RiderViewsSitBehindTheRider(WaveLabCamera.ViewMode view)
+        {
+            var rider = new Vector3(3f, 0.5f, 24f);
+            var rig = RigCamera(view, rider, Vector3.forward);
+            var camera = rig.Rig.transform;
+            try
+            {
+                Assert.That(camera.position.z, Is.LessThan(rider.z),
+                    "the camera must be seaward of the rider, not ahead of them");
+                Assert.That(camera.position.y, Is.GreaterThan(rider.y),
+                    "the camera looks down the line from above the deck");
+                Assert.That(camera.forward.z, Is.GreaterThan(0f),
+                    "the camera must be looking shoreward, at the rider's back");
+            }
+            finally
+            {
+                Cleanup(rig);
+            }
+        }
+
+        // World-locked, deliberately: a paddle-around must not swing the shot
+        // 180 degrees and put the incoming swell behind the lens.
+        [TestCase(WaveLabCamera.ViewMode.Behind)]
+        [TestCase(WaveLabCamera.ViewMode.Wide)]
+        public void WorldLockedViewsIgnoreTheBoardHeading(WaveLabCamera.ViewMode view)
+        {
+            var rider = new Vector3(0f, 0.5f, 24f);
+            var facingShore = RigCamera(view, rider, Vector3.forward);
+            var facingOut = RigCamera(view, rider, Vector3.back);
+            var shorePosition = facingShore.Rig.transform.position;
+            var outPosition = facingOut.Rig.transform.position;
+            try
+            {
+                Assert.That(outPosition.x, Is.EqualTo(shorePosition.x).Within(1e-3f));
+                Assert.That(outPosition.y, Is.EqualTo(shorePosition.y).Within(1e-3f));
+                Assert.That(outPosition.z, Is.EqualTo(shorePosition.z).Within(1e-3f),
+                    "turning the board around moved the camera");
+            }
+            finally
+            {
+                Cleanup(facingShore);
+                Cleanup(facingOut);
+            }
+        }
+
+        // Over Shoulder is the opt-in orbiting shot, so it must do the opposite.
+        [Test]
+        public void OverShoulderTracksTheBoardHeading()
+        {
+            var rider = new Vector3(0f, 0.5f, 24f);
+            var facingShore = RigCamera(WaveLabCamera.ViewMode.Shoulder, rider, Vector3.forward);
+            var facingOut = RigCamera(WaveLabCamera.ViewMode.Shoulder, rider, Vector3.back);
+            var shoreZ = facingShore.Rig.transform.position.z;
+            var outZ = facingOut.Rig.transform.position.z;
+            try
+            {
+                Assert.That(outZ, Is.GreaterThan(rider.z),
+                    "paddling out should put the over-shoulder camera on the shore side");
+                Assert.That(shoreZ, Is.LessThan(rider.z));
+            }
+            finally
+            {
+                Cleanup(facingShore);
+                Cleanup(facingOut);
+            }
+        }
     }
 }
