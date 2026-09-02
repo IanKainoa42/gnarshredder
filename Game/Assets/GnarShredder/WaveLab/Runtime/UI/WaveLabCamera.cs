@@ -93,11 +93,9 @@ namespace GnarShredder.WaveLab
             baseVerticalFov,
             Mathf.Max(baseVerticalFov, MaximumVerticalFov));
 
-        // The lens widens on a handset. The chase camera also sits further
-        // back and higher than it used to (see ChaseDistance) — the two do
-        // shrink the rider between them, which is the cost of the trade: what
-        // was actually losing the rider was whitewater and the wave face
-        // filling the frame from close in, and height is what clears those.
+        // The lens widens on a handset, which shrinks the rider; the chase
+        // camera compensates by sitting close (see ChaseDistance) and clearing
+        // foam with angle rather than distance.
         // Touched on mobile only. Desktop has a keyboard, a mouse and a big
         // landscape window; its camera is left exactly as the scene set it.
         private void ApplyFraming()
@@ -295,16 +293,18 @@ namespace GnarShredder.WaveLab
             transform.SetPositionAndRotation(position, rotation);
         }
 
-        /// <summary>How far behind the rider the chase camera sits. Three
-        /// metres further back than the shot it replaced: from six the rider
-        /// was routinely swallowed by whitewater and the wave face, with no
-        /// room in frame to see it coming.</summary>
-        private const float ChaseDistance = 9f;
+        /// <summary>How far behind the rider the chase camera sits. Pulled back
+        /// in hard from nine: at nine, on a handset lens, a prone rider was
+        /// about five percent of frame height — a speck on empty water, which
+        /// reads as no rider at all rather than as a distant one.</summary>
+        private const float ChaseDistance = 4.5f;
 
-        /// <summary>And how far above. Raised more than the distance was, on
-        /// purpose — the angle is the part that clears foam and lip, where
-        /// backing straight off only makes the rider smaller.</summary>
-        private const float ChaseHeight = 5f;
+        /// <summary>And how far above. Lowered with the distance but by less,
+        /// so the look-down angle actually steepens (34° from 29°): the angle
+        /// is what clears foam and lip, and backing straight off only ever
+        /// made the rider smaller. Closer and steeper beats further and
+        /// flatter on both counts, so there is no trade to split here.</summary>
+        private const float ChaseHeight = 3f;
 
         /// <summary>Where the camera aims on the rider. Kept at chest height
         /// rather than the board so the steeper look-down still frames the
