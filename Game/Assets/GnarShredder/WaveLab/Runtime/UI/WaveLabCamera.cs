@@ -93,9 +93,11 @@ namespace GnarShredder.WaveLab
             baseVerticalFov,
             Mathf.Max(baseVerticalFov, MaximumVerticalFov));
 
-        // The lens widens on a handset; the camera does not also back off.
-        // Both shrink the rider, and on a phone the rider is already the
-        // thing that's hardest to read — the FOV alone buys the width.
+        // The lens widens on a handset. The chase camera also sits further
+        // back and higher than it used to (see ChaseDistance) — the two do
+        // shrink the rider between them, which is the cost of the trade: what
+        // was actually losing the rider was whitewater and the wave face
+        // filling the frame from close in, and height is what clears those.
         // Touched on mobile only. Desktop has a keyboard, a mouse and a big
         // landscape window; its camera is left exactly as the scene set it.
         private void ApplyFraming()
@@ -293,6 +295,22 @@ namespace GnarShredder.WaveLab
             transform.SetPositionAndRotation(position, rotation);
         }
 
+        /// <summary>How far behind the rider the chase camera sits. Three
+        /// metres further back than the shot it replaced: from six the rider
+        /// was routinely swallowed by whitewater and the wave face, with no
+        /// room in frame to see it coming.</summary>
+        private const float ChaseDistance = 9f;
+
+        /// <summary>And how far above. Raised more than the distance was, on
+        /// purpose — the angle is the part that clears foam and lip, where
+        /// backing straight off only makes the rider smaller.</summary>
+        private const float ChaseHeight = 5f;
+
+        /// <summary>Where the camera aims on the rider. Kept at chest height
+        /// rather than the board so the steeper look-down still frames the
+        /// figure and not the deck.</summary>
+        private const float ChaseAimHeight = 0.8f;
+
         private void ApplyChaseView()
         {
             // GTA-style: directly behind and above the rider, looking the same
@@ -302,10 +320,10 @@ namespace GnarShredder.WaveLab
             // headed, not a fixed spectator angle.
             var forward = new Vector3(followTarget.forward.x, 0f, followTarget.forward.z);
             forward = forward.sqrMagnitude > 1e-6f ? forward.normalized : Vector3.forward;
-            var desired = followTarget.position - forward * 6f + Vector3.up * 3f;
+            var desired = followTarget.position - forward * ChaseDistance + Vector3.up * ChaseHeight;
             var blend = Application.isPlaying ? 1f - Mathf.Exp(-4f * Time.deltaTime) : 1f;
             var position = Vector3.Lerp(transform.position, desired, blend);
-            var lookDirection = followTarget.position + Vector3.up * 0.8f - position;
+            var lookDirection = followTarget.position + Vector3.up * ChaseAimHeight - position;
             var targetRotation = Quaternion.LookRotation(lookDirection, Vector3.up);
             var rotation = Application.isPlaying
                 ? Quaternion.Slerp(transform.rotation, targetRotation, blend)

@@ -46,19 +46,13 @@ namespace GnarShredder.WaveLab
             SurfHintTouch,
             SurfModeManual,
             SurfModeAuto,
-            TouchSprint,
-            TouchStand,
+            TouchOarLeft,
+            TouchOarRight,
             ButtonExperiments,
             ExperimentsTitle,
             ExperimentsDesktop,
-            ButtonPlaceControlsOn,
-            ButtonPlaceControlsOff,
-            SliderStickSize,
-            ButtonStickFloating,
-            ButtonStickFixed,
-            ButtonResetLayout,
-            ButtonClose,
-            LayoutEditHint
+            ExperimentsTouch,
+            ButtonClose
         }
 
         private static readonly Dictionary<Key, string> English = new()
@@ -99,30 +93,35 @@ namespace GnarShredder.WaveLab
             },
             {
                 Key.SurfHintTouch,
-                "SURF [{0}]  {1} m/s    push the stick forward to paddle  ·  sideways to lean  ·  " +
-                "pull it back to sit and pivot  ·  UP pops you up  ·  SPRINT digs harder  ·  " +
-                "\"Experiments\" moves the controls  ·  gauge bands = 0.5 m"
+                "SURF [{0}]  {1} m/s    thumbs are oars  ·  tap left-right-left to paddle, faster = quicker  ·  " +
+                "hold one to drag that hand and pivot  ·  hold both to stop  ·  double-tap one side to pop up  ·  " +
+                "rest and you sit  ·  gauge bands = 0.5 m"
             },
             { Key.SurfModeManual, "MANUAL" },
             { Key.SurfModeAuto, "AUTO" },
-            { Key.TouchSprint, "SPRINT" },
-            { Key.TouchStand, "UP" },
+            { Key.TouchOarLeft, "LEFT OAR" },
+            { Key.TouchOarRight, "RIGHT OAR" },
             { Key.ButtonExperiments, "Experiments" },
             { Key.ExperimentsTitle, "EXPERIMENTS  /  CONTROLS" },
             {
                 Key.ExperimentsDesktop,
-                "Control placement is for touch screens.\n\n" +
-                "On this Mac: hold W/↑ to paddle, A/D or ←/→ to steer,\n" +
-                "S/↓ to sit, Shift to dig harder, Space to pop up."
+                "The oar controls are for touch screens.\n\n" +
+                "On this Mac:\n" +
+                "W/↑ paddle · A/D or ←/→ steer\n" +
+                "S/↓ sit · Shift digs · Space pops up"
             },
-            { Key.ButtonPlaceControlsOn, "Place Controls: On" },
-            { Key.ButtonPlaceControlsOff, "Place Controls: Off" },
-            { Key.SliderStickSize, "Stick Size  {0}" },
-            { Key.ButtonStickFloating, "Stick: Floating" },
-            { Key.ButtonStickFixed, "Stick: Fixed" },
-            { Key.ButtonResetLayout, "Reset Layout" },
-            { Key.ButtonClose, "Close" },
-            { Key.LayoutEditHint, "Drag the stick and the buttons where you want them." }
+            {
+                Key.ExperimentsTouch,
+                "Your thumbs are oars.\n\n" +
+                "Tap left, right, left to paddle.\n" +
+                "Faster taps dig harder.\n\n" +
+                "Hold one thumb to drag that hand\n" +
+                "and pivot that way.\n" +
+                "Hold both to stop.\n\n" +
+                "Double-tap one side to pop up.\n" +
+                "Rest and you sit up."
+            },
+            { Key.ButtonClose, "Close" }
         };
 
         public static string Get(Key key) => English[key];

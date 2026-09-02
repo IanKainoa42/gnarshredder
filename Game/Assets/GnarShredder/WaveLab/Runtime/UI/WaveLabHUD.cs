@@ -49,7 +49,7 @@ namespace GnarShredder.WaveLab
             }
 
             var width = Mathf.Min(340f, Screen.width - 24f);
-            var height = Application.isMobilePlatform ? 300f : 190f;
+            var height = Application.isMobilePlatform ? 330f : 210f;
             // Opens opposite the main panel so it never covers the sliders.
             return Portrait
                 ? new Rect(12f, Mathf.Min(MainPanel().yMax + 12f, Screen.height - height - 12f), width, height)
@@ -184,10 +184,14 @@ namespace GnarShredder.WaveLab
                     _labelStyle);
             }
 
-            DrawExperiments(surferInput);
+            DrawExperiments();
         }
 
-        private void DrawExperiments(SurferInput surferInput)
+        // Nothing here is configurable any more: the oar zones are half the
+        // screen each and have nothing to place or resize. What is left is the
+        // one thing a control scheme this unusual actually needs, which is an
+        // explanation of itself.
+        private void DrawExperiments()
         {
             if (!_experimentsOpen)
             {
@@ -203,63 +207,16 @@ namespace GnarShredder.WaveLab
             GUI.Label(new Rect(x, y, inner, 24f), Localization.Get(Localization.Key.ExperimentsTitle), _labelStyle);
             y += 30f;
 
-            if (!Application.isMobilePlatform || surferInput == null)
-            {
-                GUI.Label(
-                    new Rect(x, y, inner, 96f),
-                    Localization.Get(Localization.Key.ExperimentsDesktop),
-                    _labelStyle);
-                y = panel.yMax - 60f;
-                if (GUI.Button(new Rect(x, y, inner, 48f), Localization.Get(Localization.Key.ButtonClose), _buttonStyle))
-                {
-                    _experimentsOpen = false;
-                }
+            var body = Application.isMobilePlatform
+                ? Localization.Key.ExperimentsTouch
+                : Localization.Key.ExperimentsDesktop;
+            GUI.Label(new Rect(x, y, inner, panel.yMax - 60f - y), Localization.Get(body), _labelStyle);
 
-                return;
-            }
-
-            var placeKey = surferInput.LayoutEditing
-                ? Localization.Key.ButtonPlaceControlsOff
-                : Localization.Key.ButtonPlaceControlsOn;
-            if (GUI.Button(new Rect(x, y, inner, 48f), Localization.Get(placeKey), _buttonStyle))
+            if (GUI.Button(
+                    new Rect(x, panel.yMax - 60f, inner, 48f),
+                    Localization.Get(Localization.Key.ButtonClose),
+                    _buttonStyle))
             {
-                surferInput.LayoutEditing = !surferInput.LayoutEditing;
-            }
-            y += 56f;
-
-            var modeKey = surferInput.StickMode == StickMode.Fixed
-                ? Localization.Key.ButtonStickFixed
-                : Localization.Key.ButtonStickFloating;
-            if (GUI.Button(new Rect(x, y, inner, 48f), Localization.Get(modeKey), _buttonStyle))
-            {
-                surferInput.SetStickMode(
-                    surferInput.StickMode == StickMode.Fixed ? StickMode.Floating : StickMode.Fixed);
-            }
-            y += 56f;
-
-            GUI.Label(
-                new Rect(x, y, inner, 20f),
-                Localization.Format(Localization.Key.SliderStickSize, surferInput.StickRadius.ToString("0")),
-                _labelStyle);
-            var radius = GUI.HorizontalSlider(
-                new Rect(x, y + 24f, inner, 22f),
-                surferInput.StickRadius,
-                ControlLayoutSettings.MinimumRadius,
-                ControlLayoutSettings.MaximumRadius);
-            if (Mathf.Abs(radius - surferInput.StickRadius) > 0.5f)
-            {
-                surferInput.SetStickRadius(radius);
-            }
-            y += 54f;
-
-            var half = (inner - 8f) / 2f;
-            if (GUI.Button(new Rect(x, y, half, 48f), Localization.Get(Localization.Key.ButtonResetLayout), _buttonStyle))
-            {
-                surferInput.ResetLayout();
-            }
-            if (GUI.Button(new Rect(x + half + 8f, y, half, 48f), Localization.Get(Localization.Key.ButtonClose), _buttonStyle))
-            {
-                surferInput.LayoutEditing = false;
                 _experimentsOpen = false;
             }
         }
