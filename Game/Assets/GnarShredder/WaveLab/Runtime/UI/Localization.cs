@@ -46,7 +46,7 @@ namespace GnarShredder.WaveLab
             SurfHintTouch,
             SurfModeManual,
             SurfModeAuto,
-            TouchSit,
+            TouchSprint,
             TouchStand,
             ButtonExperiments,
             ExperimentsTitle,
@@ -94,18 +94,18 @@ namespace GnarShredder.WaveLab
             {
                 Key.SurfHint,
                 "SURF [{0}]  {1} m/s    hold W/↑ to paddle  ·  A/D or ←/→ steer  ·  " +
-                "S/↓ sit + pivot  ·  Shift digs harder  ·  let go of the paddle to pop up  ·  " +
+                "S/↓ sit + pivot  ·  Shift digs harder  ·  Space or let go of the paddle to pop up  ·  " +
                 "any key takes over  ·  \"Control\" hands back  ·  gauge bands = 0.5 m"
             },
             {
                 Key.SurfHintTouch,
                 "SURF [{0}]  {1} m/s    push the stick forward to paddle  ·  sideways to lean  ·  " +
-                "ease off to pop up  ·  SIT to rest and pivot  ·  " +
+                "pull it back to sit and pivot  ·  UP pops you up  ·  SPRINT digs harder  ·  " +
                 "\"Experiments\" moves the controls  ·  gauge bands = 0.5 m"
             },
             { Key.SurfModeManual, "MANUAL" },
             { Key.SurfModeAuto, "AUTO" },
-            { Key.TouchSit, "SIT" },
+            { Key.TouchSprint, "SPRINT" },
             { Key.TouchStand, "UP" },
             { Key.ButtonExperiments, "Experiments" },
             { Key.ExperimentsTitle, "EXPERIMENTS  /  CONTROLS" },
@@ -113,7 +113,7 @@ namespace GnarShredder.WaveLab
                 Key.ExperimentsDesktop,
                 "Control placement is for touch screens.\n\n" +
                 "On this Mac: hold W/↑ to paddle, A/D or ←/→ to steer,\n" +
-                "S/↓ to sit, Shift to dig harder."
+                "S/↓ to sit, Shift to dig harder, Space to pop up."
             },
             { Key.ButtonPlaceControlsOn, "Place Controls: On" },
             { Key.ButtonPlaceControlsOff, "Place Controls: Off" },
@@ -122,7 +122,7 @@ namespace GnarShredder.WaveLab
             { Key.ButtonStickFixed, "Stick: Fixed" },
             { Key.ButtonResetLayout, "Reset Layout" },
             { Key.ButtonClose, "Close" },
-            { Key.LayoutEditHint, "Drag the stick and SIT where you want them." }
+            { Key.LayoutEditHint, "Drag the stick and the buttons where you want them." }
         };
 
         public static string Get(Key key) => English[key];

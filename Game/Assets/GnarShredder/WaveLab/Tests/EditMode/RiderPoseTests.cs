@@ -74,6 +74,32 @@ namespace GnarShredder.WaveLab.Tests
         }
 
         [Test]
+        public void HoldingStandBringsTheRiderUpMidStroke()
+        {
+            // The stand button feeds the same `standing` input the previous-pose
+            // feedback does, which is what lets it beat the paddle gate without
+            // making the player let go of the stick first.
+            Assert.That(
+                RiderPoseSolver.Select(RiderPoseSolver.RideSpeed + 1f, 0f, true,
+                    paddling: true, standing: false),
+                Is.EqualTo(RiderPose.Prone),
+                "a stroke alone still keeps you down");
+            Assert.That(
+                RiderPoseSolver.Select(RiderPoseSolver.RideSpeed + 1f, 0f, true,
+                    paddling: true, standing: true),
+                Is.EqualTo(RiderPose.Riding));
+        }
+
+        [Test]
+        public void StandNeverBeatsSitting()
+        {
+            Assert.That(
+                RiderPoseSolver.Select(5f, 0f, true, sitting: true, standing: true),
+                Is.EqualTo(RiderPose.Sitting),
+                "pulling the stick back wins over a button still held from before");
+        }
+
+        [Test]
         public void SittingWinsAtAnySpeed()
         {
             Assert.That(RiderPoseSolver.Select(0.2f, 0f, false, sitting: true), Is.EqualTo(RiderPose.Sitting));

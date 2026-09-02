@@ -18,15 +18,20 @@ namespace GnarShredder.WaveLab
     /// input takes over from <see cref="AutoSurfer"/>; the HUD "Control"
     /// button hands back.
     ///
-    /// Touch is a single thumbstick plus a sit button. Push the stick forward
+    /// Touch is a single thumbstick plus two buttons. Push the stick forward
     /// and you paddle; push it sideways and you lean; a diagonal does both,
-    /// which is what paddling actually is. Ease off and the stroke stops,
-    /// which is the moment <see cref="RiderPoseSolver"/> stands the rider up —
-    /// so the pop-up needs no button of its own, and letting go at the right
-    /// instant is the whole timing game.
+    /// which is what paddling actually is. Pull it all the way back and you
+    /// sit — held, exactly like holding S. The buttons are sprint and stand,
+    /// both held rather than toggled, so every touch control means the same
+    /// thing its key does.
+    ///
+    /// Ease off the stroke and <see cref="RiderPoseSolver"/> still stands the
+    /// rider up on its own; the stand button is the second way, and the one
+    /// that works without letting go of the paddle.
     ///
     /// Keyboard is the same scheme on keys and is deliberately unchanged: A/D
-    /// or Left/Right steer, W/Up paddles, S/Down sits, Shift sprints.
+    /// or Left/Right steer, W/Up paddles, S/Down sits, Shift sprints. Space
+    /// stands, which only adds a key — releasing the paddle still pops you up.
     ///
     /// The stick's placement, size and behaviour are the player's to set from
     /// the HUD's Experiments panel — see <see cref="ControlLayoutSettings"/>.
@@ -38,8 +43,8 @@ namespace GnarShredder.WaveLab
     /// <see cref="Touchscreen"/> via <see cref="EnhancedTouchSupport"/>,
     /// tracking each finger by id rather than routing through legacy IMGUI
     /// buttons — IMGUI only synthesizes a single emulated mouse pointer from
-    /// touch, so steering and holding the sit button at once would never
-    /// register both. Layout is computed in <see cref="Update"/>, not at draw
+    /// touch, so steering and holding a button at once would never register
+    /// both. Layout is computed in <see cref="Update"/>, not at draw
     /// time, so the very first frames hit-test against real rectangles.
     /// </summary>
     public sealed class SurferInput : MonoBehaviour
@@ -64,7 +69,7 @@ namespace GnarShredder.WaveLab
         private float _paddle;
         private bool _sprintOverride;
         private bool _sit;
-        private bool _sitLatched;
+        private bool _stand;
 
         private ControlLayout _layout;
         private bool _layoutPortrait;
@@ -72,9 +77,11 @@ namespace GnarShredder.WaveLab
         private Rect _guiSafe;
         private Vector2 _stickCentre;
         private Vector2 _stickThumb;
-        private Vector2 _sitCentre;
+        private Vector2 _sprintCentre;
+        private Vector2 _standCentre;
         private int _stickTouch = -1;
-        private int _sitTouch = -1;
+        private int _sprintTouch = -1;
+        private int _standTouch = -1;
         private int _dragTouch = -1;
         private bool _draggingStick;
 
@@ -87,7 +94,7 @@ namespace GnarShredder.WaveLab
         private GUIStyle _labelStyle;
         private Texture2D _ringTexture;
         private Texture2D _thumbTexture;
-        private Texture2D _sitTexture;
+        private Texture2D _buttonTexture;
 
         public SurferControlMode Mode { get; private set; }
 
@@ -133,15 +140,18 @@ namespace GnarShredder.WaveLab
                 _paddle = 0f;
                 _sprintOverride = false;
                 _sit = false;
-                _sitLatched = false;
+                _stand = false;
                 _stickTouch = -1;
-                _sitTouch = -1;
+                _sprintTouch = -1;
+                _standTouch = -1;
                 // The auto brain overwrites steer/paddle every tick but never
-                // touches sit/sprint — clear them on the board or they latch.
+                // touches sit/sprint/stand — clear them on the board or a hold
+                // that was live at the handover survives it.
                 if (_board != null)
                 {
                     _board.SetSitting(false);
                     _board.SetSprint(false);
+                    _board.SetStanding(false);
                 }
             }
         }
@@ -165,7 +175,8 @@ namespace GnarShredder.WaveLab
             ControlLayoutSettings.Clear();
             _layoutLoaded = false;
             _stickTouch = -1;
-            _sitTouch = -1;
+            _sprintTouch = -1;
+            _standTouch = -1;
             _dragTouch = -1;
             RefreshLayout();
         }
@@ -188,6 +199,7 @@ namespace GnarShredder.WaveLab
             var paddleKey = false;
             var sprint = false;
             var sitKey = false;
+            var standKey = false;
 
             if (keyboard != null)
             {
@@ -196,10 +208,12 @@ namespace GnarShredder.WaveLab
                 paddleKey = keyboard.upArrowKey.isPressed || keyboard.wKey.isPressed;
                 sprint = keyboard.leftShiftKey.isPressed || keyboard.rightShiftKey.isPressed;
                 sitKey = keyboard.sKey.isPressed || keyboard.downArrowKey.isPressed;
+                standKey = keyboard.spaceKey.isPressed;
             }
 
             var steer = (right ? 1f : 0f) - (left ? 1f : 0f);
             var paddle = paddleKey ? 1f : 0f;
+            var stickSit = false;
             var touched = false;
 
             if (Application.isMobilePlatform)
@@ -210,10 +224,13 @@ namespace GnarShredder.WaveLab
                     var stick = VirtualStick.Resolve(_stickThumb - _stickCentre, _layout.StickRadius);
                     steer = Mathf.Clamp(steer + VirtualStick.Steer(stick), -1f, 1f);
                     paddle = Mathf.Max(paddle, VirtualStick.Paddle(stick));
+                    stickSit = VirtualStick.Sit(stick);
                     touched = true;
                 }
 
-                touched |= _sitLatched || _sitTouch >= 0;
+                sprint |= _sprintTouch >= 0;
+                standKey |= _standTouch >= 0;
+                touched |= _sprintTouch >= 0 || _standTouch >= 0;
             }
 
             // Placing controls is not surfing: hold the board steady so the
@@ -227,10 +244,11 @@ namespace GnarShredder.WaveLab
             _steer = steer;
             _paddle = paddle;
             _sprintOverride = sprint;
-            _sit = sitKey || _sitLatched;
+            _sit = sitKey || stickSit;
+            _stand = standKey;
 
             if (Mode == SurferControlMode.Auto &&
-                (left || right || paddleKey || sitKey || sprint || touched))
+                (left || right || paddleKey || sitKey || standKey || sprint || touched))
             {
                 SetMode(SurferControlMode.Manual);
             }
@@ -247,8 +265,12 @@ namespace GnarShredder.WaveLab
 
             _board.SetSteer(_steer);
             _board.SetPaddle(assist.Paddle);
+            // Sprint stays a modifier on a stroke rather than a throttle of its
+            // own, on the button exactly as on Shift — held alone it would
+            // self-propel the board across flat water and pop the rider up.
             _board.SetSprint(assist.Sprint || (_sprintOverride && _paddle > 0f));
             _board.SetSitting(_sit);
+            _board.SetStanding(_stand && !_sit);
         }
 
         // A wave "behind you" is one shoreward-travelling swell probed seaward
@@ -268,7 +290,7 @@ namespace GnarShredder.WaveLab
 
         private float ShortEdge => Mathf.Min(Screen.width, Screen.height);
 
-        private float SitRadius => _layout.StickRadius * ControlLayoutSettings.SitRadiusFraction;
+        private float ButtonRadius => _layout.StickRadius * ControlLayoutSettings.ButtonRadiusFraction;
 
         private void RefreshLayout()
         {
@@ -296,9 +318,18 @@ namespace GnarShredder.WaveLab
                 }
             }
 
-            _sitCentre = ClampToSafe(ControlLayoutSettings.ToGui(_layout.Sit, _guiSafe), SitRadius);
+            // The anchor is the lower button; stand stacks above it, so the
+            // pair grows upward and the thumb's resting spot stays put.
+            var buttonRadius = ButtonRadius;
+            var buttons = ControlLayoutSettings.ToGui(_layout.Buttons, _guiSafe);
+            _sprintCentre = ClampToSafe(buttons, buttonRadius);
+            _standCentre = ClampToSafe(
+                new Vector2(
+                    _sprintCentre.x,
+                    _sprintCentre.y - buttonRadius * ControlLayoutSettings.ButtonSpacingFraction),
+                buttonRadius);
 
-            var top = Mathf.Min(_stickCentre.y - _layout.StickRadius, _sitCentre.y - SitRadius);
+            var top = Mathf.Min(_stickCentre.y - _layout.StickRadius, _standCentre.y - buttonRadius);
             ControlBandHeight = Application.isMobilePlatform
                 ? Mathf.Max(0f, _guiSafe.yMax - top)
                 : 0f;
@@ -319,16 +350,18 @@ namespace GnarShredder.WaveLab
         }
 
         // Reads every active finger directly rather than through GUI.Button so
-        // a stick-hold and a sit-tap register on the same frame, and tracks
+        // a stick-hold and a button-hold register on the same frame, and tracks
         // each by touchId so a thumb that slides keeps driving the control it
         // started on. A finger that lifts simply stops appearing here, which is
-        // the release edge the stick needs to return to centre.
+        // the release edge both the stick and the held buttons need.
         private void ReadTouch()
         {
             var touches = Touch.activeTouches;
             var stickAlive = false;
-            var sitAlive = false;
+            var sprintAlive = false;
+            var standAlive = false;
             var dragAlive = false;
+            var buttonRadius = ButtonRadius;
             _seenScratch.Clear();
 
             for (var i = 0; i < touches.Count; i++)
@@ -368,9 +401,15 @@ namespace GnarShredder.WaveLab
                     continue;
                 }
 
-                if (id == _sitTouch)
+                if (id == _sprintTouch)
                 {
-                    sitAlive = true;
+                    sprintAlive = true;
+                    continue;
+                }
+
+                if (id == _standTouch)
+                {
+                    standAlive = true;
                     continue;
                 }
 
@@ -395,7 +434,11 @@ namespace GnarShredder.WaveLab
                         _draggingStick = true;
                         dragAlive = true;
                     }
-                    else if (Inside(point, _sitCentre, SitRadius))
+                    // Grabbing either button drags the pair: they are one
+                    // cluster, and separate anchors would only be a way to
+                    // strand one of them.
+                    else if (Inside(point, _sprintCentre, buttonRadius) ||
+                             Inside(point, _standCentre, buttonRadius))
                     {
                         _dragTouch = id;
                         _draggingStick = false;
@@ -405,13 +448,20 @@ namespace GnarShredder.WaveLab
                     continue;
                 }
 
-                if (Inside(point, _sitCentre, SitRadius))
+                // Both buttons are holds, not toggles, so they claim the finger
+                // and read as pressed for as long as it stays down — the same
+                // thing Shift and Space do.
+                if (Inside(point, _standCentre, buttonRadius))
                 {
-                    _sitTouch = id;
-                    sitAlive = true;
-                    // Sit is a mode, not a timing move, so it toggles on the
-                    // press rather than asking for a hold.
-                    _sitLatched = !_sitLatched;
+                    _standTouch = id;
+                    standAlive = true;
+                    continue;
+                }
+
+                if (Inside(point, _sprintCentre, buttonRadius))
+                {
+                    _sprintTouch = id;
+                    sprintAlive = true;
                     continue;
                 }
 
@@ -430,7 +480,8 @@ namespace GnarShredder.WaveLab
             // dropped frame, an interrupted gesture) would otherwise leave the
             // stick jammed at full deflection.
             if (!stickAlive) { _stickTouch = -1; }
-            if (!sitAlive) { _sitTouch = -1; }
+            if (!sprintAlive) { _sprintTouch = -1; }
+            if (!standAlive) { _standTouch = -1; }
             if (!dragAlive && _dragTouch >= 0) { _dragTouch = -1; }
 
             (_seenTouches, _seenScratch) = (_seenScratch, _seenTouches);
@@ -445,7 +496,7 @@ namespace GnarShredder.WaveLab
             }
             else
             {
-                _layout.Sit = normalized;
+                _layout.Buttons = normalized;
             }
         }
 
@@ -491,16 +542,10 @@ namespace GnarShredder.WaveLab
 
             GUI.DrawTexture(Centred(_stickCentre + offset, radius * 0.42f), _thumbTexture);
 
-            var sitRadius = SitRadius;
-            GUI.DrawTexture(Centred(_sitCentre, sitRadius), _sitTexture);
+            var buttonRadius = ButtonRadius;
+            DrawButton(_standCentre, buttonRadius, _standTouch >= 0, Localization.Key.TouchStand, ringTint);
+            DrawButton(_sprintCentre, buttonRadius, _sprintTouch >= 0, Localization.Key.TouchSprint, ringTint);
             GUI.color = previous;
-
-            var sitting = _board != null && _board.Sitting;
-            var sitKey = sitting ? Localization.Key.TouchStand : Localization.Key.TouchSit;
-            GUI.Label(
-                new Rect(_sitCentre.x - sitRadius, _sitCentre.y - 10f, sitRadius * 2f, 20f),
-                Localization.Get(sitKey),
-                _labelStyle);
 
             if (LayoutEditing)
             {
@@ -513,6 +558,20 @@ namespace GnarShredder.WaveLab
 
         private static Rect Centred(Vector2 centre, float radius) =>
             new Rect(centre.x - radius, centre.y - radius, radius * 2f, radius * 2f);
+
+        // Held buttons need to look held: with no OS-level press state, the
+        // brightening is the only feedback that the finger landed.
+        private void DrawButton(
+            Vector2 centre, float radius, bool held, Localization.Key label, Color tint)
+        {
+            GUI.color = held ? tint * 1.6f : tint;
+            GUI.DrawTexture(Centred(centre, radius), _buttonTexture);
+            GUI.color = tint;
+            GUI.Label(
+                new Rect(centre.x - radius, centre.y - 10f, radius * 2f, 20f),
+                Localization.Get(label),
+                _labelStyle);
+        }
 
         private void EnsureTouchStyles()
         {
@@ -530,7 +589,7 @@ namespace GnarShredder.WaveLab
 
             _ringTexture = MakeDisc(96, 0.82f, new Color(0.55f, 0.85f, 1f, 0.36f));
             _thumbTexture = MakeDisc(64, 0f, new Color(0.75f, 0.93f, 1f, 0.72f));
-            _sitTexture = MakeDisc(64, 0.74f, new Color(0.55f, 0.85f, 1f, 0.42f));
+            _buttonTexture = MakeDisc(64, 0.74f, new Color(0.55f, 0.85f, 1f, 0.42f));
         }
 
         // A filled disc, or an annulus when innerFraction is above zero. IMGUI

@@ -38,12 +38,36 @@ namespace GnarShredder.WaveLab.Tests
         }
 
         [Test]
-        public void PullingBackIsNoStrokeRatherThanReverse()
+        public void PullingBackSitsRatherThanReversing()
         {
             var stick = VirtualStick.Resolve(new Vector2(0f, Radius), Radius);
 
             Assert.That(VirtualStick.Paddle(stick), Is.EqualTo(0f),
-                "easing off is how the rider stands up; it must never drive the board");
+                "back is not reverse; it must never drive the board");
+            Assert.That(VirtualStick.Sit(stick), Is.True,
+                "full back is the sit hold, the same as holding S");
+        }
+
+        [Test]
+        public void EasingOffTowardCentreDoesNotSitTheRiderDown()
+        {
+            // A thumb relaxing back through the lower half of the ring — the
+            // pop-up gesture. Sitting here would drop a standing rider onto
+            // their tail at exactly the wrong moment.
+            var stick = VirtualStick.Resolve(new Vector2(0f, Radius * 0.4f), Radius);
+
+            Assert.That(VirtualStick.Sit(stick), Is.False);
+        }
+
+        [Test]
+        public void SittingBackAndSidewaysStillSteers()
+        {
+            // Sit + pivot is one gesture, the same as holding S with A or D:
+            // spinning to face a set is the reason to sit in the first place.
+            var stick = VirtualStick.Resolve(new Vector2(Radius, Radius), Radius);
+
+            Assert.That(VirtualStick.Sit(stick), Is.True);
+            Assert.That(VirtualStick.Steer(stick), Is.GreaterThan(0f));
         }
 
         [Test]
@@ -167,19 +191,19 @@ namespace GnarShredder.WaveLab.Tests
                 var layout = ControlLayoutSettings.Default(portrait, 1179f, 460f);
                 Assert.That(layout.Stick.x, Is.InRange(0f, 1f));
                 Assert.That(layout.Stick.y, Is.InRange(0f, 1f));
-                Assert.That(layout.Sit.x, Is.InRange(0f, 1f));
-                Assert.That(layout.Sit.y, Is.InRange(0f, 1f));
+                Assert.That(layout.Buttons.x, Is.InRange(0f, 1f));
+                Assert.That(layout.Buttons.y, Is.InRange(0f, 1f));
             }
         }
 
         [Test]
-        public void TheStickDefaultsToTheHalfOppositeTheSitButton()
+        public void TheStickDefaultsToTheHalfOppositeTheButtons()
         {
             foreach (var portrait in new[] { true, false })
             {
                 var layout = ControlLayoutSettings.Default(portrait, 1179f, 460f);
                 Assert.That(layout.Stick.x, Is.LessThan(0.5f));
-                Assert.That(layout.Sit.x, Is.GreaterThan(0.5f),
+                Assert.That(layout.Buttons.x, Is.GreaterThan(0.5f),
                     "the two controls must not claim the same thumb");
             }
         }
@@ -191,7 +215,7 @@ namespace GnarShredder.WaveLab.Tests
                 new ControlLayout
                 {
                     Stick = new Vector2(-3f, 12f),
-                    Sit = new Vector2(4f, -9f),
+                    Buttons = new Vector2(4f, -9f),
                     StickRadius = float.NaN,
                     Mode = (StickMode)77
                 },
@@ -199,7 +223,7 @@ namespace GnarShredder.WaveLab.Tests
                 460f);
 
             Assert.That(sanitized.Stick, Is.EqualTo(new Vector2(0f, 1f)));
-            Assert.That(sanitized.Sit, Is.EqualTo(new Vector2(1f, 0f)));
+            Assert.That(sanitized.Buttons, Is.EqualTo(new Vector2(1f, 0f)));
             Assert.That(sanitized.StickRadius, Is.GreaterThanOrEqualTo(ControlLayoutSettings.MinimumRadius));
             Assert.That(sanitized.Mode, Is.EqualTo(StickMode.Floating));
         }

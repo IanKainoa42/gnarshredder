@@ -21,6 +21,49 @@ namespace GnarShredder.WaveLab.Tests
         }
 
         [Test]
+        public void PortraitOnAPhoneWidensWellPastTheDefaultLens()
+        {
+            // iPhone portrait. Unity's field of view is vertical, so the stock
+            // 60° leaves barely 30° of horizontal — the wave arrives from
+            // off-frame before you can see it coming.
+            const float aspect = 1179f / 2556f;
+            var stock = WaveLabCamera.VerticalFovFor(WaveLabCamera.BaseVerticalFov, 1f / aspect);
+            var framed = WaveLabCamera.FramingFov(WaveLabCamera.MobileVerticalFov, aspect);
+            var horizontal = WaveLabCamera.VerticalFovFor(framed, 1f / aspect);
+
+            Assert.That(stock, Is.LessThan(35f), "this is the framing being fixed");
+            Assert.That(horizontal, Is.GreaterThan(stock * 1.5f));
+            Assert.That(framed, Is.LessThanOrEqualTo(WaveLabCamera.MaximumVerticalFov + 1e-3f),
+                "widening stops before the frame edge distorts the wave face");
+        }
+
+        [Test]
+        public void LandscapeIsAlreadyWideEnoughToLeaveAlone()
+        {
+            const float aspect = 2556f / 1179f;
+            var framed = WaveLabCamera.FramingFov(WaveLabCamera.MobileVerticalFov, aspect);
+
+            Assert.That(framed, Is.EqualTo(WaveLabCamera.MobileVerticalFov).Within(1e-3f),
+                "a wide aspect already clears the horizontal minimum on its own");
+        }
+
+        [Test]
+        public void HorizontalFovIsTheAspectInverseOfVertical()
+        {
+            var vertical = WaveLabCamera.VerticalFovFor(90f, 1.5f);
+            var round = WaveLabCamera.VerticalFovFor(vertical, 1f / 1.5f);
+
+            Assert.That(round, Is.EqualTo(90f).Within(1e-3f));
+        }
+
+        [Test]
+        public void ADegenerateAspectDoesNotProduceANonsenseLens()
+        {
+            Assert.That(WaveLabCamera.VerticalFovFor(80f, 0f), Is.EqualTo(80f));
+            Assert.That(WaveLabCamera.FramingFov(70f, 0f), Is.InRange(70f, 95f));
+        }
+
+        [Test]
         public void AlongShoreLookKeepsTrackingWithinTheLimit()
         {
             var clamped = WaveLabCamera.ClampFacingTheWave(new Vector3(1f, 0f, 0f)).normalized;

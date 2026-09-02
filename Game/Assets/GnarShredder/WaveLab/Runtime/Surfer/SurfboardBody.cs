@@ -28,6 +28,7 @@ namespace GnarShredder.WaveLab
         private float _paddle;
         private bool _sitting;
         private bool _sprint;
+        private bool _standing;
 
         public Rigidbody Body => _body;
 
@@ -50,6 +51,13 @@ namespace GnarShredder.WaveLab
         public bool Sitting => _sitting;
 
         public bool Sprinting => _sprint;
+
+        /// <summary>The player is asking to be on their feet. Carried here
+        /// rather than read off the input so the rider only ever reads the
+        /// board, and it changes no force: it is the pose layer's business, and
+        /// <see cref="RiderPoseSolver"/> still refuses it without a wave and
+        /// speed underneath.</summary>
+        public bool Standing => _standing;
 
         public void Bind(WaterQueryService query)
         {
@@ -88,6 +96,11 @@ namespace GnarShredder.WaveLab
         public void SetSprint(bool value)
         {
             _sprint = value;
+        }
+
+        public void SetStanding(bool value)
+        {
+            _standing = value;
         }
 
         public void Awake()

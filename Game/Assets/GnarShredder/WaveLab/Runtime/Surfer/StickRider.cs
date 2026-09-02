@@ -65,7 +65,12 @@ namespace GnarShredder.WaveLab
                     _board.PaddleEffort > 0.05f,
                     // Last tick's pose is the solver's only memory: it lets a
                     // stroke block standing up without knocking down a rider
-                    // who is already on their feet.
+                    // who is already on their feet. Holding the stand button
+                    // opens the same gate deliberately, so you can come to your
+                    // feet mid-stroke instead of having to let go first — and
+                    // once up, the memory above keeps you there on release, so
+                    // the button needs no latch and nothing to clear.
+                    _board.Standing ||
                     Pose == RiderPose.PopUp || Pose == RiderPose.Riding || Pose == RiderPose.Carving);
             }
 

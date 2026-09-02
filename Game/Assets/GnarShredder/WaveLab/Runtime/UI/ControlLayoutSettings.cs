@@ -15,16 +15,21 @@ namespace GnarShredder.WaveLab
     }
 
     /// <summary>
-    /// Placement of the two touch controls, normalized to the safe area so a
+    /// Placement of the touch controls, normalized to the safe area so a
     /// layout survives rotation, a notch change, and a phone-to-iPad move.
     /// (0,0) is the top-left corner of the safe area and (1,1) the
     /// bottom-right — the same top-left origin IMGUI draws in, so nothing
     /// flips an axis at draw time.
+    ///
+    /// There are two anchors, not three: <see cref="Buttons"/> places the
+    /// sprint and stand pair as one cluster. They sit under the same thumb and
+    /// are useless apart, so making them separately draggable would only add a
+    /// way to strand one off-screen.
     /// </summary>
     public struct ControlLayout
     {
         public Vector2 Stick;
-        public Vector2 Sit;
+        public Vector2 Buttons;
         public float StickRadius;
         public StickMode Mode;
     }
@@ -59,7 +64,15 @@ namespace GnarShredder.WaveLab
         /// to leave room for the rest of the screen.</summary>
         public const float MaximumRadiusFraction = 0.24f;
 
-        public const float SitRadiusFraction = 0.55f;
+        /// <summary>Button radius, as a fraction of the stick's. Sized off the
+        /// stick so the player's one size slider moves the whole control set
+        /// together.</summary>
+        public const float ButtonRadiusFraction = 0.5f;
+
+        /// <summary>Centre-to-centre spacing of the stacked buttons, in button
+        /// radii. Wide enough that a thumb rolling between them cannot land on
+        /// both, tight enough to stay one cluster.</summary>
+        public const float ButtonSpacingFraction = 2.35f;
 
         private const string Prefix = "gs.controls.";
 
@@ -79,7 +92,9 @@ namespace GnarShredder.WaveLab
             // reach without regripping; turned, they move outboard and up a
             // little because the hands wrap the long edges instead.
             Stick = portrait ? new Vector2(0.22f, 0.86f) : new Vector2(0.13f, 0.80f),
-            Sit = portrait ? new Vector2(0.84f, 0.86f) : new Vector2(0.90f, 0.80f),
+            // The anchor is the lower button of the pair; the other stacks
+            // above it, so this sits as low as the stick does.
+            Buttons = portrait ? new Vector2(0.86f, 0.88f) : new Vector2(0.91f, 0.84f),
             StickRadius = DefaultRadius(shortEdge, dpi),
             Mode = StickMode.Floating
         };
@@ -87,7 +102,7 @@ namespace GnarShredder.WaveLab
         public static ControlLayout Sanitize(ControlLayout layout, float shortEdge, float dpi)
         {
             layout.Stick = new Vector2(Mathf.Clamp01(layout.Stick.x), Mathf.Clamp01(layout.Stick.y));
-            layout.Sit = new Vector2(Mathf.Clamp01(layout.Sit.x), Mathf.Clamp01(layout.Sit.y));
+            layout.Buttons = new Vector2(Mathf.Clamp01(layout.Buttons.x), Mathf.Clamp01(layout.Buttons.y));
             var ceiling = shortEdge > 0f
                 ? Mathf.Min(MaximumRadius, shortEdge * MaximumRadiusFraction)
                 : MaximumRadius;
@@ -113,9 +128,12 @@ namespace GnarShredder.WaveLab
                 Stick = new Vector2(
                     PlayerPrefs.GetFloat(key + "stick.x", fallback.Stick.x),
                     PlayerPrefs.GetFloat(key + "stick.y", fallback.Stick.y)),
-                Sit = new Vector2(
-                    PlayerPrefs.GetFloat(key + "sit.x", fallback.Sit.x),
-                    PlayerPrefs.GetFloat(key + "sit.y", fallback.Sit.y)),
+                // A layout saved before the sit button became the sprint/stand
+                // pair has no "buttons" key, so it falls back to the shipped
+                // spot while keeping its stick where the player put it.
+                Buttons = new Vector2(
+                    PlayerPrefs.GetFloat(key + "buttons.x", fallback.Buttons.x),
+                    PlayerPrefs.GetFloat(key + "buttons.y", fallback.Buttons.y)),
                 StickRadius = PlayerPrefs.GetFloat(key + "radius", fallback.StickRadius),
                 Mode = (StickMode)PlayerPrefs.GetInt(key + "mode", (int)fallback.Mode)
             };
@@ -127,8 +145,8 @@ namespace GnarShredder.WaveLab
             var key = Key(portrait);
             PlayerPrefs.SetFloat(key + "stick.x", layout.Stick.x);
             PlayerPrefs.SetFloat(key + "stick.y", layout.Stick.y);
-            PlayerPrefs.SetFloat(key + "sit.x", layout.Sit.x);
-            PlayerPrefs.SetFloat(key + "sit.y", layout.Sit.y);
+            PlayerPrefs.SetFloat(key + "buttons.x", layout.Buttons.x);
+            PlayerPrefs.SetFloat(key + "buttons.y", layout.Buttons.y);
             PlayerPrefs.SetFloat(key + "radius", layout.StickRadius);
             PlayerPrefs.SetInt(key + "mode", (int)layout.Mode);
             PlayerPrefs.SetInt(key + "saved", 1);
@@ -144,6 +162,10 @@ namespace GnarShredder.WaveLab
                 var key = Key(portrait);
                 PlayerPrefs.DeleteKey(key + "stick.x");
                 PlayerPrefs.DeleteKey(key + "stick.y");
+                PlayerPrefs.DeleteKey(key + "buttons.x");
+                PlayerPrefs.DeleteKey(key + "buttons.y");
+                // Left over from the sit button. Cleared so "Reset Layout"
+                // really does forget everything.
                 PlayerPrefs.DeleteKey(key + "sit.x");
                 PlayerPrefs.DeleteKey(key + "sit.y");
                 PlayerPrefs.DeleteKey(key + "radius");
@@ -188,14 +210,23 @@ namespace GnarShredder.WaveLab
     ///
     /// Forward on the stick is a paddle stroke and sideways is a lean, so a
     /// diagonal strokes and turns at once — which is what paddling actually
-    /// is. Pulling back is not reverse; it is simply no stroke, and that is
-    /// the moment <see cref="RiderPoseSolver"/> lets the rider stand up.
+    /// is. Pulling back is never reverse: easing off to centre is simply no
+    /// stroke, and pulling all the way back sits the rider up, the same thing
+    /// S and Down do on a keyboard. A back-diagonal therefore sits *and*
+    /// steers, which is not a conflict — sitting is how you spin to face a set,
+    /// and the board already turns yaw authority up while seated.
     /// </summary>
     public static class VirtualStick
     {
         /// <summary>Slack around centre. A thumb resting on glass drifts, and
         /// without this the board would trickle forward and never pop up.</summary>
         public const float DeadZone = 0.18f;
+
+        /// <summary>How far back the stick must come to sit. Deliberately far
+        /// past the dead zone: releasing toward centre is the pop-up, and a
+        /// thumb relaxing through the lower half must not drop the rider onto
+        /// their tail mid-wave.</summary>
+        public const float SitThreshold = 0.55f;
 
         /// <summary>Converts an IMGUI offset (y counts down) into a stick
         /// vector (y counts up) clamped to the unit disc.</summary>
@@ -213,6 +244,11 @@ namespace GnarShredder.WaveLab
         public static float Steer(Vector2 stick) => Curve(stick.x);
 
         public static float Paddle(Vector2 stick) => Mathf.Max(0f, Curve(stick.y));
+
+        /// <summary>Held, not toggled — the same as holding S. Read raw rather
+        /// than through <see cref="Curve"/>: this is a threshold, not an axis,
+        /// so the dead zone would only shift where it trips.</summary>
+        public static bool Sit(Vector2 stick) => stick.y <= -SitThreshold;
 
         private static float Curve(float axis)
         {

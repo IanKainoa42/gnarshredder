@@ -40,12 +40,77 @@ namespace GnarShredder.WaveLab
             {
                 targetCamera = GetComponent<Camera>();
             }
+            ApplyFraming();
             ApplyView();
         }
 
         public void LateUpdate()
         {
+            ApplyFraming();
             ApplyView();
+        }
+
+        /// <summary>Vertical FOV in landscape, and the floor the phone framing
+        /// widens from. Unity's default 60° is what the scene was built
+        /// against.</summary>
+        public const float BaseVerticalFov = 60f;
+
+        /// <summary>Phones get more vertical angle outright: the screen is
+        /// small and held close, so the same 60° that frames a wave on a
+        /// monitor shows a slice of one on a handset.</summary>
+        public const float MobileVerticalFov = 70f;
+
+        /// <summary>The width the shot must keep whatever the aspect. Unity's
+        /// field of view is *vertical*, so a phone in portrait crops the
+        /// horizontal to nothing — barely 30° at 60° vertical — and the wave
+        /// arrives from off-frame. This is the number that stops that.</summary>
+        internal const float MinimumHorizontalFov = 80f;
+
+        /// <summary>Ceiling on the widening. Past this the lens distorts hard
+        /// enough at the frame edge that the wave face reads wrong.</summary>
+        public const float MaximumVerticalFov = 95f;
+
+        /// <summary>How much further back the follow shots sit on a handset —
+        /// the same reason as the FOV, applied to distance.</summary>
+        internal const float MobileFramingScale = 1.3f;
+
+        /// <summary>Vertical FOV that yields <paramref name="horizontalFov"/>
+        /// across the given width/height aspect.</summary>
+        public static float VerticalFovFor(float horizontalFov, float aspect)
+        {
+            if (aspect <= 0f)
+            {
+                return horizontalFov;
+            }
+
+            var halfHorizontal = Mathf.Deg2Rad * horizontalFov * 0.5f;
+            return 2f * Mathf.Rad2Deg * Mathf.Atan(Mathf.Tan(halfHorizontal) / aspect);
+        }
+
+        /// <summary>Widens the lens until the shot is at least
+        /// <see cref="MinimumHorizontalFov"/> across, never below the platform
+        /// baseline and never past <see cref="MaximumVerticalFov"/>. Landscape
+        /// is already wider than the minimum, so it comes back as the baseline
+        /// untouched; portrait is where this does its work.</summary>
+        public static float FramingFov(float baseVerticalFov, float aspect) => Mathf.Clamp(
+            Mathf.Max(baseVerticalFov, VerticalFovFor(MinimumHorizontalFov, aspect)),
+            baseVerticalFov,
+            Mathf.Max(baseVerticalFov, MaximumVerticalFov));
+
+        private static float FramingScale =>
+            Application.isMobilePlatform ? MobileFramingScale : 1f;
+
+        // Touched on mobile only. Desktop has a keyboard, a mouse and a big
+        // landscape window; its camera is left exactly as the scene set it.
+        private void ApplyFraming()
+        {
+            if (!Application.isMobilePlatform || targetCamera == null || targetCamera.orthographic)
+            {
+                return;
+            }
+
+            var height = Mathf.Max(1f, Screen.height);
+            targetCamera.fieldOfView = FramingFov(MobileVerticalFov, Screen.width / height);
         }
 
         public void SetView(ViewMode value)
@@ -215,8 +280,9 @@ namespace GnarShredder.WaveLab
                 }
             }
 
+            var scale = FramingScale;
             var distance = Mathf.Clamp(
-                SitMinDistance + crestDistance * 0.45f, SitMinDistance, SitMaxDistance);
+                SitMinDistance + crestDistance * 0.45f, SitMinDistance, SitMaxDistance) * scale;
             var desired = surferPosition - toCrest * distance + Vector3.up * (distance * 0.55f);
             var blend = Application.isPlaying ? 1f - Mathf.Exp(-3f * Time.deltaTime) : 1f;
             var position = Vector3.Lerp(transform.position, desired, blend);
@@ -241,7 +307,8 @@ namespace GnarShredder.WaveLab
             // headed, not a fixed spectator angle.
             var forward = new Vector3(followTarget.forward.x, 0f, followTarget.forward.z);
             forward = forward.sqrMagnitude > 1e-6f ? forward.normalized : Vector3.forward;
-            var desired = followTarget.position - forward * 6f + Vector3.up * 3f;
+            var scale = FramingScale;
+            var desired = followTarget.position - forward * (6f * scale) + Vector3.up * (3f * scale);
             var blend = Application.isPlaying ? 1f - Mathf.Exp(-4f * Time.deltaTime) : 1f;
             var position = Vector3.Lerp(transform.position, desired, blend);
             var lookDirection = followTarget.position + Vector3.up * 0.8f - position;
