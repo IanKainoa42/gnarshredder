@@ -1,4 +1,4 @@
-#if UNITY_IOS
+#if UNITY_EDITOR
 using UnityEditor;
 using UnityEditor.Callbacks;
 using UnityEditor.iOS.Xcode;
@@ -14,6 +14,12 @@ namespace GnarShredder.WaveLab.EditorTools
     ///
     /// Wave Lab has no cryptography of its own; all it does is HTTPS through
     /// the system stack, which is exempt.
+    ///
+    /// Guarded on UNITY_EDITOR, not UNITY_IOS: in an editor assembly UNITY_IOS
+    /// is only defined while iOS is the *active* build target, and
+    /// scripts/build_ios.sh does not pass -buildTarget, so after any macOS
+    /// build this whole class compiled out and the callback silently never
+    /// registered. The BuildTarget check below is what keeps it iOS-only.
     /// </summary>
     public static class IosExportCompliance
     {
