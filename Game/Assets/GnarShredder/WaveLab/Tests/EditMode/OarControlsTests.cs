@@ -108,26 +108,80 @@ namespace GnarShredder.WaveLab.Tests
         }
 
         [Test]
-        public void AShortTapNeverPivots()
+        public void AlternatingStrokesTrackStraight()
         {
             var oars = Fresh();
-            Stroke(oars, OarSide.Left, 0f);
+            for (var i = 0; i < 6; i++)
+            {
+                Stroke(oars, (i % 2) == 0 ? OarSide.Left : OarSide.Right, i * 0.3f);
+            }
 
-            Assert.That(oars.Step(0.2f, 0.2f, 0f).Steer, Is.EqualTo(0f),
-                "a stroke is a stroke; only a hand left in the water turns you");
+            Assert.That(oars.Step(1.6f, 0.1f, 0f).Steer, Is.EqualTo(0f).Within(0.05f),
+                "left and right push opposite ways, so a normal cadence cancels itself out");
         }
 
         [Test]
-        public void BothHandsInIsAStopNotASpin()
+        public void PaddlingOnOneArmArcsAwayFromIt()
+        {
+            var right = Fresh();
+            var left = Fresh();
+            for (var i = 0; i < 4; i++)
+            {
+                Stroke(right, OarSide.Right, i * 0.3f);
+                Stroke(left, OarSide.Left, i * 0.3f);
+            }
+
+            Assert.That(right.Step(1.0f, 0.1f, 0f).Steer, Is.LessThan(0f),
+                "a stroke on the right pushes the nose left, the way it does on water");
+            Assert.That(left.Step(1.0f, 0.1f, 0f).Steer, Is.GreaterThan(0f));
+        }
+
+        [Test]
+        public void AOneArmedArcIsGentlerThanADraggedHand()
+        {
+            var paddling = Fresh();
+            for (var i = 0; i < 6; i++)
+            {
+                Stroke(paddling, OarSide.Right, i * 0.3f);
+            }
+
+            var dragging = Fresh();
+            dragging.Press(OarSide.Left, 0f);
+
+            Assert.That(
+                Mathf.Abs(paddling.Step(1.6f, 0.1f, 0f).Steer),
+                Is.LessThan(Mathf.Abs(dragging.Step(0.4f, 0.4f, 0f).Steer) * 0.75f),
+                "paddling round is an arcing turn; a hand in the water is the pivot");
+        }
+
+        [Test]
+        public void AnArcStraightensOutOnceTheStrokesStop()
         {
             var oars = Fresh();
-            oars.Press(OarSide.Left, 0f);
-            oars.Press(OarSide.Right, 0f);
+            for (var i = 0; i < 4; i++)
+            {
+                Stroke(oars, OarSide.Right, i * 0.3f);
+            }
 
-            var command = oars.Step(0.5f, 0.5f, 0f);
+            Assert.That(
+                oars.Step(1.0f + OarPaddle.LeanDecaySeconds + 0.2f, OarPaddle.LeanDecaySeconds + 0.2f, 0f).Steer,
+                Is.EqualTo(0f).Within(1e-3f));
+        }
 
-            Assert.That(command.Steer, Is.EqualTo(0f).Within(1e-4f));
-            Assert.That(command.Sit, Is.True);
+        [Test]
+        public void OneArmedPaddlingStillRewardsAFasterRhythm()
+        {
+            var fast = Fresh();
+            Stroke(fast, OarSide.Right, 0f);
+            Stroke(fast, OarSide.Right, 0.3f);
+
+            var slow = Fresh();
+            Stroke(slow, OarSide.Right, 0f);
+            Stroke(slow, OarSide.Right, 0.8f);
+
+            Assert.That(Peek(fast, 0.38f).Paddle, Is.GreaterThan(Peek(slow, 0.88f).Paddle));
+            Assert.That(Peek(fast, 0.38f).Paddle, Is.LessThanOrEqualTo(OarPaddle.OneArmPeakThrust),
+                "one arm never sprints");
         }
 
         [Test]
@@ -142,47 +196,104 @@ namespace GnarShredder.WaveLab.Tests
         }
 
         [Test]
-        public void HoldingSitsWhenOffAWaveAndCarvesWhenOnOne()
+        public void OneHandInTheWaterPivotsWithoutSittingYouDown()
         {
-            var slow = Fresh();
-            slow.Press(OarSide.Left, 0f);
+            var stopped = Fresh();
+            stopped.Press(OarSide.Left, 0f);
 
-            var fast = Fresh();
-            fast.Press(OarSide.Left, 0f);
+            var moving = Fresh();
+            moving.Press(OarSide.Left, 0f);
 
-            Assert.That(slow.Step(0.4f, 0.4f, 0f).Sit, Is.True);
-            var carving = fast.Step(0.4f, 0.4f, OarPaddle.RideGuardSpeed + 1f);
-            Assert.That(carving.Sit, Is.False, "a trailing hand at speed is a carve, not a sit-down");
-            Assert.That(carving.Steer, Is.LessThan(0f));
+            foreach (var command in new[]
+                     {
+                         stopped.Step(0.4f, 0.4f, 0f),
+                         moving.Step(0.4f, 0.4f, 6f)
+                     })
+            {
+                Assert.That(command.Sit, Is.False,
+                    "a trailing hand is a surfer pointing the board, still prone, at any speed");
+                Assert.That(command.Steer, Is.LessThan(0f));
+            }
         }
 
         [Test]
-        public void SameSideDoubleTapPopsUp()
+        public void ScissoringTheHandsSitsYouUpAndSpins()
         {
             var oars = Fresh();
-            Stroke(oars, OarSide.Left, 0f);
-            oars.Press(OarSide.Left, 0.2f);
+            oars.Press(OarSide.Left, 0f);
+            oars.Step(0.3f, 0.3f, 0f);
+            oars.Release(OarSide.Left, 0.4f);
+            oars.Press(OarSide.Right, 0.5f);
 
-            Assert.That(Peek(oars, 0.21f).Stand, Is.True);
+            var command = oars.Step(0.8f, 0.3f, 0f);
+
+            Assert.That(command.Sit, Is.True, "one hand in, then the other, is the sculling spin");
+            Assert.That(command.Steer, Is.GreaterThan(0f),
+                "the hand that starts the scull sets which way it goes");
         }
 
         [Test]
-        public void DoubleTapClearsTheStrokeSoThePoseSolverAcceptsIt()
+        public void AScissorHoldsItsDirectionThroughTheSwaps()
         {
             var oars = Fresh();
-            Stroke(oars, OarSide.Left, 0f);
-            Stroke(oars, OarSide.Right, 0.2f);
-            oars.Press(OarSide.Right, 0.4f);
+            oars.Press(OarSide.Left, 0f);
+            oars.Step(0.3f, 0.3f, 0f);
+            oars.Release(OarSide.Left, 0.4f);
+            oars.Press(OarSide.Right, 0.5f);
+            oars.Step(0.8f, 0.3f, 0f);
+            oars.Release(OarSide.Right, 0.9f);
+            oars.Press(OarSide.Left, 1.0f);
 
-            var command = Peek(oars, 0.41f);
+            var command = oars.Step(1.3f, 0.3f, 0f);
 
-            Assert.That(command.Stand, Is.True);
+            Assert.That(command.Sit, Is.True);
+            Assert.That(command.Steer, Is.GreaterThan(0f),
+                "swapping hands sustains the spin; it must not reverse it every stroke");
+        }
+
+        [Test]
+        public void TwoHandsDownTogetherIsNeverAScissor()
+        {
+            var oars = Fresh();
+            oars.Press(OarSide.Left, 0f);
+            oars.Press(OarSide.Right, 0.05f);
+
+            var command = oars.Step(0.4f, 0.4f, 0f);
+
+            Assert.That(command.Sit, Is.True);
+            Assert.That(command.Steer, Is.EqualTo(0f).Within(1e-4f),
+                "both hands in is the stop, and must not be mistaken for the spin");
+            Assert.That(command.Stand, Is.False,
+                "the two thumbs that ask for a pop-up retract it by staying in the water");
+        }
+
+        [Test]
+        public void BothThumbsTogetherPopsUp()
+        {
+            var oars = Fresh();
+            oars.Press(OarSide.Left, 0f);
+            oars.Press(OarSide.Right, 0.06f);
+
+            var command = Peek(oars, 0.07f);
+
+            Assert.That(command.Stand, Is.True, "palms on the rails, push — that is a pop-up");
             Assert.That(command.Paddle, Is.EqualTo(0f),
                 "RiderPoseSolver refuses a pop-up mid-stroke, so the stroke has to go");
         }
 
         [Test]
-        public void PaddlingNeverReadsAsADoubleTap()
+        public void TwoThumbsFarApartAreTwoOarsNotAPopUp()
+        {
+            var oars = Fresh();
+            oars.Press(OarSide.Left, 0f);
+            oars.Press(OarSide.Right, OarPaddle.PopUpPairSeconds + 0.05f);
+
+            Assert.That(Peek(oars, OarPaddle.PopUpPairSeconds + 0.06f).Stand, Is.False,
+                "landing one hand and then the other is reaching for the water, not standing up");
+        }
+
+        [Test]
+        public void PaddlingNeverReadsAsAPopUp()
         {
             var oars = Fresh();
             for (var i = 0; i < 8; i++)
@@ -190,31 +301,20 @@ namespace GnarShredder.WaveLab.Tests
                 var side = (i % 2) == 0 ? OarSide.Left : OarSide.Right;
                 Stroke(oars, side, i * 0.16f);
                 Assert.That(Peek(oars, i * 0.16f + 0.09f).Stand, Is.False,
-                    "alternating always crosses sides, so a stroke pair cannot pair up");
+                    "a stroke lifts before the next lands, so the two thumbs are never down together");
             }
         }
 
         [Test]
-        public void ATapRightAfterAHoldIsNotHalfOfADoubleTap()
+        public void OneArmedPaddlingNeverReadsAsAPopUp()
         {
             var oars = Fresh();
-            oars.Press(OarSide.Left, 0f);
-            oars.Release(OarSide.Left, 0.4f);
-            oars.Press(OarSide.Left, 0.5f);
-
-            Assert.That(Peek(oars, 0.51f).Stand, Is.False,
-                "letting a hand out of the water and putting a thumb back is not a pop-up");
-        }
-
-        [Test]
-        public void ASlowRepeatOnTheSameSideIsJustAnotherStroke()
-        {
-            var oars = Fresh();
-            Stroke(oars, OarSide.Left, 0f);
-            oars.Press(OarSide.Left, 0.6f);
-
-            Assert.That(Peek(oars, 0.61f).Stand, Is.False,
-                "two taps a stroke apart are one-armed paddling, not a request to stand");
+            for (var i = 0; i < 8; i++)
+            {
+                Stroke(oars, OarSide.Right, i * 0.2f);
+                Assert.That(Peek(oars, i * 0.2f + 0.09f).Stand, Is.False,
+                    "the gesture that used to stand you up is now how you paddle one-armed");
+            }
         }
 
         [Test]

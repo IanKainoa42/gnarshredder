@@ -62,9 +62,12 @@ namespace GnarShredder.WaveLab
         /// hold, so neither gesture has to be performed carefully.</summary>
         public const float HoldSeconds = 0.26f;
 
-        /// <summary>Gap between a lift and the next press on the same side that
-        /// still reads as a double tap.</summary>
-        public const float DoubleTapSeconds = 0.3f;
+        /// <summary>How close together the two thumbs have to land to read as
+        /// one two-handed press rather than two separate oars. This is the
+        /// pop-up, and it is both hands because that is how a pop-up is done:
+        /// palms on the rails, push. Same-side double tap used to own the
+        /// gesture, but a one-armed paddling rhythm is that exact input.</summary>
+        public const float PopUpPairSeconds = 0.18f;
 
         /// <summary>How long a pop-up request stays asserted. Only long enough
         /// for the pose solver to see it — <see cref="StickRider"/> remembers
@@ -91,6 +94,37 @@ namespace GnarShredder.WaveLab
         /// Enough to move the board; not enough to catch anything.</summary>
         public const float MinStrokeThrust = 0.45f;
 
+        /// <summary>Ceiling on a one-armed cadence. Paddling on one side still
+        /// rewards a faster rhythm — the same thing a two-armed cadence does —
+        /// but it tops out short of <see cref="SprintThrust"/>, because one arm
+        /// dragging the board around an arc is not how anyone sprints into a
+        /// wave.</summary>
+        public const float OneArmPeakThrust = 0.75f;
+
+        /// <summary>How far one stroke shifts the paddling imbalance. Two
+        /// strokes on the same side reach the cap; alternating strokes push
+        /// opposite ways and cancel, which is why a normal cadence tracks
+        /// straight without any special case for it.</summary>
+        public const float LeanPerStroke = 0.5f;
+
+        /// <summary>Steer a fully one-sided cadence is worth. Deliberately a
+        /// fraction of the unit pivot a dragging hand commands: paddling on one
+        /// side arcs the board around, it does not spin it.</summary>
+        public const float StrokeLeanSteer = 0.35f;
+
+        /// <summary>Time for the paddling imbalance to unwind once the strokes
+        /// stop, so the arc straightens out instead of latching.</summary>
+        public const float LeanDecaySeconds = 1.2f;
+
+        /// <summary>Gap between one hand leaving the water and the other going
+        /// in that still reads as one sculling motion rather than two separate
+        /// drags.</summary>
+        public const float ScissorWindowSeconds = 0.9f;
+
+        /// <summary>How long a scissor stays asserted after the last swap, so a
+        /// rhythm sustains the spin instead of stuttering between hands.</summary>
+        public const float ScissorHoldSeconds = 0.8f;
+
         /// <summary>Time for a stroke's thrust to bleed away completely. Long
         /// enough that a steady cadence reads as continuous effort, short
         /// enough that stopping is felt within a stroke or two.</summary>
@@ -106,12 +140,6 @@ namespace GnarShredder.WaveLab
         /// <summary>How fast the pivot builds. Instant would snap the board
         /// (and the chase camera with it) the moment a thumb landed.</summary>
         public const float SteerRatePerSecond = 7f;
-
-        /// <summary>At or above this the rider is committed to a wave, and a
-        /// trailing hand is a carve rather than a request to sit down. Shared
-        /// with the pose solver so the two never disagree about what riding
-        /// means.</summary>
-        public const float RideGuardSpeed = RiderPoseSolver.PopUpSpeed;
 
         /// <summary>Hands off this long with the board stopped and the rider
         /// sits up on their own.</summary>
@@ -129,7 +157,13 @@ namespace GnarShredder.WaveLab
         private float _lastActivityTime;
         private float _thrust;
         private float _steer;
+        private float _lean;
         private float _standUntil = float.NegativeInfinity;
+        private readonly bool[] _wasHolding = new bool[2];
+        private int _lastLiftSide = -1;
+        private float _lastLiftTime;
+        private float _scissorUntil = float.NegativeInfinity;
+        private float _scissorSteer;
 
         /// <summary>Forgets every finger and every stroke. Called when control
         /// hands back to the auto brain and when the screen rotates: without
@@ -139,12 +173,19 @@ namespace GnarShredder.WaveLab
         {
             _down[0] = false;
             _down[1] = false;
+            _wasHolding[0] = false;
+            _wasHolding[1] = false;
             _lastStrokeSide = -1;
+            _lastLiftSide = -1;
             _lastStrokeTime = time;
+            _lastLiftTime = time;
             _lastActivityTime = time;
             _thrust = 0f;
             _steer = 0f;
+            _lean = 0f;
             _standUntil = float.NegativeInfinity;
+            _scissorUntil = float.NegativeInfinity;
+            _scissorSteer = 0f;
         }
 
         public void Press(OarSide side, float time)
@@ -159,16 +200,19 @@ namespace GnarShredder.WaveLab
             _pressTime[index] = time;
             _lastActivityTime = time;
 
-            if (_lastStrokeSide != index || time - _lastStrokeTime > DoubleTapSeconds)
+            if (!_down[1 - index] || time - _pressTime[1 - index] > PopUpPairSeconds)
             {
                 return;
             }
 
-            // Pop-up. The thrust is dropped because you cannot stand
-            // mid-stroke: leaving it up would have the pose solver refuse the
-            // very request that just came in. The history is cleared so this
-            // press starts a fresh pair rather than chaining off the tap it
-            // just consumed.
+            // Pop-up: both hands landed together. The thrust is dropped because
+            // you cannot stand mid-stroke — leaving it up would have the pose
+            // solver refuse the very request that just came in — and the stroke
+            // history is cleared so neither thumb pairs with what came before.
+            //
+            // Holding the same two thumbs past HoldSeconds is the stop instead,
+            // and that resolves itself: sitting outranks standing downstream, so
+            // a press that matures into a hold simply overrides this.
             _standUntil = time + StandHoldSeconds;
             _lastStrokeSide = -1;
             _thrust = 0f;
@@ -194,39 +238,87 @@ namespace GnarShredder.WaveLab
                 return;
             }
 
-            var alternating = _lastStrokeSide >= 0 && _lastStrokeSide != index;
             var interval = time - _lastStrokeTime;
             var pulse = MinStrokeThrust;
-            if (alternating && interval <= CadenceWindowSeconds)
+            if (_lastStrokeSide >= 0 && interval <= CadenceWindowSeconds)
             {
+                // Rhythm is what a stroke is worth, on one arm or two. How long
+                // the thumb stayed down never enters into it — past HoldSeconds
+                // it stopped being a stroke at all, and below that a tap is a
+                // tap.
                 var rate = Mathf.Clamp01(
                     (SlowStrokeSeconds - interval) / (SlowStrokeSeconds - FastStrokeSeconds));
-                pulse = Mathf.Lerp(MinStrokeThrust, 1f, rate);
+                var peak = _lastStrokeSide != index ? 1f : OneArmPeakThrust;
+                pulse = Mathf.Lerp(MinStrokeThrust, peak, rate);
             }
 
             // Max, not add: a stroke tops the effort up rather than stacking,
             // so mashing both thumbs cannot out-thrust a clean rhythm.
             _thrust = Mathf.Max(_thrust, pulse);
+
+            // A stroke on the right pushes the nose left, which is the opposite
+            // sign to dragging that same hand. Only the imbalance survives:
+            // alternating strokes cancel to nothing, a one-armed rhythm walks
+            // the lean out to the cap and the board arcs.
+            _lean = Mathf.Clamp(
+                _lean + (index == (int)OarSide.Right ? -LeanPerStroke : LeanPerStroke), -1f, 1f);
+
             _lastStrokeSide = index;
             _lastStrokeTime = time;
         }
 
         /// <param name="speed">Board speed, the only thing this needs from the
-        /// world. It gates sitting: on a wave a trailing hand carves, off one
-        /// it sits you down.</param>
+        /// world. It gates nothing but the idle sit — a hand in the water never
+        /// sits the rider down, whatever the board is doing.</param>
         public OarCommand Step(float time, float deltaTime, float speed)
         {
             var leftHold = _down[0] && time - _pressTime[0] >= HoldSeconds;
             var rightHold = _down[1] && time - _pressTime[1] >= HoldSeconds;
             var holding = leftHold || rightHold;
+            var bothHold = leftHold && rightHold;
 
-            // Both hands in is a stop, not a spin — the two drags cancel.
-            var steerTarget = (rightHold ? 1f : 0f) - (leftHold ? 1f : 0f);
+            TrackScissor(0, leftHold, time);
+            TrackScissor(1, rightHold, time);
+            var scissoring = time < _scissorUntil;
+
+            // Unwind the paddling imbalance before it is read, so the arc
+            // straightens within the frame the strokes stop rather than
+            // trailing a frame behind them.
+            _lean = Mathf.MoveTowards(_lean, 0f, Mathf.Max(0f, deltaTime) / LeanDecaySeconds);
+
+            // Both hands in is a stop, not a spin — the two drags cancel. One
+            // hand in is a pivot toward it, and the rider stays prone through
+            // it: a trailing hand is how you point the board, not how you sit
+            // up. Sculling — one hand in, then the other, over and over — is
+            // the spin, and it holds the direction the first hand set instead
+            // of wobbling with each swap.
+            float steerTarget;
+            if (scissoring)
+            {
+                steerTarget = _scissorSteer;
+            }
+            else if (holding)
+            {
+                steerTarget = (rightHold ? 1f : 0f) - (leftHold ? 1f : 0f);
+            }
+            else
+            {
+                steerTarget = _lean * StrokeLeanSteer;
+            }
+
             _steer = Mathf.MoveTowards(_steer, steerTarget, SteerRatePerSecond * Mathf.Max(0f, deltaTime));
 
             var drain = Mathf.Max(0f, deltaTime) /
                         (holding ? HoldBrakeSeconds : StrokeDecaySeconds);
             _thrust = Mathf.Max(0f, _thrust - drain);
+
+            if (holding)
+            {
+                // A pop-up is both thumbs tapped; leaving either one in the
+                // water is the stop instead, so the hold retracts the request
+                // rather than firing it and having sitting swallow it.
+                _standUntil = float.NegativeInfinity;
+            }
 
             var anyDown = _down[0] || _down[1];
             var standing = time < _standUntil;
@@ -237,10 +329,46 @@ namespace GnarShredder.WaveLab
                 Steer = _steer,
                 Paddle = _thrust,
                 Sprint = _thrust >= SprintThrust,
-                Sit = (holding && speed < RideGuardSpeed) || (resting && speed <= IdleSitSpeed),
+                Sit = bothHold || scissoring || (resting && speed <= IdleSitSpeed),
                 Stand = standing,
-                Engaged = anyDown || _thrust > 0f || standing
+                Engaged = anyDown || _thrust > 0f || standing || scissoring
             };
+        }
+
+        /// <summary>Watches one hand for the moment it settles into the water,
+        /// and calls it a scissor only when the other hand has just come out —
+        /// two hands in at once is the stop, and must not read as a spin. The
+        /// direction is latched off the hand that starts it and held through
+        /// every swap, so a sustained sculling rhythm turns one way instead of
+        /// arguing with itself each time the hands trade.</summary>
+        private void TrackScissor(int index, bool holdingNow, float time)
+        {
+            if (holdingNow == _wasHolding[index])
+            {
+                return;
+            }
+
+            _wasHolding[index] = holdingNow;
+            if (!holdingNow)
+            {
+                _lastLiftSide = index;
+                _lastLiftTime = time;
+                return;
+            }
+
+            var other = 1 - index;
+            if (_wasHolding[other] || _lastLiftSide != other ||
+                time - _lastLiftTime > ScissorWindowSeconds)
+            {
+                return;
+            }
+
+            if (time >= _scissorUntil)
+            {
+                _scissorSteer = index == (int)OarSide.Right ? 1f : -1f;
+            }
+
+            _scissorUntil = time + ScissorHoldSeconds;
         }
     }
 

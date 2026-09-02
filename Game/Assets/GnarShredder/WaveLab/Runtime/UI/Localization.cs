@@ -93,9 +93,10 @@ namespace GnarShredder.WaveLab
             },
             {
                 Key.SurfHintTouch,
-                "SURF [{0}]  {1} m/s    thumbs are oars  ·  tap left-right-left to paddle, faster = quicker  ·  " +
-                "hold one to drag that hand and pivot  ·  hold both to stop  ·  double-tap one side to pop up  ·  " +
-                "rest and you sit  ·  gauge bands = 0.5 m"
+                "SURF [{0}]  {1} m/s    thumbs are oars  ·  tap to paddle, faster = quicker  ·  " +
+                "tap one side only and you arc the other way  ·  hold one to drag that hand and pivot  ·  " +
+                "hold both to stop  ·  hold one then the other to sit and spin  ·  " +
+                "tap both together to pop up  ·  gauge bands = 0.5 m"
             },
             { Key.SurfModeManual, "MANUAL" },
             { Key.SurfModeAuto, "AUTO" },
@@ -114,11 +115,15 @@ namespace GnarShredder.WaveLab
                 Key.ExperimentsTouch,
                 "Your thumbs are oars.\n\n" +
                 "Tap left, right, left to paddle.\n" +
-                "Faster taps dig harder.\n\n" +
+                "Faster taps dig harder.\n" +
+                "Tap one side only and you arc\n" +
+                "away from it, still prone.\n\n" +
                 "Hold one thumb to drag that hand\n" +
                 "and pivot that way.\n" +
-                "Hold both to stop.\n\n" +
-                "Double-tap one side to pop up.\n" +
+                "Hold both to stop.\n" +
+                "Hold one, then the other, over and\n" +
+                "over to sit up and spin.\n\n" +
+                "Tap both together to pop up.\n" +
                 "Rest and you sit up."
             },
             { Key.ButtonClose, "Close" }

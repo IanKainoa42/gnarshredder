@@ -23,7 +23,6 @@ namespace GnarShredder.WaveLab
         private Vector2 _crestDirection = Vector2.up;
         private float _crestRadius;
         private bool _hasCrest;
-        private RiderPose _followPose = RiderPose.Prone;
 
         public Camera Camera => targetCamera;
 
@@ -135,18 +134,6 @@ namespace GnarShredder.WaveLab
         public void SetFollowTarget(Transform target)
         {
             followTarget = target;
-            if (target == null)
-            {
-                _followPose = RiderPose.Prone;
-            }
-        }
-
-        /// <summary>Feed the rider's current pose each frame so Follow Wave can
-        /// tell "sitting, turning to catch a set" from "committed and riding"
-        /// without the camera reaching into surfer internals itself.</summary>
-        public void SetFollowPose(RiderPose pose)
-        {
-            _followPose = pose;
         }
 
         private void ApplyView()
@@ -156,21 +143,14 @@ namespace GnarShredder.WaveLab
                 return;
             }
 
-            // Follow Wave and Chase both resolve to the same adaptive follow
-            // camera whenever a surfer exists: sitting and turning to catch a
-            // set keeps the wave visible at the frame's edge to gauge it,
-            // anything past that (paddling for it, popped up, riding) is a
-            // strict follow with no wave framing to distract from riding.
+            // Follow Wave and Chase both resolve to the same follow camera
+            // whenever a surfer exists, and it is the same shot in every pose.
+            // Swapping framing on the pose meant the rider changed size and
+            // position the instant they sat down, which reads as losing them
+            // rather than as a camera move.
             if (followTarget != null && (view == ViewMode.Chase || view == ViewMode.FollowCrest))
             {
-                if (_followPose == RiderPose.Sitting)
-                {
-                    ApplyFollowGaugeView();
-                }
-                else
-                {
-                    ApplyChaseView();
-                }
+                ApplyChaseView();
                 return;
             }
 
@@ -198,13 +178,6 @@ namespace GnarShredder.WaveLab
         // yaw never swings past this limit — the camera never turns its back on
         // the incoming wave.
         private const float MaxLookAwayFromWaveDegrees = 75f;
-
-        // Sit-view framing. Minimum is set so a head-high wave a few board
-        // lengths out still fits above the rider; the maximum stops a distant
-        // crest anchor pulling the camera into an aerial.
-        internal const float SitMinDistance = 14f;
-        internal const float SitMaxDistance = 30f;
-        internal const float SitCrestRange = 45f;
 
         public static Vector3 ClampFacingTheWave(Vector3 lookDirection)
         {
@@ -247,84 +220,41 @@ namespace GnarShredder.WaveLab
             transform.SetPositionAndRotation(position, rotation);
         }
 
-        /// <summary>Sitting is when you size up the set, so the shot pulls back
-        /// onto the shore side of the rider and climbs until both they and the
-        /// wave they're waiting on are in frame — an over-the-shoulder shot at
-        /// water level put the wave behind the rider's own head, which is
-        /// exactly the thing you sit up to see.</summary>
-        private void ApplyFollowGaugeView()
-        {
-            var surferPosition = followTarget.position;
+        /// <summary>How far the camera sits from the rider. Far enough that
+        /// the water they are paddling into shares the frame with them, close
+        /// enough that a prone rider is still a fifth of the frame's height on
+        /// a handset lens rather than the speck nine metres produced.</summary>
+        private const float ChaseDistance = 6.5f;
 
-            // Waves run shoreward (+Z), so the set is seaward of the rider
-            // unless a live crest anchor says otherwise.
-            var toCrest = Vector3.back;
-            var crestDistance = 0f;
-            if (_hasCrest)
-            {
-                var offset = _crestPosition - surferPosition;
-                offset.y = 0f;
-                var magnitude = offset.magnitude;
-                // The crest anchor is deliberately sticky (see SetCrestTarget),
-                // so a stale lip half a domain away would otherwise yank the
-                // camera between sets. Past catching range, ignore it and frame
-                // straight out to sea.
-                if (magnitude > 1f && magnitude < SitCrestRange)
-                {
-                    toCrest = offset / magnitude;
-                    crestDistance = magnitude;
-                }
-            }
+        /// <summary>And how far above. Keeps roughly a thirty-degree look-down,
+        /// which is what clears foam and lip; the wave beyond the rider is far
+        /// enough away that the angle costs it nothing.</summary>
+        private const float ChaseHeight = 3.5f;
 
-            var distance = Mathf.Clamp(
-                SitMinDistance + crestDistance * 0.45f, SitMinDistance, SitMaxDistance);
-            var desired = surferPosition - toCrest * distance + Vector3.up * (distance * 0.55f);
-            var blend = Application.isPlaying ? 1f - Mathf.Exp(-3f * Time.deltaTime) : 1f;
-            var position = Vector3.Lerp(transform.position, desired, blend);
-
-            // Aim between the rider and the water they're watching, so neither
-            // sits on the frame edge.
-            var lookTarget = surferPosition + toCrest * (crestDistance * 0.45f) + Vector3.up * 0.8f;
-            var lookDirection = ClampFacingTheWave(lookTarget - position);
-            var targetRotation = Quaternion.LookRotation(lookDirection, Vector3.up);
-            var rotation = Application.isPlaying
-                ? Quaternion.Slerp(transform.rotation, targetRotation, blend)
-                : targetRotation;
-            transform.SetPositionAndRotation(position, rotation);
-        }
-
-        /// <summary>How far behind the rider the chase camera sits. Pulled back
-        /// in hard from nine: at nine, on a handset lens, a prone rider was
-        /// about five percent of frame height — a speck on empty water, which
-        /// reads as no rider at all rather than as a distant one.</summary>
-        private const float ChaseDistance = 4.5f;
-
-        /// <summary>And how far above. Lowered with the distance but by less,
-        /// so the look-down angle actually steepens (34° from 29°): the angle
-        /// is what clears foam and lip, and backing straight off only ever
-        /// made the rider smaller. Closer and steeper beats further and
-        /// flatter on both counts, so there is no trade to split here.</summary>
-        private const float ChaseHeight = 3f;
-
-        /// <summary>Where the camera aims on the rider. Kept at chest height
-        /// rather than the board so the steeper look-down still frames the
-        /// figure and not the deck.</summary>
+        /// <summary>Where the camera aims on the rider. Chest height rather
+        /// than the deck, so the look-down frames the figure.</summary>
         private const float ChaseAimHeight = 0.8f;
+
+        /// <summary>How much of the gap between the rider and the sea the aim
+        /// point is pushed into. Biasing the shot seaward gives the incoming
+        /// set the top of the frame instead of the sky.</summary>
+        private const float ChaseSeawardBias = 4f;
 
         private void ApplyChaseView()
         {
-            // GTA-style: directly behind and above the rider, looking the same
-            // way they're facing — never parked in front looking back at them.
-            // No wave-facing clamp here; once committed (paddling for it,
-            // popped up, riding) the shot follows wherever they're actually
-            // headed, not a fixed spectator angle.
-            var forward = new Vector3(followTarget.forward.x, 0f, followTarget.forward.z);
-            forward = forward.sqrMagnitude > 1e-6f ? forward.normalized : Vector3.forward;
-            var desired = followTarget.position - forward * ChaseDistance + Vector3.up * ChaseHeight;
+            // Fixed to the shore side of the rider, looking out to sea — the
+            // camera never orbits with the board. Following the rider's own
+            // heading meant a paddle-around swung the shot through 180 degrees
+            // and left the wave behind the lens exactly when it mattered; a
+            // parked shore-side shot keeps the rider and the set they are
+            // watching in the same frame no matter which way the board points.
+            var desired = followTarget.position + Vector3.forward * ChaseDistance +
+                          Vector3.up * ChaseHeight;
             var blend = Application.isPlaying ? 1f - Mathf.Exp(-4f * Time.deltaTime) : 1f;
             var position = Vector3.Lerp(transform.position, desired, blend);
-            var lookDirection = followTarget.position + Vector3.up * ChaseAimHeight - position;
-            var targetRotation = Quaternion.LookRotation(lookDirection, Vector3.up);
+            var lookTarget = followTarget.position + Vector3.up * ChaseAimHeight +
+                             Vector3.back * ChaseSeawardBias;
+            var targetRotation = Quaternion.LookRotation(lookTarget - position, Vector3.up);
             var rotation = Application.isPlaying
                 ? Quaternion.Slerp(transform.rotation, targetRotation, blend)
                 : targetRotation;

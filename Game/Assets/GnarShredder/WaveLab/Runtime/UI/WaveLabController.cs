@@ -135,10 +135,6 @@ namespace GnarShredder.WaveLab
             }
 
             Metrics.Record(_solver, _clock, (Time.realtimeSinceStartup - frameStart) * 1000f);
-            if (CameraRig != null && _rider != null)
-            {
-                CameraRig.SetFollowPose(_rider.Pose);
-            }
             _query?.Refresh(_solver.Tick * fixedDeltaTime);
             if (tickCount > 0 && _crestSheets != null && _query != null && _query.Cache.HasData)
             {
