@@ -560,11 +560,15 @@ namespace GnarShredder.WaveLab
             new Rect(centre.x - radius, centre.y - radius, radius * 2f, radius * 2f);
 
         // Held buttons need to look held: with no OS-level press state, the
-        // brightening is the only feedback that the finger landed.
+        // brightening is the only feedback that the finger landed. Scale the
+        // channels and leave alpha alone — multiplying the whole colour would
+        // fade the disc rather than light it up.
         private void DrawButton(
             Vector2 centre, float radius, bool held, Localization.Key label, Color tint)
         {
-            GUI.color = held ? tint * 1.6f : tint;
+            GUI.color = held
+                ? new Color(tint.r * 1.6f, tint.g * 1.6f, tint.b * 1.6f, tint.a)
+                : tint;
             GUI.DrawTexture(Centred(centre, radius), _buttonTexture);
             GUI.color = tint;
             GUI.Label(

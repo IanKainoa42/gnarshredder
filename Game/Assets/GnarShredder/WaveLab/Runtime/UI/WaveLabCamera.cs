@@ -70,10 +70,6 @@ namespace GnarShredder.WaveLab
         /// enough at the frame edge that the wave face reads wrong.</summary>
         public const float MaximumVerticalFov = 95f;
 
-        /// <summary>How much further back the follow shots sit on a handset —
-        /// the same reason as the FOV, applied to distance.</summary>
-        internal const float MobileFramingScale = 1.3f;
-
         /// <summary>Vertical FOV that yields <paramref name="horizontalFov"/>
         /// across the given width/height aspect.</summary>
         public static float VerticalFovFor(float horizontalFov, float aspect)
@@ -97,9 +93,9 @@ namespace GnarShredder.WaveLab
             baseVerticalFov,
             Mathf.Max(baseVerticalFov, MaximumVerticalFov));
 
-        private static float FramingScale =>
-            Application.isMobilePlatform ? MobileFramingScale : 1f;
-
+        // The lens widens on a handset; the camera does not also back off.
+        // Both shrink the rider, and on a phone the rider is already the
+        // thing that's hardest to read — the FOV alone buys the width.
         // Touched on mobile only. Desktop has a keyboard, a mouse and a big
         // landscape window; its camera is left exactly as the scene set it.
         private void ApplyFraming()
@@ -280,9 +276,8 @@ namespace GnarShredder.WaveLab
                 }
             }
 
-            var scale = FramingScale;
             var distance = Mathf.Clamp(
-                SitMinDistance + crestDistance * 0.45f, SitMinDistance, SitMaxDistance) * scale;
+                SitMinDistance + crestDistance * 0.45f, SitMinDistance, SitMaxDistance);
             var desired = surferPosition - toCrest * distance + Vector3.up * (distance * 0.55f);
             var blend = Application.isPlaying ? 1f - Mathf.Exp(-3f * Time.deltaTime) : 1f;
             var position = Vector3.Lerp(transform.position, desired, blend);
@@ -307,8 +302,7 @@ namespace GnarShredder.WaveLab
             // headed, not a fixed spectator angle.
             var forward = new Vector3(followTarget.forward.x, 0f, followTarget.forward.z);
             forward = forward.sqrMagnitude > 1e-6f ? forward.normalized : Vector3.forward;
-            var scale = FramingScale;
-            var desired = followTarget.position - forward * (6f * scale) + Vector3.up * (3f * scale);
+            var desired = followTarget.position - forward * 6f + Vector3.up * 3f;
             var blend = Application.isPlaying ? 1f - Mathf.Exp(-4f * Time.deltaTime) : 1f;
             var position = Vector3.Lerp(transform.position, desired, blend);
             var lookDirection = followTarget.position + Vector3.up * 0.8f - position;
