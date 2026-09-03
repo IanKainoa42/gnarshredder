@@ -20,6 +20,10 @@ namespace GnarShredder.WaveLab
         // exactly one HUD.
         private static bool _experimentsOpen;
 
+        /// <summary>The surfer bracket lives behind Experiments: off by
+        /// default, switched on there when a phone reports "no surfer".</summary>
+        private static bool _surferMarker;
+
         public IReadOnlyList<string> ControlNames => ApprovedControlNames;
 
         private static bool Portrait => Screen.height > Screen.width;
@@ -49,7 +53,7 @@ namespace GnarShredder.WaveLab
             }
 
             var width = Mathf.Min(340f, Screen.width - 24f);
-            var height = Application.isMobilePlatform ? 330f : 210f;
+            var height = Application.isMobilePlatform ? 386f : 266f;
             // Opens opposite the main panel so it never covers the sliders.
             return Portrait
                 ? new Rect(12f, Mathf.Min(MainPanel().yMax + 12f, Screen.height - height - 12f), width, height)
@@ -197,7 +201,7 @@ namespace GnarShredder.WaveLab
         // Deliberately hollow: a filled box would hide the very thing it marks.
         private void DrawSurferMarker(WaveLabController controller)
         {
-            if (controller.Surfer == null || !controller.TryGetSurferViewport(out var viewport))
+            if (!_surferMarker || controller.Surfer == null || !controller.TryGetSurferViewport(out var viewport))
             {
                 return;
             }
@@ -278,7 +282,15 @@ namespace GnarShredder.WaveLab
             var body = Application.isMobilePlatform
                 ? Localization.Key.ExperimentsTouch
                 : Localization.Key.ExperimentsDesktop;
-            GUI.Label(new Rect(x, y, inner, panel.yMax - 60f - y), Localization.Get(body), _labelStyle);
+            GUI.Label(new Rect(x, y, inner, panel.yMax - 116f - y), Localization.Get(body), _labelStyle);
+
+            if (GUI.Button(
+                    new Rect(x, panel.yMax - 116f, inner, 48f),
+                    Localization.Get(_surferMarker ? Localization.Key.ButtonSurferMarkerOn : Localization.Key.ButtonSurferMarkerOff),
+                    _buttonStyle))
+            {
+                _surferMarker = !_surferMarker;
+            }
 
             if (GUI.Button(
                     new Rect(x, panel.yMax - 60f, inner, 48f),
