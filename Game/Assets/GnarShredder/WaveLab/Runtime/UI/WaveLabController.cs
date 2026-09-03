@@ -45,6 +45,10 @@ namespace GnarShredder.WaveLab
         private BarrelLipRenderer _barrelRenderer;
         private GaugePoleRig _gaugePoles;
         private GameObject _surferObject;
+        private MeshRenderer _watchRenderer;
+        private int _watchFrames;
+        private static readonly bool SurferWatchEnabled =
+            !string.IsNullOrEmpty(System.Environment.GetEnvironmentVariable("WAVELAB_WATCH"));
         private StickRider _rider;
         private WaterSurfaceRenderer _renderer;
         private Material _runtimeMaterial;
@@ -108,6 +112,7 @@ namespace GnarShredder.WaveLab
             Hud = GetComponent<WaveLabHUD>() ?? gameObject.AddComponent<WaveLabHUD>();
             Diagnostics = GetComponent<WaveDiagnostics>() ?? gameObject.AddComponent<WaveDiagnostics>();
             CameraRig = FindFirstObjectByType<WaveLabCamera>();
+            CameraRig?.SetSurfaceSampler(SampleSurfaceHeight);
             WaveLabFrameCapture.AttachIfRequested(gameObject);
             InitializeSimulation();
         }
@@ -162,6 +167,92 @@ namespace GnarShredder.WaveLab
             // Mesh view: crest droplets deliberately not drawn — the sheets still
             // step (their state couples back into the bore) but nothing may
             // obscure the wave geometry itself.
+            LogSurferWatch();
+        }
+
+        /// <summary>
+        /// Once-a-second breadcrumb answering the only question that matters
+        /// when the surfer vanishes: is the board under the water, or gone?
+        /// Opt-in via WAVELAB_WATCH so a normal run stays quiet.
+        /// </summary>
+        /// <summary>
+        /// Surface height for the camera to see over. Negative infinity where
+        /// the field has nothing to say, so an unsampled cell never lifts the
+        /// shot.
+        /// </summary>
+        private float SampleSurfaceHeight(Vector2 position)
+        {
+            if (_query != null && _query.TrySample(position, out var sample) && sample.IsValid)
+            {
+                return sample.SurfaceHeight;
+            }
+
+            return float.NegativeInfinity;
+        }
+
+        private void LogSurferWatch()
+        {
+            if (!SurferWatchEnabled || Surfer == null)
+            {
+                return;
+            }
+
+            _watchFrames++;
+            if (_watchFrames < 60)
+            {
+                return;
+            }
+
+            _watchFrames = 0;
+            var board = Surfer.transform.position;
+            var surfaceY = float.NaN;
+            if (_query != null && _query.TrySample(new Vector2(board.x, board.z), out var sample) && sample.IsValid)
+            {
+                surfaceY = sample.SurfaceHeight;
+            }
+
+            if (_watchRenderer == null)
+            {
+                _watchRenderer = Surfer.GetComponentInChildren<MeshRenderer>();
+            }
+
+            var camera = CameraRig == null ? null : CameraRig.Camera;
+            // How much water stands between the eye and the rider, and whether
+            // the eye itself is under it. Either one hides the surfer while
+            // every other field still reads healthy.
+            var camY = float.NaN;
+            var camSubmersion = float.NaN;
+            var occlusion = float.NaN;
+            if (camera != null && _query != null)
+            {
+                var eye = camera.transform.position;
+                camY = eye.y;
+                if (_query.TrySample(new Vector2(eye.x, eye.z), out var eyeSample) && eyeSample.IsValid)
+                {
+                    camSubmersion = eyeSample.SurfaceHeight - eye.y;
+                }
+
+                occlusion = float.NegativeInfinity;
+                for (var step = 1; step < 12; step++)
+                {
+                    var t = step / 12f;
+                    var point = Vector3.Lerp(eye, board + Vector3.up * 0.6f, t);
+                    if (_query.TrySample(new Vector2(point.x, point.z), out var ray) && ray.IsValid)
+                    {
+                        occlusion = Mathf.Max(occlusion, ray.SurfaceHeight - point.y);
+                    }
+                }
+            }
+
+            Debug.Log(
+                $"WaveLab watch t={_clock.SimulationTime:F1} boardY={board.y:F2} surfaceY={surfaceY:F2} " +
+                $"delta={surfaceY - board.y:F2} sub={Surfer.SubmergedFraction:F2} " +
+                $"visible={(_watchRenderer == null ? "none" : _watchRenderer.isVisible.ToString())} " +
+                $"active={Surfer.gameObject.activeInHierarchy} missing={_surferObject == null} " +
+                $"camDist={(camera == null ? -1f : Vector3.Distance(camera.transform.position, board)):F1} " +
+                $"camY={camY:F2} camSub={camSubmersion:F2} occl={occlusion:F2} " +
+                $"pose={(Rider == null ? "none" : Rider.Pose.ToString())} " +
+                $"xz=({board.x:F1}, {board.z:F1}) paused={IsPaused}");
         }
 
         public void OnDestroy()

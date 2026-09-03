@@ -279,6 +279,44 @@ namespace GnarShredder.WaveLab.Tests
         /// distance behind it. Parking the shot on the shore side instead kept
         /// the wave in frame but meant a turn spun the surfer inside a static
         /// shot rather than the world turning under them.</summary>
+        [Test]
+        public void TheCameraClimbsOverAWaveStandingBetweenItAndTheRider()
+        {
+            // A wall of water sits behind the rider, exactly where a chase
+            // camera wants to be. The shot has to clear it or the surfer is
+            // hidden behind the face — the "surfer disappears" report.
+            var rider = new GameObject("Rider");
+            rider.transform.SetPositionAndRotation(
+                new Vector3(0f, 0.1f, 20f), Quaternion.LookRotation(Vector3.forward, Vector3.up));
+            var host = new GameObject("Camera");
+            var camera = host.AddComponent<Camera>();
+            var rig = host.AddComponent<WaveLabCamera>();
+            rig.Awake();
+            rig.SetSurfaceSampler(position => position.y < 19f ? 2.5f : 0f);
+            rig.SetView(WaveLabCamera.ViewMode.FollowCrest);
+            rig.SetFollowTarget(rider.transform);
+
+            var eye = camera.transform.position;
+            var chest = rider.transform.position + Vector3.up * 0.6f;
+            var worstClearance = float.PositiveInfinity;
+            for (var step = 0; step <= 12; step++)
+            {
+                var point = Vector3.Lerp(eye, chest, step / 12f);
+                var surface = point.z < 19f ? 2.5f : 0f;
+                worstClearance = Mathf.Min(worstClearance, point.y - surface);
+            }
+
+            Assert.That(worstClearance, Is.GreaterThanOrEqualTo(0f),
+                "the wave face still stands between the camera and the rider");
+            Assert.That(eye.y, Is.LessThan(20f), "the camera flew to orbit instead of clearing the face");
+
+            var look = camera.transform.forward;
+            Assert.That(Vector3.Dot(new Vector3(look.x, 0f, look.z).normalized, Vector3.forward),
+                Is.GreaterThan(0.5f), "the camera stopped facing where the board is facing");
+            Object.DestroyImmediate(host);
+            Object.DestroyImmediate(rider);
+        }
+
         [TestCase(1f, 0f)]
         [TestCase(-1f, 0f)]
         [TestCase(0f, 1f)]

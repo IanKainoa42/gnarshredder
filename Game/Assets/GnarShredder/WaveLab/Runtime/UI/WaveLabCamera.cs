@@ -27,6 +27,7 @@ namespace GnarShredder.WaveLab
         private float _crestRadius;
         private bool _hasCrest;
         private bool _snapFollow;
+        private System.Func<Vector2, float> _surfaceSampler;
 
         public Camera Camera => targetCamera;
 
@@ -133,6 +134,15 @@ namespace GnarShredder.WaveLab
             _crestDirection = direction.sqrMagnitude > 1e-6f ? direction.normalized : _crestDirection;
             _crestRadius = radius;
             _hasCrest = true;
+        }
+
+        /// <summary>
+        /// Water the shot has to see over. The camera only ever reads the
+        /// surface — nothing here feeds back into the simulation.
+        /// </summary>
+        public void SetSurfaceSampler(System.Func<Vector2, float> sampler)
+        {
+            _surfaceSampler = sampler;
         }
 
         public void SetFollowTarget(Transform target)
@@ -293,6 +303,26 @@ namespace GnarShredder.WaveLab
         /// the deck, so the look-down frames the figure.</summary>
         private const float ChaseAimHeight = 1f;
 
+        /// <summary>How far above the water the sight line has to pass. Foam
+        /// and chop ride a little above the sampled surface.</summary>
+        private const float WaterClearance = 0.45f;
+
+        /// <summary>Roughly where the rider's chest is above the deck — the
+        /// point the shot actually needs to reach.</summary>
+        private const float ChestHeight = 0.6f;
+
+        /// <summary>Points tested between eye and rider. Enough to catch a
+        /// single steep face without costing a sample per frame per metre.</summary>
+        private const int ClearanceSamples = 10;
+
+        /// <summary>Ceiling on the climb, so a solver spike can never fling the
+        /// camera into orbit.</summary>
+        private const float MaximumClimb = 8f;
+
+        /// <summary>How far the eye tucks toward the rider when a face is too
+        /// close to climb over. Zero is the shot the view asked for.</summary>
+        private static readonly float[] TuckSteps = { 0f, 0.25f, 0.45f, 0.6f };
+
         /// <summary>Parks the camera behind the rider and looks past them down
         /// the line. <paramref name="headingLocked"/> picks which "behind" this
         /// is: true is board-behind, the driving-game shot — the camera orbits
@@ -300,6 +330,62 @@ namespace GnarShredder.WaveLab
         /// looking at what the board is looking at; false is world-behind, a
         /// fixed seaward shot that keeps the incoming set framed while the
         /// surfer turns inside it.</summary>
+        /// <summary>
+        /// Moves the eye until the rider is actually visible. A wave standing
+        /// between camera and surfer hides them completely — the "surfer
+        /// disappears" report — so the shot climbs the face, and where the face
+        /// is too close to climb, it tucks in nearer the rider instead of
+        /// staring into a wall of water.
+        /// </summary>
+        private Vector3 ClearWater(Vector3 eye, Vector3 rider)
+        {
+            if (_surfaceSampler == null)
+            {
+                return eye;
+            }
+
+            var chest = rider + Vector3.up * ChestHeight;
+            for (var attempt = 0; attempt < TuckSteps.Length; attempt++)
+            {
+                var candidate = Vector3.Lerp(eye, chest, TuckSteps[attempt]);
+                var required = ClearanceHeight(candidate, chest);
+                if (required <= candidate.y + MaximumClimb)
+                {
+                    candidate.y = Mathf.Max(candidate.y, required);
+                    return candidate;
+                }
+            }
+
+            var last = Vector3.Lerp(eye, chest, TuckSteps[TuckSteps.Length - 1]);
+            last.y += MaximumClimb;
+            return last;
+        }
+
+        /// <summary>
+        /// The lowest this eye may sit and still see over every wave between it
+        /// and the rider. Raising the eye by d lifts the sight line at fraction
+        /// t by d * (1 - t), which is what the division below undoes.
+        /// </summary>
+        private float ClearanceHeight(Vector3 eye, Vector3 chest)
+        {
+            var required = _surfaceSampler(new Vector2(eye.x, eye.z)) + WaterClearance;
+            for (var step = 1; step <= ClearanceSamples; step++)
+            {
+                // Stop short of the rider: the sight line pivots there, so a
+                // deficit at t = 1 would demand an infinite climb.
+                var t = step / (ClearanceSamples + 1f);
+                var point = Vector3.Lerp(eye, chest, t);
+                var surface = _surfaceSampler(new Vector2(point.x, point.z));
+                var deficit = surface + WaterClearance - point.y;
+                if (deficit > 0f)
+                {
+                    required = Mathf.Max(required, eye.y + deficit / (1f - t));
+                }
+            }
+
+            return required;
+        }
+
         private void ApplyRiderView(
             float distance,
             float height,
@@ -322,6 +408,7 @@ namespace GnarShredder.WaveLab
             var desired = followTarget.position - heading * distance + Vector3.up * height;
             var blend = FollowBlend(responsiveness);
             var position = Vector3.Lerp(transform.position, desired, blend);
+            position = ClearWater(position, followTarget.position);
             var lookTarget = followTarget.position + heading * aimAhead + Vector3.up * aimHeight;
             var targetRotation = Quaternion.LookRotation(lookTarget - position, Vector3.up);
             var rotation = Quaternion.Slerp(transform.rotation, targetRotation, blend);
