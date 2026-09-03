@@ -20,6 +20,10 @@ namespace GnarShredder.WaveLab
         // exactly one HUD.
         private static bool _experimentsOpen;
 
+        /// <summary>The settings panel is a menu: closed, all that is on
+        /// screen is the button that opens it, so the wave has the frame.</summary>
+        private static bool _menuOpen;
+
         /// <summary>The surfer bracket lives behind Experiments: off by
         /// default, switched on there when a phone reports "no surfer".</summary>
         private static bool _surferMarker;
@@ -65,7 +69,16 @@ namespace GnarShredder.WaveLab
         /// controls read the raw touch stream and would otherwise take a slider
         /// drag for a paddle stroke.</summary>
         public static bool PanelBlocks(Vector2 guiPoint) =>
-            MainPanel().Contains(guiPoint) || ExperimentsPanel().Contains(guiPoint);
+            (_menuOpen ? MainPanel() : MenuButton()).Contains(guiPoint) || ExperimentsPanel().Contains(guiPoint);
+
+        /// <summary>The one control that stays on screen when the menu is
+        /// closed. Sits in the panel's own corner so opening it grows the
+        /// panel out from under the thumb rather than somewhere else.</summary>
+        private static Rect MenuButton()
+        {
+            var panel = MainPanel();
+            return new Rect(panel.x, panel.y, 120f, 48f);
+        }
 
         public void OnGUI()
         {
@@ -76,6 +89,23 @@ namespace GnarShredder.WaveLab
             }
 
             EnsureStyles();
+            if (!_menuOpen)
+            {
+                if (GUI.Button(MenuButton(), Localization.Get(Localization.Key.ButtonMenu), _buttonStyle))
+                {
+                    _menuOpen = true;
+                }
+            }
+            else
+            {
+                DrawMenu(controller);
+            }
+
+            DrawOverlay(controller);
+        }
+
+        private void DrawMenu(WaveLabController controller)
+        {
             var portrait = Portrait;
             var panel = MainPanel();
             GUI.Box(panel, GUIContent.none, _panelStyle);
@@ -83,7 +113,11 @@ namespace GnarShredder.WaveLab
             var x = panel.x + 14f;
             var y = panel.y + 12f;
             var width = panel.width - 28f;
-            GUI.Label(new Rect(x, y, width, 28f), Localization.Get(Localization.Key.HeaderTitle), _labelStyle);
+            GUI.Label(new Rect(x, y, width - 128f, 28f), Localization.Get(Localization.Key.HeaderTitle), _labelStyle);
+            if (GUI.Button(new Rect(x + width - 120f, y - 4f, 120f, 36f), Localization.Get(Localization.Key.ButtonClose), _buttonStyle))
+            {
+                _menuOpen = false;
+            }
             y += 34f;
 
             GUI.Label(new Rect(x, y, width, 20f), Localization.Get(Localization.Key.PresetSectionLabel), _labelStyle);
@@ -166,7 +200,14 @@ namespace GnarShredder.WaveLab
             {
                 controller.SetSpeed(speed);
             }
+        }
 
+        /// <summary>What stays on screen whether or not the menu is open: the
+        /// surf hint, the stand cue, the Experiments sheet and the debugging
+        /// bracket.</summary>
+        private void DrawOverlay(WaveLabController controller)
+        {
+            var surferInput = controller.Surfer == null ? null : controller.Surfer.GetComponent<SurferInput>();
             if (controller.SurferEnabled)
             {
                 var modeKey = surferInput != null && surferInput.Mode == SurferControlMode.Manual

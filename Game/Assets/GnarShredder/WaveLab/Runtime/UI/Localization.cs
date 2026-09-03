@@ -57,6 +57,7 @@ namespace GnarShredder.WaveLab
             ExperimentsDesktop,
             ExperimentsTouch,
             ButtonClose,
+            ButtonMenu,
             ButtonSurferMarkerOn,
             ButtonSurferMarkerOff
         }
@@ -145,6 +146,7 @@ namespace GnarShredder.WaveLab
                 "Rest and you sit up."
             },
             { Key.ButtonClose, "Close" },
+            { Key.ButtonMenu, "Menu" },
             { Key.ButtonSurferMarkerOn, "Surfer marker: ON" },
             { Key.ButtonSurferMarkerOff, "Surfer marker: OFF" }
         };

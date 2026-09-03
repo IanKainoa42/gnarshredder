@@ -385,8 +385,9 @@ namespace GnarShredder.WaveLab
         }
 
         // The zones have to be visible or the scheme is undiscoverable, and
-        // they have to be nearly invisible or they cover a third of the wave.
-        // A faint wash that lights up under the thumb is the compromise: with
+        // they have to stay see-through or they cover a third of the wave.
+        // A quarter-strength wash - the faint one read as nothing on a phone
+        // in daylight - that lights up under the thumb is the compromise: with
         // no OS-level press state, the brightening is the only feedback that
         // the finger landed. Scale the channels and leave alpha alone —
         // multiplying the whole colour would fade the panel rather than light
@@ -397,7 +398,7 @@ namespace GnarShredder.WaveLab
             var held = _oarTouch[(int)side] >= 0;
             GUI.color = held ? new Color(1.7f, 1.7f, 1.7f, 1f) : Color.white;
             GUI.DrawTexture(rect, _zoneTexture);
-            GUI.color = new Color(1f, 1f, 1f, held ? 0.85f : 0.4f);
+            GUI.color = new Color(1f, 1f, 1f, held ? 0.95f : 0.6f);
             var caption = _labelStyle.fontSize * 1.6f;
             GUI.Label(
                 new Rect(rect.x, rect.yMin + caption * 0.4f, rect.width, caption),
@@ -423,7 +424,7 @@ namespace GnarShredder.WaveLab
                 normal = { textColor = Color.white }
             };
 
-            _zoneTexture = MakePanel(48, 3, new Color(0.55f, 0.85f, 1f, 0.1f));
+            _zoneTexture = MakePanel(48, 3, new Color(0.55f, 0.85f, 1f, 0.25f));
         }
 
         // A flat wash with a brighter rim, baked into one small texture and
