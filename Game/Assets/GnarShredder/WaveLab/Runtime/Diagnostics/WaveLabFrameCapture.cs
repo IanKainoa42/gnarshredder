@@ -54,7 +54,15 @@ namespace GnarShredder.WaveLab
                 return;
             }
 
-            Directory.CreateDirectory(_directory);
+            // On a phone CaptureScreenshot roots a relative path in the app's
+            // Documents itself, but CreateDirectory does not — so the folder
+            // is made there by hand and the relative path handed on as-is.
+            // Pull the frames back with devicectl copy from
+            // --domain-type appDataContainer --source Documents/<dir>.
+            var writeDirectory = Application.isMobilePlatform && !Path.IsPathRooted(_directory)
+                ? Path.Combine(Application.persistentDataPath, _directory)
+                : _directory;
+            Directory.CreateDirectory(writeDirectory);
             ScreenCapture.CaptureScreenshot(Path.Combine(_directory, $"player{frame:0000}.png"));
         }
     }
