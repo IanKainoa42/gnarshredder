@@ -172,9 +172,9 @@ namespace GnarShredder.WaveLab.Tests
             }
         }
 
-        // World-locked, deliberately: a paddle-around must not swing the shot
-        // 180 degrees and put the incoming swell behind the lens.
-        [TestCase(WaveLabCamera.ViewMode.Behind)]
+        // Wide is the one shot left that ignores the board: a fixed seaward
+        // camera far enough out to keep the whole set framed while the surfer
+        // turns inside it. Every other follow view orbits with the nose.
         [TestCase(WaveLabCamera.ViewMode.Wide)]
         public void WorldLockedViewsIgnoreTheBoardHeading(WaveLabCamera.ViewMode view)
         {
@@ -197,13 +197,17 @@ namespace GnarShredder.WaveLab.Tests
             }
         }
 
-        // Over Shoulder is the opt-in orbiting shot, so it must do the opposite.
-        [Test]
-        public void OverShoulderTracksTheBoardHeading()
+        // The orbiting shots must do the opposite: turn the board around and
+        // the camera swings to the new tail rather than staying put.
+        [TestCase(WaveLabCamera.ViewMode.Shoulder)]
+        [TestCase(WaveLabCamera.ViewMode.Behind)]
+        [TestCase(WaveLabCamera.ViewMode.Chase)]
+        [TestCase(WaveLabCamera.ViewMode.FollowCrest)]
+        public void OverShoulderTracksTheBoardHeading(WaveLabCamera.ViewMode view)
         {
             var rider = new Vector3(0f, 0.5f, 24f);
-            var facingShore = RigCamera(WaveLabCamera.ViewMode.Shoulder, rider, Vector3.forward);
-            var facingOut = RigCamera(WaveLabCamera.ViewMode.Shoulder, rider, Vector3.back);
+            var facingShore = RigCamera(view, rider, Vector3.forward);
+            var facingOut = RigCamera(view, rider, Vector3.back);
             var shoreZ = facingShore.Rig.transform.position.z;
             var outZ = facingOut.Rig.transform.position.z;
             try
@@ -268,6 +272,48 @@ namespace GnarShredder.WaveLab.Tests
         public void ThePlayerKeepsRunningWithoutFocus()
         {
             Assert.That(UnityEditor.PlayerSettings.runInBackground, Is.True);
+        }
+
+        /// <summary>The follow camera is a driving-game chase cam: wherever the
+        /// nose points is what you see, and the camera is always the same
+        /// distance behind it. Parking the shot on the shore side instead kept
+        /// the wave in frame but meant a turn spun the surfer inside a static
+        /// shot rather than the world turning under them.</summary>
+        [TestCase(1f, 0f)]
+        [TestCase(-1f, 0f)]
+        [TestCase(0f, 1f)]
+        [TestCase(0.7f, -0.7f)]
+        public void TheFollowCameraOrbitsBehindTheBoardNose(float headingX, float headingZ)
+        {
+            var heading = new Vector3(headingX, 0f, headingZ).normalized;
+
+            var rider = new GameObject("Rider");
+            rider.transform.SetPositionAndRotation(
+                new Vector3(-4f, 0.2f, 20f), Quaternion.LookRotation(heading, Vector3.up));
+
+            var host = new GameObject("Camera");
+            var camera = host.AddComponent<Camera>();
+            var rig = host.AddComponent<WaveLabCamera>();
+            rig.Awake();
+            rig.SetView(WaveLabCamera.ViewMode.FollowCrest);
+
+            rig.SetFollowTarget(rider.transform);
+
+            var offset = camera.transform.position - rider.transform.position;
+            var flatOffset = new Vector3(offset.x, 0f, offset.z);
+            Assert.That(
+                Vector3.Dot(flatOffset.normalized, heading), Is.LessThan(-0.95f),
+                "camera is not directly behind the nose");
+            Assert.That(flatOffset.magnitude, Is.InRange(4f, 10f), "camera is not a chase distance back");
+            Assert.That(offset.y, Is.GreaterThan(1f), "camera is not above the deck");
+
+            var look = camera.transform.forward;
+            var flatLook = new Vector3(look.x, 0f, look.z).normalized;
+            Assert.That(Vector3.Dot(flatLook, heading), Is.GreaterThan(0.95f),
+                "camera is not facing where the board is facing");
+
+            Object.DestroyImmediate(host);
+            Object.DestroyImmediate(rider);
         }
     }
 }

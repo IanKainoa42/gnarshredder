@@ -175,10 +175,10 @@ namespace GnarShredder.WaveLab
                 {
                     case ViewMode.Chase:
                     case ViewMode.FollowCrest:
-                        ApplyChaseView();
+                        ApplyRiderView(ChaseDistance, ChaseHeight, ChaseAimAhead, ChaseAimHeight, 4f, true);
                         return;
                     case ViewMode.Behind:
-                        ApplyRiderView(BehindDistance, BehindHeight, BehindAimAhead, 0.9f, 4f, false);
+                        ApplyRiderView(BehindDistance, BehindHeight, BehindAimAhead, 0.9f, 4f, true);
                         return;
                     case ViewMode.Wide:
                         ApplyRiderView(WideDistance, WideHeight, WideAimAhead, 0.6f, 2f, false);
@@ -279,26 +279,27 @@ namespace GnarShredder.WaveLab
 
         private const float ChaseDistance = 6.5f;
 
-        /// <summary>And how far above. Keeps roughly a thirty-degree look-down,
-        /// which is what clears foam and lip; the wave beyond the rider is far
-        /// enough away that the angle costs it nothing.</summary>
-        private const float ChaseHeight = 3.5f;
+        /// <summary>And how far above the deck. Low enough that the rider is
+        /// a figure rather than a map pin, high enough to see over the lip.
+        /// </summary>
+        private const float ChaseHeight = 2.8f;
 
-        /// <summary>Where the camera aims on the rider. Chest height rather
-        /// than the deck, so the look-down frames the figure.</summary>
-        private const float ChaseAimHeight = 0.8f;
+        /// <summary>How far past the rider the shot aims, measured down the
+        /// nose. This is what puts the rider low in frame and the water they
+        /// are about to be on in the rest of it.</summary>
+        private const float ChaseAimAhead = 5f;
 
-        /// <summary>How much of the gap between the rider and the sea the aim
-        /// point is pushed into. Biasing the shot seaward gives the incoming
-        /// set the top of the frame instead of the sky.</summary>
-        private const float ChaseSeawardBias = 4f;
+        /// <summary>Where the camera aims vertically. Chest height rather than
+        /// the deck, so the look-down frames the figure.</summary>
+        private const float ChaseAimHeight = 1f;
 
-        /// <summary>Parks the camera behind the rider and looks past them
-        /// down-wave. <paramref name="headingLocked"/> picks which "behind"
-        /// this is: false is world-behind — always seaward of the board, so a
-        /// paddle-around turns the surfer in frame instead of swinging the
-        /// whole shot through 180 degrees; true is board-behind, which orbits
-        /// with the nose so a carve reads as the world turning under you.</summary>
+        /// <summary>Parks the camera behind the rider and looks past them down
+        /// the line. <paramref name="headingLocked"/> picks which "behind" this
+        /// is: true is board-behind, the driving-game shot — the camera orbits
+        /// to stay off the tail whichever way the nose points, so you are always
+        /// looking at what the board is looking at; false is world-behind, a
+        /// fixed seaward shot that keeps the incoming set framed while the
+        /// surfer turns inside it.</summary>
         private void ApplyRiderView(
             float distance,
             float height,
@@ -322,25 +323,6 @@ namespace GnarShredder.WaveLab
             var blend = FollowBlend(responsiveness);
             var position = Vector3.Lerp(transform.position, desired, blend);
             var lookTarget = followTarget.position + heading * aimAhead + Vector3.up * aimHeight;
-            var targetRotation = Quaternion.LookRotation(lookTarget - position, Vector3.up);
-            var rotation = Quaternion.Slerp(transform.rotation, targetRotation, blend);
-            transform.SetPositionAndRotation(position, rotation);
-        }
-
-        private void ApplyChaseView()
-        {
-            // Fixed to the shore side of the rider, looking out to sea — the
-            // camera never orbits with the board. Following the rider's own
-            // heading meant a paddle-around swung the shot through 180 degrees
-            // and left the wave behind the lens exactly when it mattered; a
-            // parked shore-side shot keeps the rider and the set they are
-            // watching in the same frame no matter which way the board points.
-            var desired = followTarget.position + Vector3.forward * ChaseDistance +
-                          Vector3.up * ChaseHeight;
-            var blend = FollowBlend(4f);
-            var position = Vector3.Lerp(transform.position, desired, blend);
-            var lookTarget = followTarget.position + Vector3.up * ChaseAimHeight +
-                             Vector3.back * ChaseSeawardBias;
             var targetRotation = Quaternion.LookRotation(lookTarget - position, Vector3.up);
             var rotation = Quaternion.Slerp(transform.rotation, targetRotation, blend);
             transform.SetPositionAndRotation(position, rotation);
