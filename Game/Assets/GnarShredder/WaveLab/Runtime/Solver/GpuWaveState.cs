@@ -20,6 +20,7 @@ namespace GnarShredder.WaveLab
             AccelerationRhs = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Dispersion RHS");
             AccelerationA = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Dispersion A");
             AccelerationB = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Dispersion B");
+            AccelerationSweep = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Dispersion Sweep");
             BreakerState = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Breaker State");
             BreakerHistory = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Breaker History");
             BreakerStateScratch = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Breaker State Scratch");
@@ -56,6 +57,8 @@ namespace GnarShredder.WaveLab
         public RenderTexture AccelerationA { get; }
 
         public RenderTexture AccelerationB { get; }
+
+        public RenderTexture AccelerationSweep { get; }
 
         public RenderTexture BreakerState { get; }
 
@@ -110,6 +113,7 @@ namespace GnarShredder.WaveLab
             ReleaseTexture(AccelerationRhs);
             ReleaseTexture(AccelerationA);
             ReleaseTexture(AccelerationB);
+            ReleaseTexture(AccelerationSweep);
             ReleaseTexture(BreakerState);
             ReleaseTexture(BreakerHistory);
             ReleaseTexture(BreakerStateScratch);

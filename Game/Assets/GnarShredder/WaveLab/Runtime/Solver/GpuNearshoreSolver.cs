@@ -27,8 +27,14 @@ namespace GnarShredder.WaveLab
         private readonly int _fluxXKernel;
         private readonly int _fluxZKernel;
         private readonly int _updateKernel;
+        private const int DispersionCorrections = 1;
+        private const int LineThreads = 64;
         private readonly int _dispersionInitializeKernel;
-        private readonly int _dispersionJacobiKernel;
+        private readonly int _dispersionForwardZKernel;
+        private readonly int _dispersionBackwardZKernel;
+        private readonly int _dispersionForwardXKernel;
+        private readonly int _dispersionBackwardXKernel;
+        private readonly int _dispersionResidualKernel;
         private readonly int _applyDispersionKernel;
         private readonly int _spongeKernel;
         private readonly int _faultReduceKernel;
@@ -94,7 +100,11 @@ namespace GnarShredder.WaveLab
             _fluxZKernel = _compute.FindKernel("FluxZ");
             _updateKernel = _compute.FindKernel("Update");
             _dispersionInitializeKernel = _compute.FindKernel("DispersionInitialize");
-            _dispersionJacobiKernel = _compute.FindKernel("DispersionJacobi");
+            _dispersionForwardZKernel = _compute.FindKernel("DispersionForwardZ");
+            _dispersionBackwardZKernel = _compute.FindKernel("DispersionBackwardZ");
+            _dispersionForwardXKernel = _compute.FindKernel("DispersionForwardX");
+            _dispersionBackwardXKernel = _compute.FindKernel("DispersionBackwardX");
+            _dispersionResidualKernel = _compute.FindKernel("DispersionResidual");
             _applyDispersionKernel = _compute.FindKernel("ApplyDispersion");
             _spongeKernel = _compute.FindKernel("Sponge");
             _faultReduceKernel = _compute.FindKernel("FaultReduce");
@@ -294,23 +304,55 @@ namespace GnarShredder.WaveLab
             _compute.SetTexture(_dispersionInitializeKernel, "_AccelerationRead", _state.AccelerationA);
             DispatchGrid(_dispersionInitializeKernel, _grid.Width, _grid.Height);
 
-            var read = _state.AccelerationA;
-            var write = _state.AccelerationB;
-            for (var iteration = 0; iteration < 6; iteration++)
+            // Factorised solve (exact along z, then along x), then defect
+            // corrections against the full operator. Point Jacobi could not
+            // converge here: alpha/dx^2 is O(100) on the production grid.
+            var current = _state.AccelerationB;
+            var scratch = _state.AccelerationA;
+            SolveDispersionLines(_state.AccelerationRhs, null, scratch, current);
+            for (var correction = 0; correction < DispersionCorrections; correction++)
             {
-                _compute.SetTexture(_dispersionJacobiKernel, "_Bathymetry", _state.Bathymetry);
-                _compute.SetTexture(_dispersionJacobiKernel, "_BreakerState", _state.BreakerState);
-                _compute.SetTexture(_dispersionJacobiKernel, "_AccelerationRhs", _state.AccelerationRhs);
-                _compute.SetTexture(_dispersionJacobiKernel, "_AccelerationRead", read);
-                _compute.SetTexture(_dispersionJacobiKernel, "_AccelerationWrite", write);
-                DispatchGrid(_dispersionJacobiKernel, _grid.Width, _grid.Height);
-                (read, write) = (write, read);
+                _compute.SetTexture(_dispersionResidualKernel, "_Bathymetry", _state.Bathymetry);
+                _compute.SetTexture(_dispersionResidualKernel, "_BreakerState", _state.BreakerState);
+                _compute.SetTexture(_dispersionResidualKernel, "_AccelerationRhs", _state.AccelerationRhs);
+                _compute.SetTexture(_dispersionResidualKernel, "_AccelerationBase", current);
+                _compute.SetTexture(_dispersionResidualKernel, "_AccelerationWrite", scratch);
+                DispatchGrid(_dispersionResidualKernel, _grid.Width, _grid.Height);
+                SolveDispersionLines(scratch, current, scratch, scratch);
+                (current, scratch) = (scratch, current);
             }
 
+            var read = current;
             _compute.SetTexture(_applyDispersionKernel, "_StateWrite", _state.Next);
             _compute.SetTexture(_applyDispersionKernel, "_AccelerationRhs", _state.AccelerationRhs);
             _compute.SetTexture(_applyDispersionKernel, "_AccelerationRead", read);
             DispatchGrid(_applyDispersionKernel, _grid.Width, _grid.Height);
+        }
+
+        /// <summary>
+        /// Solves (1 - alpha d_zz)(1 - alpha d_xx) a = source line by line.
+        /// The result lands in destination, plus baseField when one is given.
+        /// Intermediate may alias source or destination: each sweep is its own
+        /// dispatch and only ever reads textures written by an earlier one.
+        /// </summary>
+        private void SolveDispersionLines(RenderTexture source, RenderTexture baseField, RenderTexture intermediate, RenderTexture destination)
+        {
+            DispatchSweep(_dispersionForwardZKernel, source, null, null, _grid.Width);
+            DispatchSweep(_dispersionBackwardZKernel, null, null, intermediate, _grid.Width);
+            DispatchSweep(_dispersionForwardXKernel, intermediate, null, null, _grid.Height);
+            DispatchSweep(_dispersionBackwardXKernel, null, baseField, destination, _grid.Height);
+        }
+
+        private void DispatchSweep(int kernel, RenderTexture read, RenderTexture baseField, RenderTexture write, int lineCount)
+        {
+            _compute.SetTexture(kernel, "_Bathymetry", _state.Bathymetry);
+            _compute.SetTexture(kernel, "_BreakerState", _state.BreakerState);
+            _compute.SetTexture(kernel, "_AccelerationSweep", _state.AccelerationSweep);
+            _compute.SetTexture(kernel, "_AccelerationRead", read != null ? read : _state.AccelerationRhs);
+            _compute.SetTexture(kernel, "_AccelerationWrite", write != null ? write : _state.AccelerationA);
+            _compute.SetTexture(kernel, "_AccelerationBase", baseField != null ? baseField : _state.AccelerationRhs);
+            _compute.SetFloat("_AccelerationBaseScale", baseField != null ? 1f : 0f);
+            _compute.Dispatch(kernel, (lineCount + LineThreads - 1) / LineThreads, 1, 1);
         }
 
         private void DispatchSponge(float deltaTime)

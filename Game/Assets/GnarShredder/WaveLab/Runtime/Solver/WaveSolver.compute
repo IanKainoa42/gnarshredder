@@ -4,7 +4,11 @@
 #pragma kernel FluxZ
 #pragma kernel Update
 #pragma kernel DispersionInitialize
-#pragma kernel DispersionJacobi
+#pragma kernel DispersionForwardZ
+#pragma kernel DispersionBackwardZ
+#pragma kernel DispersionForwardX
+#pragma kernel DispersionBackwardX
+#pragma kernel DispersionResidual
 #pragma kernel ApplyDispersion
 #pragma kernel Sponge
 #pragma kernel FaultReduce
@@ -21,6 +25,9 @@ RWTexture2D<float4> _FluxZ;
 RWTexture2D<float4> _AccelerationRhs;
 RWTexture2D<float4> _AccelerationRead;
 RWTexture2D<float4> _AccelerationWrite;
+RWTexture2D<float4> _AccelerationSweep;
+RWTexture2D<float4> _AccelerationBase;
+float _AccelerationBaseScale;
 RWTexture2D<float4> _BreakerState;
 RWTexture2D<float> _RollerEnergy;
 RWTexture2D<float4> _CrestState;
@@ -289,8 +296,91 @@ void DispersionInitialize(uint3 id : SV_DispatchThreadID)
     _AccelerationRead[cell] = rhs;
 }
 
+// Boussinesq (Peregrine) dispersion: (1 - alpha * laplacian) a = -g grad(eta),
+// alpha = d^2/3. On this grid alpha/dx^2 runs 40-170, so point Jacobi needs
+// hundreds of sweeps and a handful of them leaves the swell effectively
+// non-dispersive - it shocks into a sawtooth long before the take-off zone.
+// Instead the operator is factorised, (1 - alpha d_zz)(1 - alpha d_xx), each
+// factor solved exactly along its grid lines (Thomas algorithm, one thread per
+// line), then the factorisation error is removed with a defect correction.
+// Forward and backward sweeps are separate dispatches so no thread ever reads
+// a texel it has just written. Boundaries clamp the missing neighbour to the
+// cell itself, matching the flux kernels.
+float DispersionAlpha(int2 cell)
+{
+    float depth = _Bathymetry[cell];
+    float breakerMask = saturate(_BreakerState[cell].x);
+    return min(depth * depth / 3.0, 20.0) * (1.0 - breakerMask);
+}
+
+// Forward Thomas sweep along one line: writes (d.xy, c.z) per cell.
+void ForwardSweep(int2 first, int2 step, int count, float inverseSpacingSquared)
+{
+    float previousC = 0.0;
+    float2 previousD = 0.0;
+    for (int n = 0; n < count; n++)
+    {
+        int2 cell = first + step * n;
+        float coupling = DispersionAlpha(cell) * inverseSpacingSquared;
+        float lower = n > 0 ? -coupling : 0.0;
+        float upper = n < count - 1 ? -coupling : 0.0;
+        float diagonal = 1.0 + 2.0 * coupling;
+        if (n == 0 || n == count - 1) diagonal -= coupling;
+        float denominator = diagonal - lower * previousC;
+        float c = upper / denominator;
+        float2 d = (_AccelerationRead[cell].xy - lower * previousD) / denominator;
+        _AccelerationSweep[cell] = float4(d, c, 0.0);
+        previousC = c;
+        previousD = d;
+    }
+}
+
+// Backward substitution; optionally adds a base field (defect correction).
+void BackwardSweep(int2 last, int2 step, int count)
+{
+    float2 solution = 0.0;
+    for (int n = 0; n < count; n++)
+    {
+        int2 cell = last - step * n;
+        float4 sweep = _AccelerationSweep[cell];
+        solution = sweep.xy - sweep.z * solution;
+        float2 base = _AccelerationBaseScale * _AccelerationBase[cell].xy;
+        _AccelerationWrite[cell] = float4(solution + base, 0.0, 0.0);
+    }
+}
+
+[numthreads(64, 1, 1)]
+void DispersionForwardZ(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= _GridSize.x) return;
+    ForwardSweep(int2(id.x, 0), int2(0, 1), _GridSize.y, rcp(_CellSize.y * _CellSize.y));
+}
+
+[numthreads(64, 1, 1)]
+void DispersionBackwardZ(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= _GridSize.x) return;
+    BackwardSweep(int2(id.x, _GridSize.y - 1), int2(0, 1), _GridSize.y);
+}
+
+[numthreads(64, 1, 1)]
+void DispersionForwardX(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= _GridSize.y) return;
+    ForwardSweep(int2(0, id.x), int2(1, 0), _GridSize.x, rcp(_CellSize.x * _CellSize.x));
+}
+
+[numthreads(64, 1, 1)]
+void DispersionBackwardX(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= _GridSize.y) return;
+    BackwardSweep(int2(_GridSize.x - 1, id.x), int2(1, 0), _GridSize.x);
+}
+
+// Residual of the full operator for the current solution in _AccelerationBase:
+// rhs - (1 - alpha * laplacian) a, written to _AccelerationWrite.
 [numthreads(THREADS_X, THREADS_Y, 1)]
-void DispersionJacobi(uint3 id : SV_DispatchThreadID)
+void DispersionResidual(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= (uint)_GridSize.x || id.y >= (uint)_GridSize.y) return;
     int2 cell = int2(id.xy);
@@ -298,15 +388,15 @@ void DispersionJacobi(uint3 id : SV_DispatchThreadID)
     int2 right = int2(min(cell.x + 1, _GridSize.x - 1), cell.y);
     int2 lower = int2(cell.x, max(cell.y - 1, 0));
     int2 upper = int2(cell.x, min(cell.y + 1, _GridSize.y - 1));
-    float depth = _Bathymetry[cell];
-    float breakerMask = saturate(_BreakerState[cell].x);
-    float alpha = min(depth * depth / 3.0, 20.0) * (1.0 - breakerMask);
+    float alpha = DispersionAlpha(cell);
     float inverseDxSquared = rcp(_CellSize.x * _CellSize.x);
     float inverseDzSquared = rcp(_CellSize.y * _CellSize.y);
-    float4 neighbors = (_AccelerationRead[left] + _AccelerationRead[right]) * inverseDxSquared +
-                       (_AccelerationRead[lower] + _AccelerationRead[upper]) * inverseDzSquared;
-    float denominator = 1.0 + 2.0 * alpha * (inverseDxSquared + inverseDzSquared);
-    _AccelerationWrite[cell] = (_AccelerationRhs[cell] + alpha * neighbors) / denominator;
+    float2 centre = _AccelerationBase[cell].xy;
+    float2 laplacian =
+        (_AccelerationBase[left].xy + _AccelerationBase[right].xy - 2.0 * centre) * inverseDxSquared +
+        (_AccelerationBase[lower].xy + _AccelerationBase[upper].xy - 2.0 * centre) * inverseDzSquared;
+    float2 residual = _AccelerationRhs[cell].xy - (centre - alpha * laplacian);
+    _AccelerationWrite[cell] = float4(residual, 0.0, 0.0);
 }
 
 [numthreads(THREADS_X, THREADS_Y, 1)]

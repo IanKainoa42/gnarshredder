@@ -472,7 +472,7 @@ Implement the Peregrine-style correction
 u_t - (d^2/3) grad(div(u_t)) = -g grad(eta) - (u dot grad)u
 ```
 
-with six Jacobi iterations over the acceleration field. Multiply the dispersive term by `1 - breakerMask` so active breakers use only the shock-capturing base update. Unit-test the correction by comparing measured phase speed at periods `4 s`, `8 s`, and `12 s` against `omega^2 = g k tanh(k d)` with less than `5%` error.
+with six Jacobi iterations over the acceleration field. *(Superseded 2026-09-02: on the production grid α/dx² is 40–170 and six Jacobi sweeps leave the swell non-dispersive, so the operator is now factorised into exact line solves along z then x plus one defect correction — see `WaveSolver.compute` `DispersionForwardZ`…`DispersionResidual`.)* Multiply the dispersive term by `1 - breakerMask` so active breakers use only the shock-capturing base update. Unit-test the correction by comparing measured phase speed at periods `4 s`, `8 s`, and `12 s` against `omega^2 = g k tanh(k d)` with less than `5%` error.
 
 - [x] **Step 5: Add CFL substeps and fault preservation**
 

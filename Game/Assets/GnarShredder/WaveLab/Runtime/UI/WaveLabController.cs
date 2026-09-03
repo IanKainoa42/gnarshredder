@@ -49,6 +49,10 @@ namespace GnarShredder.WaveLab
         private int _watchFrames;
         private static readonly bool SurferWatchEnabled =
             !string.IsNullOrEmpty(System.Environment.GetEnvironmentVariable("WAVELAB_WATCH"));
+        private static readonly bool RideWatchEnabled =
+            System.Environment.GetEnvironmentVariable("WAVELAB_WATCH") == "ride";
+        private static readonly bool GaugeWatchEnabled =
+            System.Environment.GetEnvironmentVariable("WAVELAB_WATCH") == "gauge";
         private StickRider _rider;
         private WaterSurfaceRenderer _renderer;
         private Material _runtimeMaterial;
@@ -190,6 +194,58 @@ namespace GnarShredder.WaveLab
             return float.NegativeInfinity;
         }
 
+        /// <summary>
+        /// Ten-a-second take-off breadcrumb (WAVELAB_WATCH=ride): what the
+        /// water under the board is doing against what the board is doing,
+        /// so "no lift, stands up after the lip" can be read off a log.
+        /// </summary>
+        private void LogRideWatch()
+        {
+            var board = Surfer.transform.position;
+            var centre = Surfer.CenterSample;
+            var velocity = Surfer.Body != null ? Surfer.Body.linearVelocity : Vector3.zero;
+            var slope = centre.IsValid && centre.SurfaceNormal.y > 1e-4f
+                ? -centre.SurfaceNormal.z / centre.SurfaceNormal.y
+                : 0f;
+            var profile = new System.Text.StringBuilder();
+            for (var dz = -6; dz <= 6; dz += 3)
+            {
+                var point = WaveSample.Invalid;
+                var ok = _query != null && _query.TrySample(new Vector2(board.x, board.z + dz), out point) && point.IsValid;
+                profile.Append(ok ? point.SurfaceHeight.ToString("F2") : "nan").Append(dz < 6 ? "," : "");
+            }
+
+            var brain = Surfer.GetComponent<AutoSurfer>();
+            Debug.Log(
+                $"WaveLab ride t={_clock.SimulationTime:F1} phase={(brain == null ? "-" : brain.Phase.ToString())} " +
+                $"pose={(Rider == null ? "-" : Rider.Pose.ToString())} ready={(Rider != null && Rider.RideReady)} " +
+                $"speed={Surfer.Speed:F2} vz={velocity.z:F2} vy={velocity.y:F2} wz={centre.HorizontalVelocity.y:F2} " +
+                $"eta={centre.SurfaceHeight:F2} slope={slope:F3} depth={centre.Depth:F2} " +
+                $"brk={centre.BreakerPhase} roller={centre.RollerEnergy:F3} sub={Surfer.SubmergedFraction:F2} " +
+                $"paddle={Surfer.PaddleEffort:F2} sprint={Surfer.Sprinting} z={board.z:F1} " +
+                $"profile=[{profile}]");
+        }
+
+        /// <summary>
+        /// Wave-shape breadcrumb (WAVELAB_WATCH=gauge): the surface profile
+        /// down the surfer's lane every few frames, so the face length,
+        /// celerity and steepness a take-off has to work with can be measured
+        /// rather than guessed at.
+        /// </summary>
+        private void LogGaugeWatch()
+        {
+            var x = Surfer.transform.position.x;
+            var profile = new System.Text.StringBuilder();
+            for (var z = -20; z <= 50; z += 1)
+            {
+                var point = WaveSample.Invalid;
+                var ok = _query != null && _query.TrySample(new Vector2(x, z), out point) && point.IsValid;
+                profile.Append(ok ? point.SurfaceHeight.ToString("F2") : "nan").Append(z < 50 ? "," : "");
+            }
+
+            Debug.Log($"WaveLab gauge t={_clock.SimulationTime:F2} x={x:F1} z0=-20 dz=1 eta=[{profile}]");
+        }
+
         private void LogSurferWatch()
         {
             if (!SurferWatchEnabled || Surfer == null)
@@ -198,6 +254,26 @@ namespace GnarShredder.WaveLab
             }
 
             _watchFrames++;
+            if (GaugeWatchEnabled)
+            {
+                if (_watchFrames % 3 == 0)
+                {
+                    LogGaugeWatch();
+                }
+
+                return;
+            }
+
+            if (RideWatchEnabled)
+            {
+                if (_watchFrames % 6 == 0)
+                {
+                    LogRideWatch();
+                }
+
+                return;
+            }
+
             if (_watchFrames < 60)
             {
                 return;
