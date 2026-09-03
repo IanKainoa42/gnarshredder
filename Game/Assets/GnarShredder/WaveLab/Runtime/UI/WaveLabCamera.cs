@@ -330,6 +330,54 @@ namespace GnarShredder.WaveLab
         /// looking at what the board is looking at; false is world-behind, a
         /// fixed seaward shot that keeps the incoming set framed while the
         /// surfer turns inside it.</summary>
+        /// <summary>How far seaward of the rider the shot watches for a set.
+        /// A wave this far out has not started to lift the camera yet.</summary>
+        public const float ApproachRange = 30f;
+
+        /// <summary>Spacing of the samples along that line: fine enough that a
+        /// 6.5 s swell, some 40 m crest to crest, cannot slip between them.</summary>
+        private const float ApproachSpacing = 2.5f;
+
+        /// <summary>Metres of camera rise per metre of approaching crest once
+        /// it is right behind the rider. Over one so the rise reads as the
+        /// wave coming — the tail lifting — not as a nudge.</summary>
+        private const float RiseGain = 1.5f;
+
+        /// <summary>The lift at which the aim has fully swung from down-the-line
+        /// back onto the rider.</summary>
+        private const float FullTiltLift = 1.5f;
+
+        /// <summary>How much of the aim-ahead the tilt takes back. Not all of
+        /// it: a little water past the nose keeps the sense of direction.</summary>
+        private const float TiltAimPull = 0.8f;
+
+        /// <summary>
+        /// How much the wave coming up behind the rider should raise the shot:
+        /// the highest crest on the seaward line, measured above the water the
+        /// rider sits on, weighted by how close it is. A crest at the far end
+        /// of <see cref="ApproachRange"/> counts for nothing; the same crest a
+        /// board-length behind counts in full. Waves travel toward +Z, so
+        /// seaward is world -Z regardless of which way the nose points.
+        /// </summary>
+        public static float ApproachingWaveLift(System.Func<Vector2, float> sampler, Vector3 rider)
+        {
+            if (sampler == null)
+            {
+                return 0f;
+            }
+
+            var riderSurface = sampler(new Vector2(rider.x, rider.z));
+            var lift = 0f;
+            for (var distance = ApproachSpacing; distance < ApproachRange; distance += ApproachSpacing)
+            {
+                var crest = sampler(new Vector2(rider.x, rider.z - distance)) - riderSurface;
+                var closeness = 1f - distance / ApproachRange;
+                lift = Mathf.Max(lift, crest * closeness);
+            }
+
+            return Mathf.Min(lift, MaximumClimb);
+        }
+
         /// <summary>
         /// Moves the eye until the rider is actually visible. A wave standing
         /// between camera and surfer hides them completely — the "surfer
@@ -405,11 +453,17 @@ namespace GnarShredder.WaveLab
                 }
             }
 
-            var desired = followTarget.position - heading * distance + Vector3.up * height;
+            // The set arriving behind the rider lifts the shot before it
+            // arrives, and pulls the aim back onto the rider as it does, so
+            // the eye is already above the crest when it gets here and the
+            // surfer stays in frame while it passes under them.
+            var lift = ApproachingWaveLift(_surfaceSampler, followTarget.position);
+            var desired = followTarget.position - heading * distance + Vector3.up * (height + lift * RiseGain);
             var blend = FollowBlend(responsiveness);
             var position = Vector3.Lerp(transform.position, desired, blend);
             position = ClearWater(position, followTarget.position);
-            var lookTarget = followTarget.position + heading * aimAhead + Vector3.up * aimHeight;
+            var pull = Mathf.Clamp01(lift / FullTiltLift) * TiltAimPull;
+            var lookTarget = followTarget.position + heading * (aimAhead * (1f - pull)) + Vector3.up * aimHeight;
             var targetRotation = Quaternion.LookRotation(lookTarget - position, Vector3.up);
             var rotation = Quaternion.Slerp(transform.rotation, targetRotation, blend);
             transform.SetPositionAndRotation(position, rotation);

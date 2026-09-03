@@ -223,6 +223,79 @@ namespace GnarShredder.WaveLab.Tests
             }
         }
 
+        /// <summary>A crest this tall, a Gaussian bump centred this far
+        /// seaward of the rider. Flat water everywhere else.</summary>
+        private static System.Func<Vector2, float> Crest(float height, float seawardOf, float riderZ)
+        {
+            var centre = riderZ - seawardOf;
+            return p =>
+            {
+                var d = (p.y - centre) / 3f;
+                return height * Mathf.Exp(-d * d);
+            };
+        }
+
+        // "The camera should rise as the wave gets closer so you can tell when
+        // a wave is coming." A set at the edge of the watch range counts for
+        // nothing; the same set a few board-lengths behind lifts the shot in
+        // full. The wave that has already passed - shoreward, +Z - counts for
+        // nothing either: the rider is on its back, not in front of it.
+        [Test]
+        public void ApproachingWaveLiftGrowsAsTheSetGetsCloser()
+        {
+            var rider = new Vector3(0f, 0.3f, 10f);
+            var far = WaveLabCamera.ApproachingWaveLift(Crest(2f, 27f, rider.z), rider);
+            var mid = WaveLabCamera.ApproachingWaveLift(Crest(2f, 15f, rider.z), rider);
+            var near = WaveLabCamera.ApproachingWaveLift(Crest(2f, 5f, rider.z), rider);
+            var passed = WaveLabCamera.ApproachingWaveLift(Crest(2f, -8f, rider.z), rider);
+
+            Assert.That(WaveLabCamera.ApproachingWaveLift(null, rider), Is.EqualTo(0f));
+            Assert.That(WaveLabCamera.ApproachingWaveLift(_ => 0.4f, rider), Is.EqualTo(0f), "flat water");
+            Assert.That(far, Is.LessThan(0.4f), "a set 27 m out has barely started to lift");
+            Assert.That(mid, Is.GreaterThan(far));
+            Assert.That(near, Is.GreaterThan(mid));
+            Assert.That(near, Is.GreaterThan(1.4f), "a 2 m crest 5 m behind lifts most of its height");
+            Assert.That(passed, Is.EqualTo(0f), "a wave that already passed under the rider");
+        }
+
+        // Once the set is right behind the rider the eye is above it and the
+        // aim has swung back down onto the surfer, so the wave never hides
+        // them when they stand: the rider stays framed, not under the pads.
+        [Test]
+        [TestCase(WaveLabCamera.ViewMode.Chase)]
+        [TestCase(WaveLabCamera.ViewMode.Behind)]
+        [TestCase(WaveLabCamera.ViewMode.Shoulder)]
+        public void RiderViewsRiseAndTiltDownAsASetApproaches(WaveLabCamera.ViewMode view)
+        {
+            var riderPosition = new Vector3(0f, 0.5f, 10f);
+            var rig = RigCamera(view, riderPosition, Vector3.forward);
+            try
+            {
+                rig.Rig.SetSurfaceSampler(_ => 0f);
+                rig.Rig.SetView(view);
+                var flatEye = rig.Rig.transform.position;
+                var flatPitch = rig.Rig.transform.forward.y;
+
+                rig.Rig.SetSurfaceSampler(Crest(2f, 5f, riderPosition.z));
+                rig.Rig.SetView(view);
+                var setEye = rig.Rig.transform.position;
+                var setPitch = rig.Rig.transform.forward.y;
+
+                Assert.That(setEye.y, Is.GreaterThan(flatEye.y + 1f), "the shot rises ahead of the set");
+                Assert.That(setPitch, Is.LessThan(flatPitch), "and tilts down onto the rider");
+
+                var camera = rig.Rig.GetComponent<Camera>();
+                var chest = camera.WorldToViewportPoint(riderPosition + Vector3.up * 0.6f);
+                Assert.That(chest.z, Is.GreaterThan(0f), "rider in front of the camera");
+                Assert.That(chest.x, Is.InRange(0.2f, 0.8f));
+                Assert.That(chest.y, Is.InRange(0.25f, 0.75f), "rider stays framed while the set lifts the shot");
+            }
+            finally
+            {
+                Cleanup(rig);
+            }
+        }
+
         /// <summary>The opening frame is the whole report: a Mac player that
         /// loses focus stops updating (runInBackground), so whatever the very
         /// first frames showed is what stays on screen. If the camera is still
