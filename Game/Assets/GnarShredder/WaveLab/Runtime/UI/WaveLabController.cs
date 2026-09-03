@@ -320,8 +320,25 @@ namespace GnarShredder.WaveLab
                 }
             }
 
+            // Where the rider lands on screen and what it is drawn with. The
+            // health fields above all read fine on a phone that showed no
+            // surfer at all, so the log has to say where the pixels should be
+            // and whether the material can produce any.
+            var viewport = camera == null ? Vector3.zero : camera.WorldToViewportPoint(board + Vector3.up * 0.3f);
+            var riderRenderer = Rider == null ? null : Rider.GetComponentInChildren<MeshRenderer>();
+            var boardShader = DescribeShader(_watchRenderer);
+            var riderShader = DescribeShader(riderRenderer);
+            var cameraFacts = camera == null
+                ? "cam=none"
+                : $"cull={camera.cullingMask:X} rect={camera.rect} display={camera.targetDisplay} " +
+                  $"enabled={camera.enabled} main={(Camera.main == camera)} cams={Camera.allCamerasCount} " +
+                  $"near={camera.nearClipPlane:F2} far={camera.farClipPlane:F0}";
+            var riderLayer = Rider == null ? -1 : Rider.gameObject.layer;
+
             Debug.Log(
                 $"WaveLab watch t={_clock.SimulationTime:F1} boardY={board.y:F2} surfaceY={surfaceY:F2} " +
+                $"view=({viewport.x:F2}, {viewport.y:F2}, {viewport.z:F1}) boardShader={boardShader} riderShader={riderShader} " +
+                $"layer={Surfer.gameObject.layer}/{riderLayer} {cameraFacts} " +
                 $"delta={surfaceY - board.y:F2} sub={Surfer.SubmergedFraction:F2} " +
                 $"visible={(_watchRenderer == null ? "none" : _watchRenderer.isVisible.ToString())} " +
                 $"active={Surfer.gameObject.activeInHierarchy} missing={_surferObject == null} " +
@@ -329,6 +346,42 @@ namespace GnarShredder.WaveLab
                 $"camY={camY:F2} camSub={camSubmersion:F2} occl={occlusion:F2} " +
                 $"pose={(Rider == null ? "none" : Rider.Pose.ToString())} " +
                 $"xz=({board.x:F1}, {board.z:F1}) paused={IsPaused}");
+        }
+
+        /// <summary>Where the surfer falls in the camera's viewport (x, y in
+        /// 0..1 from bottom-left, z = metres in front of the eye). False when
+        /// there is no surfer or no camera to see it with.</summary>
+        public bool TryGetSurferViewport(out Vector3 viewport)
+        {
+            viewport = Vector3.zero;
+            var camera = CameraRig == null ? null : CameraRig.Camera;
+            if (camera == null || Surfer == null)
+            {
+                return false;
+            }
+
+            viewport = camera.WorldToViewportPoint(Surfer.transform.position + Vector3.up * 0.3f);
+            return true;
+        }
+
+        /// <summary>Shader name of the material a renderer draws with, and
+        /// whether this device can run it — the two things a "no surfer"
+        /// report on a phone cannot otherwise answer.</summary>
+        public static string DescribeShader(Renderer renderer)
+        {
+            if (renderer == null)
+            {
+                return "none";
+            }
+
+            var material = renderer.sharedMaterial;
+            if (material == null || material.shader == null)
+            {
+                return "no-material";
+            }
+
+            var shader = material.shader;
+            return $"{shader.name}({(shader.isSupported ? "ok" : "UNSUPPORTED")},passes={material.passCount},q={material.renderQueue},on={renderer.enabled})";
         }
 
         public void OnDestroy()

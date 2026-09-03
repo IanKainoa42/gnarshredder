@@ -187,6 +187,51 @@ namespace GnarShredder.WaveLab
             }
 
             DrawExperiments();
+            DrawSurferMarker(controller);
+        }
+
+        // "There is no surfer" has been reported on phones whose log swore the
+        // rider was in frame and unoccluded. The bracket sits on the screen
+        // pixel the camera maps the rider to, so a bare bracket says "drawn
+        // nowhere" and a bracket behind a control says "drawn under the pads".
+        // Deliberately hollow: a filled box would hide the very thing it marks.
+        private void DrawSurferMarker(WaveLabController controller)
+        {
+            if (controller.Surfer == null || !controller.TryGetSurferViewport(out var viewport))
+            {
+                return;
+            }
+
+            var riderRenderer = controller.Rider == null ? null : controller.Rider.GetComponentInChildren<MeshRenderer>();
+            var shader = WaveLabController.DescribeShader(riderRenderer);
+            var scale = Screen.dpi > 1f ? Screen.dpi / 160f : 1f;
+            var previous = GUI.color;
+            GUI.color = new Color(1f, 0.9f, 0.2f, 0.9f);
+
+            if (viewport.z <= 0f || viewport.x < 0f || viewport.x > 1f || viewport.y < 0f || viewport.y > 1f)
+            {
+                GUI.Label(
+                    new Rect(12f, Screen.height * 0.5f, Screen.width - 24f, 26f),
+                    $"SURFER OFF SCREEN view=({viewport.x:0.00}, {viewport.y:0.00}, {viewport.z:0.0} m) {shader}",
+                    _labelStyle);
+                GUI.color = previous;
+                return;
+            }
+
+            var centreX = viewport.x * Screen.width;
+            var centreY = (1f - viewport.y) * Screen.height;
+            var half = 36f * scale;
+            var thickness = Mathf.Max(2f, 2f * scale);
+            var texture = Texture2D.whiteTexture;
+            GUI.DrawTexture(new Rect(centreX - half, centreY - half, half * 2f, thickness), texture);
+            GUI.DrawTexture(new Rect(centreX - half, centreY + half - thickness, half * 2f, thickness), texture);
+            GUI.DrawTexture(new Rect(centreX - half, centreY - half, thickness, half * 2f), texture);
+            GUI.DrawTexture(new Rect(centreX + half - thickness, centreY - half, thickness, half * 2f), texture);
+            GUI.Label(
+                new Rect(centreX - 220f * scale, centreY - half - 28f * scale, 440f * scale, 26f * scale),
+                $"SURFER {viewport.z:0.0} m · {shader}",
+                _labelStyle);
+            GUI.color = previous;
         }
 
         // The pop-up gesture only opens a gate: the pose solver still wants a

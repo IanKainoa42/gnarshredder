@@ -47,6 +47,19 @@ namespace GnarShredder.WaveLab.Editor
                 PlayerSettings.SetArchitecture(group, 1);
             }
 
+            // Shader stripping reads the quality levels of the target that is
+            // active when the build starts, not the one being built. With the
+            // editor left on Standalone (a Mac build, or a test run) an iOS
+            // export strips URP Lit against the PC pipeline's Forward+ path and
+            // ships zero ForwardLit variants for the phone's Forward path: the
+            // surfer, board and poles simply do not draw. Switching first makes
+            // the export independent of whatever ran before it.
+            if (EditorUserBuildSettings.activeBuildTarget != target &&
+                !EditorUserBuildSettings.SwitchActiveBuildTarget(group, target))
+            {
+                throw new InvalidOperationException($"Could not switch the active build target to {target}.");
+            }
+
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
             {
                 scenes = scenes,
