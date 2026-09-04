@@ -13,6 +13,7 @@ namespace GnarShredder.WaveLab
             Grid = grid;
             StateA = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Wave State A");
             StateB = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Wave State B");
+            StateScratch = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Wave State Scratch");
             PublishedState = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Published Wave State");
             Bathymetry = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32_SFloat, "Bathymetry");
             FluxX = CreateTexture(grid.Width + 1, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Wave Flux X");
@@ -39,6 +40,9 @@ namespace GnarShredder.WaveLab
         public RenderTexture StateA { get; }
 
         public RenderTexture StateB { get; }
+
+        /// <summary>Second Heun stage; never Current or Next.</summary>
+        public RenderTexture StateScratch { get; }
 
         public RenderTexture Current => _stateAIsCurrent ? StateA : StateB;
 
@@ -106,6 +110,7 @@ namespace GnarShredder.WaveLab
         {
             ReleaseTexture(StateA);
             ReleaseTexture(StateB);
+            ReleaseTexture(StateScratch);
             ReleaseTexture(PublishedState);
             ReleaseTexture(Bathymetry);
             ReleaseTexture(FluxX);

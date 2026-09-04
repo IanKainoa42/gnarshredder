@@ -27,7 +27,10 @@ namespace GnarShredder.WaveLab
 
         public Mesh Mesh => _mesh;
 
-        public void Render(WaveFieldSnapshot snapshot, Camera camera = null)
+        /// <param name="faceColumns">Optional per-column breaking-face texture
+        /// from <see cref="BarrelLipRenderer.FaceColumns"/>; the shader stands
+        /// the face up under the lip where it is present.</param>
+        public void Render(WaveFieldSnapshot snapshot, Camera camera = null, Texture faceColumns = null)
         {
             if (_disposed)
             {
@@ -45,6 +48,8 @@ namespace GnarShredder.WaveLab
             _material.SetVector("_GridOrigin", new Vector4(Grid.Origin.x, Grid.Origin.y, 0f, 0f));
             _material.SetVector("_GridExtent", new Vector4(Grid.Size.x, Grid.Size.y, 0f, 0f));
             _material.SetVector("_GridSize", new Vector4(Grid.Width, Grid.Height, 0f, 0f));
+            _material.SetTexture("_FaceColumns", faceColumns != null ? faceColumns : Texture2D.blackTexture);
+            _material.SetFloat("_FaceRemapEnabled", faceColumns != null ? 1f : 0f);
             Graphics.DrawMesh(_mesh, Matrix4x4.identity, _material, 0, camera);
         }
 

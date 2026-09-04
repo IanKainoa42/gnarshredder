@@ -49,7 +49,7 @@ namespace GnarShredder.WaveLab.Tests
             root.StepOnce();
             yield return null;
             Assert.That(root.Solver.Tick, Is.EqualTo(1));
-            // Must differ from the boot default (RightPoint) or SetPreset no-ops.
+            // Must differ from the boot default (Reef) or SetPreset no-ops.
             root.SetPreset(BathymetryPresetKind.LeftPoint);
             Assert.That(root.Solver.Tick, Is.EqualTo(0));
             Assert.That(root.Preset, Is.EqualTo(BathymetryPresetKind.LeftPoint));

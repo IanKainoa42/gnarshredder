@@ -46,10 +46,21 @@ namespace GnarShredder.WaveLab
 
         public float RollerHalfLife { get; }
 
+        // Onset thresholds are read against depth-averaged quantities, so the
+        // classical kinematic criterion (crest particle speed reaching the phase
+        // speed, Froude ~1) can never trip: the depth-averaged crest velocity of
+        // a long wave is c * eta / h, i.e. Froude ~ eta / h, which sits near 0.5
+        // for a wave as tall as the water is deep. With 0.95 a 2.5 m swell
+        // crossed the 1.5 m reef shelf unbroken and only broke in the swash.
+        // 0.40 is the depth-averaged Froude of a crest at McCowan's H/d = 0.78
+        // with a 0.6 H crest; the height ratio and face slope still gate it.
+        // The ratio proxy 2 eta / h reads 0.64 at McCowan's limit for that same
+        // crest, so 0.70 trips a little past it — plunging territory — instead
+        // of the 0.78 that needed H/d above 1.
         public static BreakerParameters Default => new BreakerParameters(
-            0.78f,
+            0.70f,
             0.35f,
-            0.95f,
+            0.40f,
             2,
             0.55f,
             0.02f,

@@ -11,6 +11,7 @@ Shader "GnarShredder/WaveLab/BarrelLip"
         _SSSPower ("SSS Power", Range(1.0, 20.0)) = 4.5
         _Glossiness ("Glossiness", Range(0.0, 1.0)) = 0.94
         _StreamlineStrength ("Streamline Strength", Range(0.0, 1.0)) = 0.15
+        _FoamColor ("Plunge Foam Color", Color) = (0.92, 0.98, 1.0, 1.0)
     }
 
     SubShader
@@ -35,6 +36,7 @@ Shader "GnarShredder/WaveLab/BarrelLip"
             float _SSSPower;
             float _Glossiness;
             float _StreamlineStrength;
+            float4 _FoamColor;
 
             struct Attributes
             {
@@ -104,7 +106,12 @@ Shader "GnarShredder/WaveLab/BarrelLip"
 
                 float3 surfaceColor = lerp(internalLuminance, skyReflection, fresnel * (facing < 0.0 ? 0.35 : 1.0)) + specGlint;
 
-                // 4. Subtle Streamline Contours along the curl
+                // 4. The lip aerates as it falls: from the top of the throw to
+                // the plunge it turns from glass into whitewater.
+                float plunge = smoothstep(0.55, 0.95, input.uv.y);
+                surfaceColor = lerp(surfaceColor, _FoamColor.rgb * (NdotL * 0.5 + 0.5), plunge * 0.85);
+
+                // 5. Subtle Streamline Contours along the curl
                 if (_StreamlineStrength > 0.001)
                 {
                     float row = input.uv.y * 12.0;

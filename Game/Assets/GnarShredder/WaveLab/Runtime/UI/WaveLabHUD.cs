@@ -122,10 +122,11 @@ namespace GnarShredder.WaveLab
 
             GUI.Label(new Rect(x, y, width, 20f), Localization.Get(Localization.Key.PresetSectionLabel), _labelStyle);
             y += 24f;
-            var buttonWidth = (width - 12f) / 3f;
-            DrawPresetButton(controller, new Rect(x, y, buttonWidth, 48f), BathymetryPresetKind.BeachBreak, Localization.Key.PresetBeach);
+            var buttonWidth = (width - 18f) / 4f;
+            DrawPresetButton(controller, new Rect(x, y, buttonWidth, 48f), BathymetryPresetKind.Reef, Localization.Key.PresetReef);
             DrawPresetButton(controller, new Rect(x + buttonWidth + 6f, y, buttonWidth, 48f), BathymetryPresetKind.RightPoint, Localization.Key.PresetRightPoint);
             DrawPresetButton(controller, new Rect(x + (buttonWidth + 6f) * 2f, y, buttonWidth, 48f), BathymetryPresetKind.LeftPoint, Localization.Key.PresetLeftPoint);
+            DrawPresetButton(controller, new Rect(x + (buttonWidth + 6f) * 3f, y, buttonWidth, 48f), BathymetryPresetKind.BeachBreak, Localization.Key.PresetBeach);
             y += 56f;
 
             y = DrawSlider(controller, Localization.Key.SliderSwellHeight, controller.SwellHeight, WaveSimulationSettings.MinimumSwellHeight, WaveSimulationSettings.MaximumSwellHeight, y, width, controller.SetSwellHeight, "0.00 m");

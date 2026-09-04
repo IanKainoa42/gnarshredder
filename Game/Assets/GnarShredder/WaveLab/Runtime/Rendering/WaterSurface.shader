@@ -34,6 +34,10 @@ Shader "GnarShredder/WaveLab/WaterSurface"
             SAMPLER(sampler_BreakerState);
             TEXTURE2D(_RollerEnergy);
             SAMPLER(sampler_RollerEnergy);
+            // One texel per grid column from the lip builder: r = crest z,
+            // g = face length, b = remap strength, a = trough eta.
+            TEXTURE2D(_FaceColumns);
+            float _FaceRemapEnabled;
             SAMPLER(sampler_linear_clamp);
             // Breaker state holds a discrete phase enum and a direction that can
             // flip sign between neighbors — bilinear filtering invents phases
@@ -82,6 +86,14 @@ Shader "GnarShredder/WaveLab/WaterSurface"
                 float4 breaker = SAMPLE_TEXTURE2D_LOD(_BreakerState, sampler_point_clamp, simulationUV, 0);
 
                 float2 texel = 1.0 / max(_GridSize.xy, 2.0);
+                // Whitewater reads the roller field through a five-tap cross
+                // blur: the raw texel-per-cell values, interpolated across
+                // triangles, stamp the bore into 0.3 m squares.
+                roller = 0.4 * roller + 0.15 * (
+                    SAMPLE_TEXTURE2D_LOD(_RollerEnergy, sampler_linear_clamp, simulationUV + float2(texel.x, 0), 0).r +
+                    SAMPLE_TEXTURE2D_LOD(_RollerEnergy, sampler_linear_clamp, simulationUV - float2(texel.x, 0), 0).r +
+                    SAMPLE_TEXTURE2D_LOD(_RollerEnergy, sampler_linear_clamp, simulationUV + float2(0, texel.y), 0).r +
+                    SAMPLE_TEXTURE2D_LOD(_RollerEnergy, sampler_linear_clamp, simulationUV - float2(0, texel.y), 0).r);
                 float leftHeight = SAMPLE_TEXTURE2D_LOD(_Hydrodynamics, sampler_Hydrodynamics, simulationUV - float2(texel.x, 0), 0).w;
                 float rightHeight = SAMPLE_TEXTURE2D_LOD(_Hydrodynamics, sampler_Hydrodynamics, simulationUV + float2(texel.x, 0), 0).w;
                 float backHeight = SAMPLE_TEXTURE2D_LOD(_Hydrodynamics, sampler_Hydrodynamics, simulationUV - float2(0, texel.y), 0).w;
@@ -104,7 +116,37 @@ Shader "GnarShredder/WaveLab/WaterSurface"
                 float lip = breakerSmooth.x * smoothstep(0.0, 0.06, roller);
                 float crestMask = saturate(hydro.w * 3.0);
                 world.xz += breakDir * (lip * crestMask * 0.25);
-                world.y += lip * crestMask * 0.35;
+                // A small pitch only: the lip mesh now carries the throw, and a
+                // taller plateau would just bury its root deeper.
+                world.y += lip * crestMask * 0.1;
+
+                // Face remap under the barrel. The depth-averaged solver hands
+                // us a mound: the face from the plateau edge to the trough runs
+                // three or four metres for a metre of drop, and the lip mesh
+                // then plunges into that slope. A single-valued heightfield can
+                // never overhang, but its vertices can be slid horizontally:
+                // pull the upper half of the face back toward the crest edge so
+                // it stands near-vertical (the tube wall), and stretch the lower
+                // half only gently so the water under a rider barely moves.
+                // g(0) = 0 and g(1) = 1 keep the plateau and trough seamless.
+                float4 face = SAMPLE_TEXTURE2D_LOD(_FaceColumns, sampler_linear_clamp, float2(simulationUV.x, 0.5), 0);
+                float faceStrength = face.b * _FaceRemapEnabled;
+                float remapWeight = 0.0;
+                float remapSlopeGain = 1.0;
+                if (faceStrength > 0.001 && face.g > 0.05)
+                {
+                    float s = (world.z - face.r) / face.g;
+                    if (s > 0.0 && s < 1.0)
+                    {
+                        float upper = s < 0.5 ? 1.0 : 0.0;
+                        float u = s * 2.0;
+                        float g = lerp(0.3 + 0.7 * (s - 0.5) * 2.0, 0.3 * u * u * u, upper);
+                        float dgds = lerp(1.4, 1.8 * u * u, upper);
+                        remapWeight = faceStrength;
+                        world.z = lerp(world.z, face.r + face.g * g, remapWeight);
+                        remapSlopeGain = lerp(1.0, 1.0 / max(dgds, 0.08), remapWeight);
+                    }
+                }
 
                 // Gerstner-style horizontal chop toward crests
                 float2 cellWorld = _GridExtent.xy * texel;
@@ -112,7 +154,9 @@ Shader "GnarShredder/WaveLab/WaterSurface"
                     (rightHeight - leftHeight) / max(cellWorld.x * 2.0, 0.001),
                     (frontHeight - backHeight) / max(cellWorld.y * 2.0, 0.001));
 
-                float chop = 4.0 + 8.0 * lip * crestMask;
+                // The remapped face is already steep; chop on top of it would
+                // fold the wall.
+                float chop = (4.0 + 8.0 * lip * crestMask) * (1.0 - remapWeight);
 
                 // Fold guard against triangle inversion. A breaking shock front
                 // can land inside a single grid cell, spiking the raw height
@@ -142,18 +186,22 @@ Shader "GnarShredder/WaveLab/WaterSurface"
                 // bounds normal.y away from zero no matter how the gradient
                 // swings, so Fresnel can never flash full sky reflection.
                 float2 normalGrad = etaGrad;
+                // The remap compresses the face along z, so the shading slope
+                // steepens by the same factor; the wall may shade near-vertical.
+                normalGrad.y *= remapSlopeGain;
                 float slopeMag = length(normalGrad);
-                const float maxShadingSlope = 1.8;
+                float maxShadingSlope = lerp(1.8, 6.0, remapWeight);
                 normalGrad *= min(1.0, maxShadingSlope / max(slopeMag, 1e-5));
 
                 output.positionCS = TransformWorldToHClip(world);
                 output.uv = simulationUV;
                 output.normalWS = normalize(float3(-normalGrad.x, 1.0, -normalGrad.y));
                 output.positionWS = world;
-                // Pass a 0/1 breaking-foam gate instead of the raw phase enum:
-                // interpolating a mask blends foam smoothly across a triangle,
-                // while interpolating the enum fabricates breaking mid-values.
-                float breakerFoamGate = (phase >= 2.0 && phase <= 4.0) ? 1.0 : 0.0;
+                // Foam gate from the bilinear breaker mask (0 none, 0.5 onset,
+                // 1 active..bore), never the phase enum: a per-cell 0/1 gate
+                // checkerboards wherever bore and dissipated cells interleave,
+                // and interpolating the enum fabricates breaking mid-values.
+                float breakerFoamGate = smoothstep(0.25, 0.9, breakerSmooth.x);
                 output.waveData = float4(hydro.w, max(hydro.x, 0.01), roller, breakerFoamGate);
                 return output;
             }
@@ -207,8 +255,12 @@ Shader "GnarShredder/WaveLab/WaterSurface"
                 foamAmount = max(foamAmount, 0.35 * saturate(eta * 2.0) * breakerFoamGate);
 
                 // Procedural cellular aeration noise for natural froth texture
+                // Two incommensurate sin/cos lattices at different scales and
+                // rotations: one reads as a checkerboard across the shelf.
                 float2 foamUV = input.positionWS.xz * 2.5;
                 float froth = sin(foamUV.x * 3.1 + foamUV.y * 1.9) * cos(foamUV.y * 3.7 - foamUV.x * 2.3);
+                float2 foamUV2 = float2(input.positionWS.x * 0.83 - input.positionWS.z * 0.56, input.positionWS.x * 0.56 + input.positionWS.z * 0.83) * 1.7;
+                froth = 0.6 * froth + 0.7 * sin(foamUV2.x * 2.6 + 1.3) * cos(foamUV2.y * 1.7 - foamUV2.x * 0.9);
                 float foamCoverage = saturate(foamAmount * 1.5 + froth * 0.18 * foamAmount);
 
                 float3 finalColor = lerp(waterSurfaceColor, _FoamColor.rgb * (NdotL * 0.5 + 0.5), foamCoverage);

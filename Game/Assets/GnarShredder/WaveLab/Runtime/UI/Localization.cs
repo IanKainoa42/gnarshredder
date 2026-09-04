@@ -19,6 +19,7 @@ namespace GnarShredder.WaveLab
             PresetBeach,
             PresetRightPoint,
             PresetLeftPoint,
+            PresetReef,
             SliderSwellHeight,
             SliderSwellPeriod,
             SliderDirection,
@@ -69,6 +70,7 @@ namespace GnarShredder.WaveLab
             { Key.PresetBeach, "Beach" },
             { Key.PresetRightPoint, "Right Point" },
             { Key.PresetLeftPoint, "Left Point" },
+            { Key.PresetReef, "Reef" },
             { Key.SliderSwellHeight, "Swell Height  {0}" },
             { Key.SliderSwellPeriod, "Swell Period  {0}" },
             { Key.SliderDirection, "Direction  {0}" },
@@ -97,8 +99,8 @@ namespace GnarShredder.WaveLab
             { Key.SpeedLabel, "Speed  {0}x" },
             {
                 Key.SurfHint,
-                "SURF [{0}]  {1} m/s    hold W/↑ to paddle  ·  A/D or ←/→ steer  ·  " +
-                "S/↓ sit + pivot  ·  Shift digs harder  ·  Space or let go of the paddle to pop up  ·  " +
+                "SURF [{0}]  {1} m/s    W/↑ paddle & lean into glide  ·  A/D or ←/→ rail carve  ·  " +
+                "S/↓ tail brake (sit when slow)  ·  Shift digs harder  ·  Space or release paddle to pop up  ·  " +
                 "any key takes over  ·  \"Control\" hands back  ·  gauge bands = 0.5 m"
             },
             {
@@ -118,10 +120,12 @@ namespace GnarShredder.WaveLab
             { Key.ExperimentsTitle, "EXPERIMENTS  /  CONTROLS" },
             {
                 Key.ExperimentsDesktop,
-                "The oar controls are for touch screens.\n\n" +
-                "On this Mac:\n" +
-                "W/↑ paddle · A/D or ←/→ steer\n" +
-                "S/↓ sit · Shift digs · Space pops up"
+                "Surfer Controls:\n\n" +
+                "W / ↑ : Paddle & lean forward into the glide\n" +
+                "A / D : Shift weight onto left / right rail (carve)\n" +
+                "S / ↓ : Shift weight to tail (brake / pivot at speed; sit when slow)\n" +
+                "Shift : Sprint paddle\n" +
+                "Space : Pop up to stand"
             },
             {
                 Key.ExperimentsTouch,

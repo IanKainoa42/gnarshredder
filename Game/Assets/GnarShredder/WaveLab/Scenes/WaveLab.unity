@@ -392,7 +392,7 @@ MonoBehaviour:
   gridHeight: 384
   domainSize: {x: 60, y: 120}
   fixedDeltaTime: 0.016666668
-  preset: 1
+  preset: 3
   swellHeight: 2.2
   swellPeriod: 6.5
   directionDegrees: 0

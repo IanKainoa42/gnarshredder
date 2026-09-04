@@ -14,7 +14,7 @@ namespace GnarShredder.WaveLab.Tests
         {
             var (hydro, breakers, rollers) = MakeBreakingRow(crestZ: 8, firstX: 2, lastX: 5, eta: 1f);
             var columns = new LipColumn[Grid.Width];
-            BarrelLipBuilder.ExtractColumns(Grid, hydro, breakers, rollers, columns);
+            BarrelLipBuilder.ExtractColumns(Grid, hydro, DeepBathymetry(), breakers, rollers, columns);
 
             for (var x = 0; x < Grid.Width; x++)
             {
@@ -29,10 +29,102 @@ namespace GnarShredder.WaveLab.Tests
                 Assert.That(columns[x].Eta, Is.EqualTo(1f).Within(1e-4f));
                 // Face height 1 m (crest 1 over flat water ahead) → vertical
                 // radius 0.7: the thrown lip spans most of the face.
-                Assert.That(columns[x].Radius, Is.EqualTo(0.7f).Within(1e-3f));
+                Assert.That(columns[x].Radius, Is.EqualTo(BarrelLipBuilder.RadiusPerFace).Within(1e-3f));
                 Assert.That(columns[x].Curl, Is.EqualTo(1f).Within(1e-3f), "a 1 m face throws a full lip");
                 Assert.That(columns[x].Direction.y, Is.GreaterThan(0.99f));
+                // Flat water ahead: the trough is the first probe, at eta 0.
+                Assert.That(columns[x].TroughEta, Is.EqualTo(0f).Within(1e-3f));
+                Assert.That(columns[x].FaceLength, Is.InRange(0.5f, 1.5f));
             }
+        }
+
+        [Test]
+        public void FaceMeasurementFindsTheTroughAheadOfTheCrest()
+        {
+            var (hydro, breakers, rollers) = MakeBreakingRow(crestZ: 8, firstX: 2, lastX: 5, eta: 1f);
+            // Face sloping down to a trough 3 m ahead, then rising again: the
+            // trough, not the far shoulder, must be what the lip lands on.
+            for (var x = 0; x < Grid.Width; x++)
+            {
+                hydro[9 * Grid.Width + x].w = 0.5f;
+                hydro[10 * Grid.Width + x].w = 0.1f;
+                hydro[11 * Grid.Width + x].w = -0.3f;
+                hydro[12 * Grid.Width + x].w = 0.2f;
+                hydro[13 * Grid.Width + x].w = 0.6f;
+            }
+
+            var columns = new LipColumn[Grid.Width];
+            BarrelLipBuilder.ExtractColumns(Grid, hydro, DeepBathymetry(), breakers, rollers, columns);
+            Assert.That(columns[3].HasLip, Is.True);
+            Assert.That(columns[3].TroughEta, Is.EqualTo(-0.3f).Within(0.05f));
+            Assert.That(columns[3].FaceLength, Is.EqualTo(3f).Within(0.8f));
+            Assert.That(columns[3].Radius, Is.EqualTo(1.3f * BarrelLipBuilder.RadiusPerFace).Within(0.05f));
+        }
+
+        [Test]
+        public void LipFadesOutOnceTheBreakerHasRunPastItsBreakingDepth()
+        {
+            var (hydro, breakers, rollers) = MakeBreakingRow(crestZ: 8, firstX: 2, lastX: 5, eta: 1f);
+            var columns = new LipColumn[Grid.Width];
+
+            // Water deep enough not to break right behind the crest: a fresh break.
+            var fresh = DeepBathymetry();
+            BarrelLipBuilder.ExtractColumns(Grid, hydro, fresh, breakers, rollers, columns);
+            Assert.That(columns[3].Curl, Is.EqualTo(1f).Within(1e-3f));
+
+            // A 1 m crest trips the classifier below 1.56 m of still water. Put
+            // the shelf that shallow for 6 m behind the crest — the bore has
+            // been running that long — and the lip is half gone.
+            var shelf = DeepBathymetry();
+            for (var z = 2; z <= 8; z++)
+            {
+                for (var x = 0; x < Grid.Width; x++)
+                {
+                    shelf[z * Grid.Width + x] = 1.2f;
+                }
+            }
+
+            BarrelLipBuilder.ExtractColumns(Grid, hydro, shelf, breakers, rollers, columns);
+            Assert.That(columns[3].Curl, Is.InRange(0.25f, 0.75f));
+
+            // Shallow all the way back: an old bore, no lip at all.
+            var old = new float[Grid.Width * Grid.Height];
+            for (var i = 0; i < old.Length; i++)
+            {
+                old[i] = 1.2f;
+            }
+
+            BarrelLipBuilder.ExtractColumns(Grid, hydro, old, breakers, rollers, columns);
+            Assert.That(columns[3].Curl, Is.EqualTo(0f).Within(1e-3f));
+        }
+
+        private static float[] DeepBathymetry()
+        {
+            var depth = new float[Grid.Width * Grid.Height];
+            for (var i = 0; i < depth.Length; i++)
+            {
+                depth[i] = 3f;
+            }
+
+            return depth;
+        }
+
+        [Test]
+        public void FaceColumnsPackOnlyDrawnColumns()
+        {
+            var columns = new LipColumn[Grid.Width];
+            columns[2] = FullCurlColumn(crestZ: 1.5f, radius: 0.5f);
+            columns[3] = FullCurlColumn(crestZ: 1.5f, radius: 0.5f);
+            columns[3].Curl = BarrelLipBuilder.MinCurl * 0.5f;
+            var pixels = new Color[Grid.Width];
+            BarrelLipBuilder.WriteFaceColumns(columns, pixels);
+
+            Assert.That(pixels[2].r, Is.EqualTo(1.5f), "crest z");
+            Assert.That(pixels[2].g, Is.EqualTo(3f), "face length");
+            Assert.That(pixels[2].b, Is.EqualTo(1f), "strength");
+            Assert.That(pixels[2].a, Is.EqualTo(0f), "trough eta");
+            Assert.That(pixels[3].b, Is.EqualTo(0f), "a curl below MinCurl draws nothing and remaps nothing");
+            Assert.That(pixels[0].b, Is.EqualTo(0f));
         }
 
         [Test]
@@ -42,7 +134,7 @@ namespace GnarShredder.WaveLab.Tests
             // extracted — anchoring there would hide the curl under the surface.
             var (hydro, breakers, rollers) = MakeBreakingRow(crestZ: 8, firstX: 2, lastX: 5, eta: 0.05f);
             var columns = new LipColumn[Grid.Width];
-            BarrelLipBuilder.ExtractColumns(Grid, hydro, breakers, rollers, columns);
+            BarrelLipBuilder.ExtractColumns(Grid, hydro, DeepBathymetry(), breakers, rollers, columns);
             Assert.That(columns[3].HasLip, Is.False,
                 "a 5 cm crest must not grow a barrel");
         }
@@ -54,7 +146,7 @@ namespace GnarShredder.WaveLab.Tests
             // the wave crumbles instead of throwing.
             var (hydro, breakers, rollers) = MakeBreakingRow(crestZ: 8, firstX: 2, lastX: 5, eta: 0.3f);
             var columns = new LipColumn[Grid.Width];
-            BarrelLipBuilder.ExtractColumns(Grid, hydro, breakers, rollers, columns);
+            BarrelLipBuilder.ExtractColumns(Grid, hydro, DeepBathymetry(), breakers, rollers, columns);
             Assert.That(columns[3].HasLip, Is.True);
             Assert.That(columns[3].Curl, Is.LessThan(BarrelLipBuilder.MinCurl),
                 "a knee-high face must not throw a lip");
@@ -76,23 +168,49 @@ namespace GnarShredder.WaveLab.Tests
             Assert.That(uvs.Count, Is.EqualTo(vertices.Count));
             Assert.That(triangles.Count, Is.EqualTo(3 * (4 - 1) * BarrelLipBuilder.ProfileSteps * 2));
 
-            // The first profile row attaches at the crest, pitched up by the lift.
-            Assert.That(vertices[0].y, Is.InRange(0.5f, 0.9f));
-            // The lip end plunges well below the crest and lands forward of it,
-            // over the trough — that pocket is the barrel.
+            // Crest z 0.5, eta 0.5, radius 0.5, trough eta 0 three metres ahead.
+            // The root sits on the face: below the crest and just behind the
+            // plateau edge, so the seam hides under the water surface.
+            var root = vertices[0];
+            Assert.That(root.y, Is.LessThan(0.5f), "the lip roots below the crest");
+            Assert.That(root.y, Is.GreaterThan(0f), "…but above the trough");
+            Assert.That(root.z, Is.LessThan(0.5f), "…and behind the plateau edge");
+
+            // It jacks above the crest before it throws: the tube stands two
+            // radii tall off the trough.
+            var apex = float.NegativeInfinity;
             var lipEnd = vertices[rows - 1];
-            Assert.That(lipEnd.z, Is.GreaterThan(0.6f), "the lip must land forward of the crest");
-            Assert.That(lipEnd.y, Is.LessThan(vertices[0].y - 0.8f), "the lip must plunge below the crest");
-            // The throw carries roughly ellipse-aspect further forward than a
-            // circle would: the tube opening is wider than it is tall.
-            var maxForward = 0f;
+            var maxForward = float.NegativeInfinity;
             for (var row = 0; row < rows; row++)
             {
-                maxForward = Mathf.Max(maxForward, vertices[row].z - 0.5f);
+                apex = Mathf.Max(apex, vertices[row].y);
+                maxForward = Mathf.Max(maxForward, vertices[row].z);
             }
 
-            Assert.That(maxForward, Is.GreaterThan(0.5f * BarrelLipBuilder.ForwardAspect * 0.9f),
-                "the lip must throw forward, not dive down the face");
+            Assert.That(apex, Is.EqualTo(1f).Within(0.05f), "tube top = trough + 2 radii");
+            // Then it lands forward of the crest, a hand above the trough —
+            // that pocket is the barrel.
+            var a = BarrelLipBuilder.HorizontalRadius(columns[2]);
+            Assert.That(lipEnd.z, Is.GreaterThan(0.5f + a), "the lip must land forward of the crest");
+            Assert.That(lipEnd.y, Is.InRange(0f, 0.15f), "the lip must plunge to the trough");
+            Assert.That(maxForward, Is.GreaterThan(lipEnd.z), "the throw reaches past the plunge point");
+        }
+
+        [Test]
+        public void HalfCurlStopsShortOfThePlunge()
+        {
+            var columns = new LipColumn[Grid.Width];
+            for (var x = 2; x <= 5; x++)
+            {
+                columns[x] = FullCurlColumn(crestZ: 0.5f, radius: 0.5f);
+                columns[x].Curl = 0.4f;
+            }
+
+            var (vertices, _, _, _) = Build(columns);
+            var rows = BarrelLipBuilder.ProfileSteps + 1;
+            var lipEnd = vertices[rows - 1];
+            // 40% of the sweep from 200° is 96°: still near the top of the tube.
+            Assert.That(lipEnd.y, Is.GreaterThan(0.8f), "a forming lip is still up at the crest");
         }
 
         [Test]
@@ -142,6 +260,8 @@ namespace GnarShredder.WaveLab.Tests
                 Eta = 0.5f,
                 Radius = radius,
                 Curl = 1f,
+                FaceLength = 3f,
+                TroughEta = 0f,
                 Direction = Vector2.up
             };
         }

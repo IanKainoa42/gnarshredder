@@ -9,7 +9,7 @@ namespace GnarShredder.WaveLab.Tests
 {
     /// <summary>
     /// Not part of the regression suite ([Explicit]): loads the Wave Lab scene
-    /// on the Right Point preset and saves frames of the breaking wave from
+    /// on the Reef preset and saves frames of the breaking wave from
     /// down-the-line and front-on angles to TestResults/BarrelFrames, so the
     /// overturning lip can be reviewed by a human.
     /// </summary>
@@ -23,7 +23,7 @@ namespace GnarShredder.WaveLab.Tests
             yield return SceneManager.LoadSceneAsync("WaveLab");
             var root = Object.FindFirstObjectByType<WaveLabController>();
             Assert.That(root, Is.Not.Null);
-            root.SetPreset(BathymetryPresetKind.RightPoint);
+            root.SetPreset(BathymetryPresetKind.Reef);
             // Big, short-period swell: a 9 s wave is a 45 m-long, gently sloped
             // mound that never photographs as "breaking" no matter the camera.
             root.SetSwellHeight(2.2f);
@@ -41,6 +41,8 @@ namespace GnarShredder.WaveLab.Tests
             var texture = new Texture2D(1280, 720, TextureFormat.RGB24, false);
             var captured = 0;
             var maxVerticesSeen = 0;
+            var maxCurlSeen = 0f;
+            var maxRadiusSeen = 0f;
             for (var frame = 0; frame < 60000 && captured < 9; frame++)
             {
                 yield return null;
@@ -51,13 +53,23 @@ namespace GnarShredder.WaveLab.Tests
                 }
 
                 maxVerticesSeen = Mathf.Max(maxVerticesSeen, lip.VertexCount);
+                maxCurlSeen = Mathf.Max(maxCurlSeen, lip.StrongestLipCurl);
+                maxRadiusSeen = Mathf.Max(maxRadiusSeen, lip.StrongestLipRadius);
+                if (frame % 400 == 0)
+                {
+                    // Progress trace so a run that never captures is diagnosable.
+                    Debug.Log($"BarrelCapture probe frame={frame} tick={root.Solver.Tick} vertices={lip.VertexCount} " +
+                              $"curl={lip.StrongestLipCurl:F2} radius={lip.StrongestLipRadius:F2} " +
+                              $"y={lip.StrongestLipPosition.y:F2} maxCurl={maxCurlSeen:F2} maxRadius={maxRadiusSeen:F2}");
+                }
+
                 if (lip.VertexCount < (BarrelLipBuilder.ProfileSteps + 1) * BarrelLipBuilder.MinStripColumns ||
-                    lip.StrongestLipCurl < 0.8f || lip.StrongestLipRadius < 0.55f ||
+                    lip.StrongestLipCurl < 0.6f || lip.StrongestLipRadius < 0.45f ||
                     lip.StrongestLipPosition.y < 0.35f)
                 {
-                    // Only the jacking moment: a well-developed curl (radius
-                    // 0.55 = 1.1 m face) on a standing crest. Long-lived
-                    // collapsing bands photograph as ribbons, not barrels.
+                    // Only the throwing moment: a well-developed curl (radius
+                    // 0.45 = 0.75 m face at 0.6 radius/face) on a standing
+                    // crest. Long-lived collapsing bands photograph as ribbons.
                     continue;
                 }
 
@@ -67,11 +79,19 @@ namespace GnarShredder.WaveLab.Tests
                 var forward = new Vector3(lip.StrongestLipDirection.x, 0f, lip.StrongestLipDirection.y);
                 var radius = lip.StrongestLipRadius;
                 var side = Vector3.Cross(Vector3.up, forward).normalized;
+                // Shoot from the shoulder, not the whitewater: flip `side` to
+                // whichever flank is still unbroken water six metres out.
+                if (root.Query != null &&
+                    root.Query.TrySample(new Vector2(target.x + side.x * 6f, target.z + side.z * 6f), out var flank) &&
+                    flank.BreakerPhase != BreakerPhase.None)
+                {
+                    side = -side;
+                }
                 if (captured % 3 == 0)
                 {
                     // Down-the-line: off the shoulder, above the crest, looking
                     // along it into the pitching lip.
-                    camera.transform.position = target + new Vector3(10f, radius * 1.2f + 0.8f, 0f) + forward * radius;
+                    camera.transform.position = target + side * 10f + Vector3.up * (radius * 1.2f + 0.8f) + forward * radius;
                     camera.transform.LookAt(target + forward * (radius * 0.5f));
                 }
                 else if (captured % 3 == 1)
@@ -100,7 +120,7 @@ namespace GnarShredder.WaveLab.Tests
                 // whole wave (not just the lip) is in frame.
                 var closePosition = camera.transform.position;
                 var closeRotation = camera.transform.rotation;
-                camera.transform.position = target + new Vector3(14f, 6f, 0f) - forward * 10f;
+                camera.transform.position = target + side * 14f + Vector3.up * 6f - forward * 10f;
                 camera.transform.LookAt(target);
                 Snap(camera, renderTexture, texture, Path.Combine(directory, $"barrel{captured:00}_wide.png"));
                 camera.transform.SetPositionAndRotation(closePosition, closeRotation);

@@ -11,7 +11,7 @@ namespace GnarShredder.WaveLab
     {
         public static SurfboardBody Build(Transform parent, WaterQueryService query, BathymetryPresetKind preset, WaveGridDescriptor grid)
         {
-            var faceSign = preset == BathymetryPresetKind.RightPoint ? 1f
+            var faceSign = preset == BathymetryPresetKind.RightPoint || preset == BathymetryPresetKind.Reef ? 1f
                 : preset == BathymetryPresetKind.LeftPoint ? -1f
                 : 0f;
             // Point breaks peel from the shallow side toward faceSign, so start up-current of the peel.

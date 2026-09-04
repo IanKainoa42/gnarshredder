@@ -49,6 +49,9 @@ namespace GnarShredder.WaveLab
 
         public IReadOnlyList<float> Rollers => _rollers;
 
+        /// <summary>Still-water depth per cell, tide included.</summary>
+        public IReadOnlyList<float> Bathymetry => _bathymetry;
+
         /// <param name="simTime">Simulation time of this field, used to derive the surface's
         /// vertical velocity between consecutive stores. NaN disables the derivative.</param>
         public void Store(Vector4[] hydrodynamics, float[] bathymetry, Vector4[] breakers, float[] rollers, float simTime = float.NaN)

@@ -20,9 +20,10 @@ namespace GnarShredder.WaveLab
         [SerializeField] private float fixedDeltaTime = 1f / 60f;
 
         [Header("Wave controls")]
-        // Right Point is the boot preset: it peels — the rideable wave is the
-        // whole point, and Beach Break mostly closes out.
-        [SerializeField] private BathymetryPresetKind preset = BathymetryPresetKind.RightPoint;
+        // Reef is the boot preset: it peels like the point, and its ledge puts
+        // the break in the plunging Iribarren band so the lip actually throws.
+        // The 1:10 point beach sits on the spilling boundary and crumbles.
+        [SerializeField] private BathymetryPresetKind preset = BathymetryPresetKind.Reef;
         // Default swell sized so the break actually pitches: a 9 s swell in this
         // pool is a 45 m-long mound that never steepens; 2.2 m at 6.5 s shoals
         // into a genuinely steep front that throws a lip.
@@ -167,7 +168,7 @@ namespace GnarShredder.WaveLab
             }
 
             var viewCamera = CameraRig == null ? null : CameraRig.Camera;
-            _renderer?.Render(_solver.Snapshot, viewCamera);
+            _renderer?.Render(_solver.Snapshot, viewCamera, _barrelRenderer?.FaceColumns);
             // Mesh view: crest droplets deliberately not drawn — the sheets still
             // step (their state couples back into the bore) but nothing may
             // obscure the wave geometry itself.
