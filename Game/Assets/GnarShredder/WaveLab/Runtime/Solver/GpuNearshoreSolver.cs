@@ -334,16 +334,17 @@ namespace GnarShredder.WaveLab
             // converge here: alpha/dx^2 is O(100) on the production grid.
             var current = _state.AccelerationB;
             var scratch = _state.AccelerationA;
-            SolveDispersionLines(_state.AccelerationRhs, null, scratch, current);
+            SolveDispersionLines(stageInput, _state.AccelerationRhs, null, scratch, current);
             for (var correction = 0; correction < DispersionCorrections; correction++)
             {
                 _compute.SetTexture(_dispersionResidualKernel, "_Bathymetry", _state.Bathymetry);
                 _compute.SetTexture(_dispersionResidualKernel, "_BreakerState", _state.BreakerState);
+                _compute.SetTexture(_dispersionResidualKernel, "_StateRead", stageInput);
                 _compute.SetTexture(_dispersionResidualKernel, "_AccelerationRhs", _state.AccelerationRhs);
                 _compute.SetTexture(_dispersionResidualKernel, "_AccelerationBase", current);
                 _compute.SetTexture(_dispersionResidualKernel, "_AccelerationWrite", scratch);
                 DispatchGrid(_dispersionResidualKernel, _grid.Width, _grid.Height);
-                SolveDispersionLines(scratch, current, scratch, scratch);
+                SolveDispersionLines(stageInput, scratch, current, scratch, scratch);
                 (current, scratch) = (scratch, current);
             }
 
@@ -361,16 +362,17 @@ namespace GnarShredder.WaveLab
         /// Intermediate may alias source or destination: each sweep is its own
         /// dispatch and only ever reads textures written by an earlier one.
         /// </summary>
-        private void SolveDispersionLines(RenderTexture source, RenderTexture baseField, RenderTexture intermediate, RenderTexture destination)
+        private void SolveDispersionLines(RenderTexture state, RenderTexture source, RenderTexture baseField, RenderTexture intermediate, RenderTexture destination)
         {
-            DispatchSweep(_dispersionForwardZKernel, source, null, null, _grid.Width);
-            DispatchSweep(_dispersionBackwardZKernel, null, null, intermediate, _grid.Width);
-            DispatchSweep(_dispersionForwardXKernel, intermediate, null, null, _grid.Height);
-            DispatchSweep(_dispersionBackwardXKernel, null, baseField, destination, _grid.Height);
+            DispatchSweep(_dispersionForwardZKernel, state, source, null, null, _grid.Width);
+            DispatchSweep(_dispersionBackwardZKernel, state, null, null, intermediate, _grid.Width);
+            DispatchSweep(_dispersionForwardXKernel, state, intermediate, null, null, _grid.Height);
+            DispatchSweep(_dispersionBackwardXKernel, state, null, baseField, destination, _grid.Height);
         }
 
-        private void DispatchSweep(int kernel, RenderTexture read, RenderTexture baseField, RenderTexture write, int lineCount)
+        private void DispatchSweep(int kernel, RenderTexture state, RenderTexture read, RenderTexture baseField, RenderTexture write, int lineCount)
         {
+            _compute.SetTexture(kernel, "_StateRead", state);
             _compute.SetTexture(kernel, "_Bathymetry", _state.Bathymetry);
             _compute.SetTexture(kernel, "_BreakerState", _state.BreakerState);
             _compute.SetTexture(kernel, "_AccelerationSweep", _state.AccelerationSweep);
