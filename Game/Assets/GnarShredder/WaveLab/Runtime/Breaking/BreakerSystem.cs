@@ -81,7 +81,6 @@ namespace GnarShredder.WaveLab
             Dispatch(_detectKernel);
 
             _compute.SetTexture(_dilateKernel, "_CandidateRead", _state.BreakerCandidateA);
-            _compute.SetTexture(_dilateKernel, "_BreakerStateRead", _state.BreakerState);
             _compute.SetTexture(_dilateKernel, "_CandidateWrite", _state.BreakerCandidateB);
             Dispatch(_dilateKernel);
 
@@ -134,7 +133,11 @@ namespace GnarShredder.WaveLab
                         continue;
                     }
 
-                    for (var offsetZ = -1; offsetZ <= 1 && !result[z * width + x]; offsetZ++)
+                    // Gap fill only — mirrors the Dilate kernel in Breaker.compute:
+                    // a non-candidate joins the front when flanked by at least two
+                    // detected candidates, so lone candidates never grow outward.
+                    var candidateNeighbors = 0;
+                    for (var offsetZ = -1; offsetZ <= 1; offsetZ++)
                     {
                         for (var offsetX = -1; offsetX <= 1; offsetX++)
                         {
@@ -149,11 +152,12 @@ namespace GnarShredder.WaveLab
                                 (uint)neighborZ < (uint)height &&
                                 candidates[neighborZ * width + neighborX])
                             {
-                                result[z * width + x] = true;
-                                break;
+                                candidateNeighbors++;
                             }
                         }
                     }
+
+                    result[z * width + x] = candidateNeighbors >= 2;
                 }
             }
 

@@ -31,3 +31,14 @@ Builds/
 
 # macOS
 .DS_Store
+
+# Unity artifacts from running the editor against the repo root instead of Game/
+/Library/
+/Logs/
+/Packages/
+/ProjectSettings/
+/UserSettings/
+Game/mono_crash.*.json
+
+# Agent workspace
+.learnings/

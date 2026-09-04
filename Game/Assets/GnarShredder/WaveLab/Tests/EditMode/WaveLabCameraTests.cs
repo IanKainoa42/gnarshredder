@@ -1,0 +1,430 @@
+using NUnit.Framework;
+using UnityEngine;
+
+namespace GnarShredder.WaveLab.Tests
+{
+    public sealed class WaveLabCameraTests
+    {
+        [Test]
+        public void SeawardLookIsUntouched()
+        {
+            var direction = new Vector3(0.3f, -0.2f, -1f);
+            Assert.That(WaveLabCamera.ClampFacingTheWave(direction), Is.EqualTo(direction));
+        }
+
+        [Test]
+        public void ShorewardLookIsClampedBackTowardTheWave()
+        {
+            var clamped = WaveLabCamera.ClampFacingTheWave(new Vector3(0f, -0.2f, 1f));
+            Assert.That(clamped.z, Is.LessThan(0f), "the camera must never face the shore");
+            Assert.That(clamped.y, Is.EqualTo(-0.2f).Within(1e-4f), "pitch is preserved");
+        }
+
+        [Test]
+        public void PortraitOnAPhoneWidensWellPastTheDefaultLens()
+        {
+            // iPhone portrait. Unity's field of view is vertical, so the stock
+            // 60° leaves barely 30° of horizontal — the wave arrives from
+            // off-frame before you can see it coming.
+            const float aspect = 1179f / 2556f;
+            var stock = WaveLabCamera.VerticalFovFor(WaveLabCamera.BaseVerticalFov, 1f / aspect);
+            var framed = WaveLabCamera.FramingFov(WaveLabCamera.MobileVerticalFov, aspect);
+            var horizontal = WaveLabCamera.VerticalFovFor(framed, 1f / aspect);
+
+            Assert.That(stock, Is.LessThan(35f), "this is the framing being fixed");
+            Assert.That(horizontal, Is.GreaterThan(stock * 1.5f));
+            Assert.That(framed, Is.LessThanOrEqualTo(WaveLabCamera.MaximumVerticalFov + 1e-3f),
+                "widening stops before the frame edge distorts the wave face");
+        }
+
+        [Test]
+        public void LandscapeIsAlreadyWideEnoughToLeaveAlone()
+        {
+            const float aspect = 2556f / 1179f;
+            var framed = WaveLabCamera.FramingFov(WaveLabCamera.MobileVerticalFov, aspect);
+
+            Assert.That(framed, Is.EqualTo(WaveLabCamera.MobileVerticalFov).Within(1e-3f),
+                "a wide aspect already clears the horizontal minimum on its own");
+        }
+
+        [Test]
+        public void HorizontalFovIsTheAspectInverseOfVertical()
+        {
+            var vertical = WaveLabCamera.VerticalFovFor(90f, 1.5f);
+            var round = WaveLabCamera.VerticalFovFor(vertical, 1f / 1.5f);
+
+            Assert.That(round, Is.EqualTo(90f).Within(1e-3f));
+        }
+
+        [Test]
+        public void ADegenerateAspectDoesNotProduceANonsenseLens()
+        {
+            Assert.That(WaveLabCamera.VerticalFovFor(80f, 0f), Is.EqualTo(80f));
+            Assert.That(WaveLabCamera.FramingFov(70f, 0f), Is.InRange(70f, 95f));
+        }
+
+        [Test]
+        public void AlongShoreLookKeepsTrackingWithinTheLimit()
+        {
+            var clamped = WaveLabCamera.ClampFacingTheWave(new Vector3(1f, 0f, 0f)).normalized;
+            var yaw = Vector3.SignedAngle(Vector3.back, clamped, Vector3.up);
+            Assert.That(Mathf.Abs(yaw), Is.LessThanOrEqualTo(75.01f));
+            Assert.That(clamped.x, Is.GreaterThan(0.5f), "still leans toward the target side");
+        }
+
+        [Test]
+        public void ViewButtonReachesEveryView()
+        {
+            // The View button is the only way to change shot, so any mode it
+            // cannot walk to is dead code the player will never see. Chase
+            // shipped that way: implemented, named, and unreachable.
+            var modes = (WaveLabCamera.ViewMode[])System.Enum.GetValues(typeof(WaveLabCamera.ViewMode));
+            var seen = new System.Collections.Generic.HashSet<WaveLabCamera.ViewMode>();
+            var mode = WaveLabCamera.ViewMode.FollowCrest;
+            for (var i = 0; i < modes.Length + 1; i++)
+            {
+                seen.Add(mode);
+                mode = WaveLabHUD.NextView(mode);
+            }
+
+            CollectionAssert.AreEquivalent(modes, seen,
+                "every ViewMode must be reachable by pressing View repeatedly");
+        }
+
+        [Test]
+        public void ViewCycleReturnsToWhereItStarted()
+        {
+            var modes = (WaveLabCamera.ViewMode[])System.Enum.GetValues(typeof(WaveLabCamera.ViewMode));
+            var mode = WaveLabCamera.ViewMode.FollowCrest;
+            for (var i = 0; i < modes.Length; i++)
+            {
+                mode = WaveLabHUD.NextView(mode);
+            }
+
+            Assert.That(mode, Is.EqualTo(WaveLabCamera.ViewMode.FollowCrest),
+                "the cycle must be a single loop, not a chain with a dead end");
+        }
+
+        [Test]
+        public void EveryViewHasItsOwnName()
+        {
+            var modes = (WaveLabCamera.ViewMode[])System.Enum.GetValues(typeof(WaveLabCamera.ViewMode));
+            var names = new System.Collections.Generic.HashSet<string>();
+            foreach (var mode in modes)
+            {
+                var name = Localization.GetViewName(mode);
+                Assert.That(name, Is.Not.Null.And.Not.Empty, mode.ToString());
+                Assert.That(names.Add(name), Is.True,
+                    $"two views share the label '{name}' — the HUD cannot tell them apart");
+            }
+        }
+
+        /// <summary>Places a rider and a camera rig in an empty scene and
+        /// settles the shot. EditMode means <c>Application.isPlaying</c> is
+        /// false, so the smoothing collapses and the camera lands on its
+        /// desired pose in one call - the geometry is exact, not converged.</summary>
+        private static (WaveLabCamera Rig, GameObject Rider) RigCamera(
+            WaveLabCamera.ViewMode view, Vector3 riderPosition, Vector3 riderForward)
+        {
+            var rider = new GameObject("Rider");
+            rider.transform.SetPositionAndRotation(
+                riderPosition, Quaternion.LookRotation(riderForward, Vector3.up));
+
+            var host = new GameObject("Camera");
+            host.AddComponent<Camera>();
+            var rig = host.AddComponent<WaveLabCamera>();
+            rig.Awake();
+            rig.SetFollowTarget(rider.transform);
+            rig.SetView(view);
+            return (rig, rider);
+        }
+
+        private static void Cleanup((WaveLabCamera Rig, GameObject Rider) rig)
+        {
+            Object.DestroyImmediate(rig.Rig.gameObject);
+            Object.DestroyImmediate(rig.Rider);
+        }
+
+        // The one geometric fact the rider views exist for. A sign flip here
+        // still compiles, still passes every enum test, and silently puts the
+        // camera out in front of the rider looking back at them - which is the
+        // exact shot the "follow behind the surfer" work was replacing.
+        [TestCase(WaveLabCamera.ViewMode.Behind)]
+        [TestCase(WaveLabCamera.ViewMode.Wide)]
+        [TestCase(WaveLabCamera.ViewMode.Shoulder)]
+        public void RiderViewsSitBehindTheRider(WaveLabCamera.ViewMode view)
+        {
+            var rider = new Vector3(3f, 0.5f, 24f);
+            var rig = RigCamera(view, rider, Vector3.forward);
+            var camera = rig.Rig.transform;
+            try
+            {
+                Assert.That(camera.position.z, Is.LessThan(rider.z),
+                    "the camera must be seaward of the rider, not ahead of them");
+                Assert.That(camera.position.y, Is.GreaterThan(rider.y),
+                    "the camera looks down the line from above the deck");
+                Assert.That(camera.forward.z, Is.GreaterThan(0f),
+                    "the camera must be looking shoreward, at the rider's back");
+            }
+            finally
+            {
+                Cleanup(rig);
+            }
+        }
+
+        // Wide is the one shot left that ignores the board: a fixed seaward
+        // camera far enough out to keep the whole set framed while the surfer
+        // turns inside it. Every other follow view orbits with the nose.
+        [TestCase(WaveLabCamera.ViewMode.Wide)]
+        public void WorldLockedViewsIgnoreTheBoardHeading(WaveLabCamera.ViewMode view)
+        {
+            var rider = new Vector3(0f, 0.5f, 24f);
+            var facingShore = RigCamera(view, rider, Vector3.forward);
+            var facingOut = RigCamera(view, rider, Vector3.back);
+            var shorePosition = facingShore.Rig.transform.position;
+            var outPosition = facingOut.Rig.transform.position;
+            try
+            {
+                Assert.That(outPosition.x, Is.EqualTo(shorePosition.x).Within(1e-3f));
+                Assert.That(outPosition.y, Is.EqualTo(shorePosition.y).Within(1e-3f));
+                Assert.That(outPosition.z, Is.EqualTo(shorePosition.z).Within(1e-3f),
+                    "turning the board around moved the camera");
+            }
+            finally
+            {
+                Cleanup(facingShore);
+                Cleanup(facingOut);
+            }
+        }
+
+        // The orbiting shots must do the opposite: turn the board around and
+        // the camera swings to the new tail rather than staying put.
+        [TestCase(WaveLabCamera.ViewMode.Shoulder)]
+        [TestCase(WaveLabCamera.ViewMode.Behind)]
+        [TestCase(WaveLabCamera.ViewMode.Chase)]
+        [TestCase(WaveLabCamera.ViewMode.FollowCrest)]
+        public void OverShoulderTracksTheBoardHeading(WaveLabCamera.ViewMode view)
+        {
+            var rider = new Vector3(0f, 0.5f, 24f);
+            var facingShore = RigCamera(view, rider, Vector3.forward);
+            var facingOut = RigCamera(view, rider, Vector3.back);
+            var shoreZ = facingShore.Rig.transform.position.z;
+            var outZ = facingOut.Rig.transform.position.z;
+            try
+            {
+                Assert.That(outZ, Is.GreaterThan(rider.z),
+                    "paddling out should put the over-shoulder camera on the shore side");
+                Assert.That(shoreZ, Is.LessThan(rider.z));
+            }
+            finally
+            {
+                Cleanup(facingShore);
+                Cleanup(facingOut);
+            }
+        }
+
+        /// <summary>A crest this tall, a Gaussian bump centred this far
+        /// seaward of the rider. Flat water everywhere else.</summary>
+        private static System.Func<Vector2, float> Crest(float height, float seawardOf, float riderZ)
+        {
+            var centre = riderZ - seawardOf;
+            return p =>
+            {
+                var d = (p.y - centre) / 3f;
+                return height * Mathf.Exp(-d * d);
+            };
+        }
+
+        // "The camera should rise as the wave gets closer so you can tell when
+        // a wave is coming." A set at the edge of the watch range counts for
+        // nothing; the same set a few board-lengths behind lifts the shot in
+        // full. The wave that has already passed - shoreward, +Z - counts for
+        // nothing either: the rider is on its back, not in front of it.
+        [Test]
+        public void ApproachingWaveLiftGrowsAsTheSetGetsCloser()
+        {
+            var rider = new Vector3(0f, 0.3f, 10f);
+            var far = WaveLabCamera.ApproachingWaveLift(Crest(2f, 27f, rider.z), rider);
+            var mid = WaveLabCamera.ApproachingWaveLift(Crest(2f, 15f, rider.z), rider);
+            var near = WaveLabCamera.ApproachingWaveLift(Crest(2f, 5f, rider.z), rider);
+            var passed = WaveLabCamera.ApproachingWaveLift(Crest(2f, -8f, rider.z), rider);
+
+            Assert.That(WaveLabCamera.ApproachingWaveLift(null, rider), Is.EqualTo(0f));
+            Assert.That(WaveLabCamera.ApproachingWaveLift(_ => 0.4f, rider), Is.EqualTo(0f), "flat water");
+            Assert.That(far, Is.LessThan(0.4f), "a set 27 m out has barely started to lift");
+            Assert.That(mid, Is.GreaterThan(far));
+            Assert.That(near, Is.GreaterThan(mid));
+            Assert.That(near, Is.GreaterThan(1.4f), "a 2 m crest 5 m behind lifts most of its height");
+            Assert.That(passed, Is.EqualTo(0f), "a wave that already passed under the rider");
+        }
+
+        // Once the set is right behind the rider the eye is above it and the
+        // aim has swung back down onto the surfer, so the wave never hides
+        // them when they stand: the rider stays framed, not under the pads.
+        [Test]
+        [TestCase(WaveLabCamera.ViewMode.Chase)]
+        [TestCase(WaveLabCamera.ViewMode.Behind)]
+        [TestCase(WaveLabCamera.ViewMode.Shoulder)]
+        public void RiderViewsRiseAndTiltDownAsASetApproaches(WaveLabCamera.ViewMode view)
+        {
+            var riderPosition = new Vector3(0f, 0.5f, 10f);
+            var rig = RigCamera(view, riderPosition, Vector3.forward);
+            try
+            {
+                rig.Rig.SetSurfaceSampler(_ => 0f);
+                rig.Rig.SetView(view);
+                var flatEye = rig.Rig.transform.position;
+                var flatPitch = rig.Rig.transform.forward.y;
+
+                rig.Rig.SetSurfaceSampler(Crest(2f, 5f, riderPosition.z));
+                rig.Rig.SetView(view);
+                var setEye = rig.Rig.transform.position;
+                var setPitch = rig.Rig.transform.forward.y;
+
+                Assert.That(setEye.y, Is.GreaterThan(flatEye.y + 1f), "the shot rises ahead of the set");
+                Assert.That(setPitch, Is.LessThan(flatPitch), "and tilts down onto the rider");
+
+                var camera = rig.Rig.GetComponent<Camera>();
+                var chest = camera.WorldToViewportPoint(riderPosition + Vector3.up * 0.6f);
+                Assert.That(chest.z, Is.GreaterThan(0f), "rider in front of the camera");
+                Assert.That(chest.x, Is.InRange(0.2f, 0.8f));
+                Assert.That(chest.y, Is.InRange(0.25f, 0.75f), "rider stays framed while the set lifts the shot");
+            }
+            finally
+            {
+                Cleanup(rig);
+            }
+        }
+
+        /// <summary>The opening frame is the whole report: a Mac player that
+        /// loses focus stops updating (runInBackground), so whatever the very
+        /// first frames showed is what stays on screen. If the camera is still
+        /// flying in from its parked seaward pose, that frozen frame is empty
+        /// ocean - which is exactly how "there's no surfer" gets reported.
+        /// </summary>
+        [Test]
+        public void FollowTargetIsInFrameImmediately()
+        {
+            var rider = new GameObject("Rider");
+            rider.transform.position = new Vector3(-12f, 0.1f, 15.6f);
+
+            var host = new GameObject("Camera");
+            var camera = host.AddComponent<Camera>();
+            camera.fieldOfView = 52f;
+            camera.aspect = 2.44f;
+            var rig = host.AddComponent<WaveLabCamera>();
+            rig.Awake();
+            rig.SetView(WaveLabCamera.ViewMode.FollowCrest);
+
+            // The parked pose Awake() lands on with nobody to follow.
+            host.transform.position = new Vector3(0f, 3.2f, -24f);
+
+            rig.SetFollowTarget(rider.transform);
+
+            // Inside the frustum is not the bar: the parked pose is 41 m out,
+            // which keeps the rider technically on screen as a handful of
+            // pixels. The chase shot sits ~7 m back, so anything past 12 m
+            // means the camera is still flying in.
+            var viewport = camera.WorldToViewportPoint(rider.transform.position);
+            Assert.That(viewport.z, Is.GreaterThan(0f), "rider is behind the camera");
+            Assert.That(viewport.x, Is.InRange(0.25f, 0.75f), "rider is not centred");
+            Assert.That(viewport.y, Is.InRange(0.1f, 0.9f), "rider is off frame vertically");
+            Assert.That(
+                Vector3.Distance(camera.transform.position, rider.transform.position),
+                Is.LessThan(12f), "camera has not closed on the rider");
+
+            Object.DestroyImmediate(host);
+            Object.DestroyImmediate(rider);
+        }
+
+        /// <summary>A wave pool that stops solving the moment another window
+        /// takes focus reads as a broken build: the surfer is frozen wherever
+        /// the last frame left them, and clicking back in snaps time forward.
+        /// </summary>
+        [Test]
+        public void ThePlayerKeepsRunningWithoutFocus()
+        {
+            Assert.That(UnityEditor.PlayerSettings.runInBackground, Is.True);
+        }
+
+        /// <summary>The follow camera is a driving-game chase cam: wherever the
+        /// nose points is what you see, and the camera is always the same
+        /// distance behind it. Parking the shot on the shore side instead kept
+        /// the wave in frame but meant a turn spun the surfer inside a static
+        /// shot rather than the world turning under them.</summary>
+        [Test]
+        public void TheCameraClimbsOverAWaveStandingBetweenItAndTheRider()
+        {
+            // A wall of water sits behind the rider, exactly where a chase
+            // camera wants to be. The shot has to clear it or the surfer is
+            // hidden behind the face — the "surfer disappears" report.
+            var rider = new GameObject("Rider");
+            rider.transform.SetPositionAndRotation(
+                new Vector3(0f, 0.1f, 20f), Quaternion.LookRotation(Vector3.forward, Vector3.up));
+            var host = new GameObject("Camera");
+            var camera = host.AddComponent<Camera>();
+            var rig = host.AddComponent<WaveLabCamera>();
+            rig.Awake();
+            rig.SetSurfaceSampler(position => position.y < 19f ? 2.5f : 0f);
+            rig.SetView(WaveLabCamera.ViewMode.FollowCrest);
+            rig.SetFollowTarget(rider.transform);
+
+            var eye = camera.transform.position;
+            var chest = rider.transform.position + Vector3.up * 0.6f;
+            var worstClearance = float.PositiveInfinity;
+            for (var step = 0; step <= 12; step++)
+            {
+                var point = Vector3.Lerp(eye, chest, step / 12f);
+                var surface = point.z < 19f ? 2.5f : 0f;
+                worstClearance = Mathf.Min(worstClearance, point.y - surface);
+            }
+
+            Assert.That(worstClearance, Is.GreaterThanOrEqualTo(0f),
+                "the wave face still stands between the camera and the rider");
+            Assert.That(eye.y, Is.LessThan(20f), "the camera flew to orbit instead of clearing the face");
+
+            var look = camera.transform.forward;
+            Assert.That(Vector3.Dot(new Vector3(look.x, 0f, look.z).normalized, Vector3.forward),
+                Is.GreaterThan(0.5f), "the camera stopped facing where the board is facing");
+            Object.DestroyImmediate(host);
+            Object.DestroyImmediate(rider);
+        }
+
+        [TestCase(1f, 0f)]
+        [TestCase(-1f, 0f)]
+        [TestCase(0f, 1f)]
+        [TestCase(0.7f, -0.7f)]
+        public void TheFollowCameraOrbitsBehindTheBoardNose(float headingX, float headingZ)
+        {
+            var heading = new Vector3(headingX, 0f, headingZ).normalized;
+
+            var rider = new GameObject("Rider");
+            rider.transform.SetPositionAndRotation(
+                new Vector3(-4f, 0.2f, 20f), Quaternion.LookRotation(heading, Vector3.up));
+
+            var host = new GameObject("Camera");
+            var camera = host.AddComponent<Camera>();
+            var rig = host.AddComponent<WaveLabCamera>();
+            rig.Awake();
+            rig.SetView(WaveLabCamera.ViewMode.FollowCrest);
+
+            rig.SetFollowTarget(rider.transform);
+
+            var offset = camera.transform.position - rider.transform.position;
+            var flatOffset = new Vector3(offset.x, 0f, offset.z);
+            Assert.That(
+                Vector3.Dot(flatOffset.normalized, heading), Is.LessThan(-0.95f),
+                "camera is not directly behind the nose");
+            Assert.That(flatOffset.magnitude, Is.InRange(4f, 10f), "camera is not a chase distance back");
+            Assert.That(offset.y, Is.GreaterThan(1f), "camera is not above the deck");
+
+            var look = camera.transform.forward;
+            var flatLook = new Vector3(look.x, 0f, look.z).normalized;
+            Assert.That(Vector3.Dot(flatLook, heading), Is.GreaterThan(0.95f),
+                "camera is not facing where the board is facing");
+
+            Object.DestroyImmediate(host);
+            Object.DestroyImmediate(rider);
+        }
+    }
+}

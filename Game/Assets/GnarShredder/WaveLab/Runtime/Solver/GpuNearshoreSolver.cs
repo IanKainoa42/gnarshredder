@@ -16,7 +16,7 @@ namespace GnarShredder.WaveLab
         private readonly GpuWaveState _state;
         private readonly GraphicsBuffer _boundaryBuffer;
         private readonly BreakerSystem _breakerSystem;
-        private readonly Vector2[] _boundarySamples;
+        private readonly Vector4[] _boundarySamples;
         private readonly float[] _initialDepths;
         private readonly uint[] _faultReadback = new uint[4];
         private readonly float _publicDeltaTime;
@@ -27,8 +27,15 @@ namespace GnarShredder.WaveLab
         private readonly int _fluxXKernel;
         private readonly int _fluxZKernel;
         private readonly int _updateKernel;
+        private readonly int _averageStagesKernel;
+        private const int DispersionCorrections = 1;
+        private const int LineThreads = 64;
         private readonly int _dispersionInitializeKernel;
-        private readonly int _dispersionJacobiKernel;
+        private readonly int _dispersionForwardZKernel;
+        private readonly int _dispersionBackwardZKernel;
+        private readonly int _dispersionForwardXKernel;
+        private readonly int _dispersionBackwardXKernel;
+        private readonly int _dispersionResidualKernel;
         private readonly int _applyDispersionKernel;
         private readonly int _spongeKernel;
         private readonly int _faultReduceKernel;
@@ -80,9 +87,9 @@ namespace GnarShredder.WaveLab
             }
 
             _state = new GpuWaveState(grid);
-            _boundaryBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, grid.Width, sizeof(float) * 2);
+            _boundaryBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, grid.Width, sizeof(float) * 4);
             _boundaryBuffer.name = "Wave Boundary Samples";
-            _boundarySamples = new Vector2[grid.Width];
+            _boundarySamples = new Vector4[grid.Width];
             if (breakerShader != null)
             {
                 _breakerSystem = new BreakerSystem(grid, _state, breakerShader, breakerParameters);
@@ -93,8 +100,13 @@ namespace GnarShredder.WaveLab
             _fluxXKernel = _compute.FindKernel("FluxX");
             _fluxZKernel = _compute.FindKernel("FluxZ");
             _updateKernel = _compute.FindKernel("Update");
+            _averageStagesKernel = _compute.FindKernel("AverageStages");
             _dispersionInitializeKernel = _compute.FindKernel("DispersionInitialize");
-            _dispersionJacobiKernel = _compute.FindKernel("DispersionJacobi");
+            _dispersionForwardZKernel = _compute.FindKernel("DispersionForwardZ");
+            _dispersionBackwardZKernel = _compute.FindKernel("DispersionBackwardZ");
+            _dispersionForwardXKernel = _compute.FindKernel("DispersionForwardX");
+            _dispersionBackwardXKernel = _compute.FindKernel("DispersionBackwardX");
+            _dispersionResidualKernel = _compute.FindKernel("DispersionResidual");
             _applyDispersionKernel = _compute.FindKernel("ApplyDispersion");
             _spongeKernel = _compute.FindKernel("Sponge");
             _faultReduceKernel = _compute.FindKernel("FaultReduce");
@@ -165,13 +177,16 @@ namespace GnarShredder.WaveLab
             var substepDeltaTime = _publicDeltaTime / LastSubstepCount;
             for (var substep = 0; substep < LastSubstepCount; substep++)
             {
+                // Heun (SSP-RK2): two forward-Euler stages of the whole
+                // substep operator, averaged. Second-order fluxes need it;
+                // forward Euler on them is unconditionally unstable.
                 var simulationTime = Tick * (double)_publicDeltaTime + substep * (double)substepDeltaTime;
-                DispatchBoundary(simulationTime);
-                DispatchFluxes();
-                DispatchUpdate(substepDeltaTime);
+                DispatchBoundary(_state.Current, simulationTime);
+                DispatchStage(_state.Current, _state.Next, substepDeltaTime);
+                DispatchBoundary(_state.Next, simulationTime + substepDeltaTime);
+                DispatchStage(_state.Next, _state.StateScratch, substepDeltaTime);
+                DispatchAverageStages();
                 _breakerSystem?.Step(_state.Next, substepDeltaTime);
-                DispatchDispersion(substepDeltaTime);
-                DispatchSponge(substepDeltaTime);
                 _state.Swap();
 
                 if (!ReduceFaultAndMaximumSpeed())
@@ -221,6 +236,7 @@ namespace GnarShredder.WaveLab
                 "_BoundaryTangentialScale",
                 _waveMaker == null ? 0f : Mathf.Tan(_waveMaker.DirectionDegrees * Mathf.Deg2Rad));
             _compute.SetInt("_BoundaryEnabled", _waveMaker == null ? 0 : 1);
+            _compute.SetFloat("_BoundaryDepthOverCelerity", _waveMaker == null ? 0f : _waveMaker.DepthOverPhaseSpeed);
         }
 
         private void InitializeGpuState()
@@ -244,7 +260,7 @@ namespace GnarShredder.WaveLab
             }
         }
 
-        private void DispatchBoundary(double simulationTime)
+        private void DispatchBoundary(RenderTexture state, double simulationTime)
         {
             if (_waveMaker != null)
             {
@@ -252,71 +268,123 @@ namespace GnarShredder.WaveLab
                 {
                     var alongshore = _grid.CellToWorld(x, 0).x;
                     var sample = _waveMaker.Sample(alongshore, simulationTime);
-                    _boundarySamples[x] = new Vector2(sample.SurfaceElevation, sample.NormalVelocity);
+                    _boundarySamples[x] = new Vector4(sample.SurfaceElevation, sample.NormalVelocity, sample.NormalAcceleration, 0f);
                 }
 
                 _boundaryBuffer.SetData(_boundarySamples);
             }
 
-            _compute.SetTexture(_boundaryKernel, "_StateRead", _state.Current);
+            _compute.SetTexture(_boundaryKernel, "_StateRead", state);
             _compute.SetTexture(_boundaryKernel, "_Bathymetry", _state.Bathymetry);
             _compute.SetBuffer(_boundaryKernel, "_BoundarySamples", _boundaryBuffer);
             _compute.Dispatch(_boundaryKernel, DivideRoundUp(_grid.Width, 64), 1, 1);
         }
 
-        private void DispatchFluxes()
+        private void DispatchStage(RenderTexture read, RenderTexture write, float deltaTime)
         {
-            _compute.SetTexture(_fluxXKernel, "_StateRead", _state.Current);
+            DispatchFluxes(read);
+            DispatchUpdate(read, write, deltaTime);
+            DispatchDispersion(read, write, deltaTime);
+            DispatchSponge(write, deltaTime);
+        }
+
+        private void DispatchAverageStages()
+        {
+            _compute.SetTexture(_averageStagesKernel, "_StateRead", _state.Current);
+            _compute.SetTexture(_averageStagesKernel, "_StateStage", _state.StateScratch);
+            _compute.SetTexture(_averageStagesKernel, "_StateWrite", _state.Next);
+            _compute.SetTexture(_averageStagesKernel, "_Bathymetry", _state.Bathymetry);
+            DispatchGrid(_averageStagesKernel, _grid.Width, _grid.Height);
+        }
+
+        private void DispatchFluxes(RenderTexture read)
+        {
+            _compute.SetTexture(_fluxXKernel, "_StateRead", read);
             _compute.SetTexture(_fluxXKernel, "_FluxX", _state.FluxX);
             DispatchGrid(_fluxXKernel, _grid.Width + 1, _grid.Height);
 
-            _compute.SetTexture(_fluxZKernel, "_StateRead", _state.Current);
+            _compute.SetTexture(_fluxZKernel, "_StateRead", read);
             _compute.SetTexture(_fluxZKernel, "_FluxZ", _state.FluxZ);
             DispatchGrid(_fluxZKernel, _grid.Width, _grid.Height + 1);
         }
 
-        private void DispatchUpdate(float deltaTime)
+        private void DispatchUpdate(RenderTexture read, RenderTexture write, float deltaTime)
         {
             _compute.SetFloat("_DeltaTime", deltaTime);
-            _compute.SetTexture(_updateKernel, "_StateRead", _state.Current);
-            _compute.SetTexture(_updateKernel, "_StateWrite", _state.Next);
+            _compute.SetTexture(_updateKernel, "_StateRead", read);
+            _compute.SetTexture(_updateKernel, "_StateWrite", write);
             _compute.SetTexture(_updateKernel, "_Bathymetry", _state.Bathymetry);
             _compute.SetTexture(_updateKernel, "_FluxX", _state.FluxX);
             _compute.SetTexture(_updateKernel, "_FluxZ", _state.FluxZ);
             DispatchGrid(_updateKernel, _grid.Width, _grid.Height);
         }
 
-        private void DispatchDispersion(float deltaTime)
+        private void DispatchDispersion(RenderTexture stageInput, RenderTexture write, float deltaTime)
         {
             _compute.SetFloat("_DeltaTime", deltaTime);
-            _compute.SetTexture(_dispersionInitializeKernel, "_StateWrite", _state.Next);
+            _compute.SetTexture(_dispersionInitializeKernel, "_StateRead", stageInput);
+            _compute.SetTexture(_dispersionInitializeKernel, "_StateWrite", write);
             _compute.SetTexture(_dispersionInitializeKernel, "_AccelerationRhs", _state.AccelerationRhs);
             _compute.SetTexture(_dispersionInitializeKernel, "_AccelerationRead", _state.AccelerationA);
+            _compute.SetBuffer(_dispersionInitializeKernel, "_BoundarySamples", _boundaryBuffer);
             DispatchGrid(_dispersionInitializeKernel, _grid.Width, _grid.Height);
 
-            var read = _state.AccelerationA;
-            var write = _state.AccelerationB;
-            for (var iteration = 0; iteration < 6; iteration++)
+            // Factorised solve (exact along z, then along x), then defect
+            // corrections against the full operator. Point Jacobi could not
+            // converge here: alpha/dx^2 is O(100) on the production grid.
+            var current = _state.AccelerationB;
+            var scratch = _state.AccelerationA;
+            SolveDispersionLines(_state.AccelerationRhs, null, scratch, current);
+            for (var correction = 0; correction < DispersionCorrections; correction++)
             {
-                _compute.SetTexture(_dispersionJacobiKernel, "_Bathymetry", _state.Bathymetry);
-                _compute.SetTexture(_dispersionJacobiKernel, "_BreakerState", _state.BreakerState);
-                _compute.SetTexture(_dispersionJacobiKernel, "_AccelerationRhs", _state.AccelerationRhs);
-                _compute.SetTexture(_dispersionJacobiKernel, "_AccelerationRead", read);
-                _compute.SetTexture(_dispersionJacobiKernel, "_AccelerationWrite", write);
-                DispatchGrid(_dispersionJacobiKernel, _grid.Width, _grid.Height);
-                (read, write) = (write, read);
+                _compute.SetTexture(_dispersionResidualKernel, "_Bathymetry", _state.Bathymetry);
+                _compute.SetTexture(_dispersionResidualKernel, "_BreakerState", _state.BreakerState);
+                _compute.SetTexture(_dispersionResidualKernel, "_AccelerationRhs", _state.AccelerationRhs);
+                _compute.SetTexture(_dispersionResidualKernel, "_AccelerationBase", current);
+                _compute.SetTexture(_dispersionResidualKernel, "_AccelerationWrite", scratch);
+                DispatchGrid(_dispersionResidualKernel, _grid.Width, _grid.Height);
+                SolveDispersionLines(scratch, current, scratch, scratch);
+                (current, scratch) = (scratch, current);
             }
 
-            _compute.SetTexture(_applyDispersionKernel, "_StateWrite", _state.Next);
+            var read = current;
+            _compute.SetTexture(_applyDispersionKernel, "_StateRead", stageInput);
+            _compute.SetTexture(_applyDispersionKernel, "_StateWrite", write);
             _compute.SetTexture(_applyDispersionKernel, "_AccelerationRhs", _state.AccelerationRhs);
             _compute.SetTexture(_applyDispersionKernel, "_AccelerationRead", read);
             DispatchGrid(_applyDispersionKernel, _grid.Width, _grid.Height);
         }
 
-        private void DispatchSponge(float deltaTime)
+        /// <summary>
+        /// Solves (1 - alpha d_zz)(1 - alpha d_xx) a = source line by line.
+        /// The result lands in destination, plus baseField when one is given.
+        /// Intermediate may alias source or destination: each sweep is its own
+        /// dispatch and only ever reads textures written by an earlier one.
+        /// </summary>
+        private void SolveDispersionLines(RenderTexture source, RenderTexture baseField, RenderTexture intermediate, RenderTexture destination)
+        {
+            DispatchSweep(_dispersionForwardZKernel, source, null, null, _grid.Width);
+            DispatchSweep(_dispersionBackwardZKernel, null, null, intermediate, _grid.Width);
+            DispatchSweep(_dispersionForwardXKernel, intermediate, null, null, _grid.Height);
+            DispatchSweep(_dispersionBackwardXKernel, null, baseField, destination, _grid.Height);
+        }
+
+        private void DispatchSweep(int kernel, RenderTexture read, RenderTexture baseField, RenderTexture write, int lineCount)
+        {
+            _compute.SetTexture(kernel, "_Bathymetry", _state.Bathymetry);
+            _compute.SetTexture(kernel, "_BreakerState", _state.BreakerState);
+            _compute.SetTexture(kernel, "_AccelerationSweep", _state.AccelerationSweep);
+            _compute.SetTexture(kernel, "_AccelerationRead", read != null ? read : _state.AccelerationRhs);
+            _compute.SetTexture(kernel, "_AccelerationWrite", write != null ? write : _state.AccelerationA);
+            _compute.SetTexture(kernel, "_AccelerationBase", baseField != null ? baseField : _state.AccelerationRhs);
+            _compute.SetFloat("_AccelerationBaseScale", baseField != null ? 1f : 0f);
+            _compute.Dispatch(kernel, (lineCount + LineThreads - 1) / LineThreads, 1, 1);
+        }
+
+        private void DispatchSponge(RenderTexture write, float deltaTime)
         {
             _compute.SetFloat("_DeltaTime", deltaTime);
-            _compute.SetTexture(_spongeKernel, "_StateWrite", _state.Next);
+            _compute.SetTexture(_spongeKernel, "_StateWrite", write);
             _compute.SetTexture(_spongeKernel, "_Bathymetry", _state.Bathymetry);
             DispatchGrid(_spongeKernel, _grid.Width, _grid.Height);
         }
@@ -360,8 +428,14 @@ namespace GnarShredder.WaveLab
 
         private int RequiredSubsteps(float maximumSpeed)
         {
-            var minimumCellSize = Mathf.Min(_grid.CellSize.x, _grid.CellSize.y);
-            return Mathf.Max(1, Mathf.CeilToInt(maximumSpeed * _publicDeltaTime / (CourantNumber * minimumCellSize)));
+            // Unsplit 2D update: the Courant budget is shared by both
+            // directions (a shore-normal wave still carries +/-c across x).
+            // Limited MUSCL with Heun stays TVD below 0.6 in 1D at theta 1.3;
+            // 0.45 summed over x and z keeps the margin. Per-direction 0.45
+            // (0.9 combined) was fine for the first-order scheme and blew the
+            // second-order one up to H/d 2.75 offshore.
+            var inverseCellSize = 1f / _grid.CellSize.x + 1f / _grid.CellSize.y;
+            return Mathf.Max(1, Mathf.CeilToInt(maximumSpeed * _publicDeltaTime * inverseCellSize / CourantNumber));
         }
 
         private void DispatchGrid(int kernel, int width, int height)

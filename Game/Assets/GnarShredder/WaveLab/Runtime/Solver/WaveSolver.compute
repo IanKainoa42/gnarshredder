@@ -3,8 +3,13 @@
 #pragma kernel FluxX
 #pragma kernel FluxZ
 #pragma kernel Update
+#pragma kernel AverageStages
 #pragma kernel DispersionInitialize
-#pragma kernel DispersionJacobi
+#pragma kernel DispersionForwardZ
+#pragma kernel DispersionBackwardZ
+#pragma kernel DispersionForwardX
+#pragma kernel DispersionBackwardX
+#pragma kernel DispersionResidual
 #pragma kernel ApplyDispersion
 #pragma kernel Sponge
 #pragma kernel FaultReduce
@@ -12,21 +17,30 @@
 #define THREADS_X 8
 #define THREADS_Y 8
 #define GRAVITY 9.80665
+// Generalised-minmod limiter parameter: 1 is minmod, 2 is monotonized
+// central. 1.3 (Basilisk's default) keeps fronts monotone without smearing
+// the crests that the classifier measures.
+#define LIMITER_THETA 1.3
 
 RWTexture2D<float4> _StateRead;
 RWTexture2D<float4> _StateWrite;
+RWTexture2D<float4> _StateStage;
 RWTexture2D<float> _Bathymetry;
 RWTexture2D<float4> _FluxX;
 RWTexture2D<float4> _FluxZ;
 RWTexture2D<float4> _AccelerationRhs;
 RWTexture2D<float4> _AccelerationRead;
 RWTexture2D<float4> _AccelerationWrite;
+RWTexture2D<float4> _AccelerationSweep;
+RWTexture2D<float4> _AccelerationBase;
+float _AccelerationBaseScale;
 RWTexture2D<float4> _BreakerState;
 RWTexture2D<float> _RollerEnergy;
 RWTexture2D<float4> _CrestState;
 
 StructuredBuffer<float> _InitialDepths;
-StructuredBuffer<float2> _BoundarySamples;
+// (eta, depth-averaged normal velocity, its time derivative, unused)
+StructuredBuffer<float4> _BoundarySamples;
 RWStructuredBuffer<uint> _Fault;
 
 int2 _GridSize;
@@ -34,6 +48,7 @@ float2 _CellSize;
 float _DeltaTime;
 float _DryDepth;
 float _BoundaryTangentialScale;
+float _BoundaryDepthOverCelerity;
 int _BoundaryEnabled;
 int _SpongeCells;
 float _SpongeStrength;
@@ -78,6 +93,88 @@ float4 PhysicalFluxZ(float4 state)
     float u = state.y * inverseH;
     float v = state.z * inverseH;
     return float4(state.z, state.z * u, state.z * v + 0.5 * GRAVITY * h * h, 0.0);
+}
+
+// ---------------------------------------------------------------------------
+// Second-order reconstruction. The first-order scheme (cell averages handed
+// straight to HLL) bled 5-8 % of wave energy per wavelength: against the
+// digitised flumes every wave reached the beach too small to peak or break.
+// Each cell now carries limited slopes of eta, h, u and v; interfaces see the
+// two face values, made well-balanced with Audusse's hydrostatic
+// reconstruction (the face bed is eta - h, the interface bed is the higher of
+// the two, and each side's depth is measured from that), so a lake at rest
+// over any bathymetry stays at rest to round-off.
+// ---------------------------------------------------------------------------
+struct FaceState
+{
+    float eta;
+    float h;
+    float u;
+    float v;
+};
+
+float LimitedSlope(float previous, float centre, float following)
+{
+    float backward = centre - previous;
+    float forward = following - centre;
+    if (backward * forward <= 0.0)
+    {
+        return 0.0;
+    }
+
+    float central = 0.5 * (backward + forward);
+    float magnitude = min(abs(central), LIMITER_THETA * min(abs(backward), abs(forward)));
+    return sign(central) * magnitude;
+}
+
+float2 CellVelocity(float4 state)
+{
+    return state.x > _DryDepth ? state.yz / state.x : float2(0.0, 0.0);
+}
+
+// The cell's two face states along one grid direction (minus faces -step,
+// plus faces +step). Neighbours outside the grid clamp to the cell itself,
+// which zeroes the slope, and a dry cell or dry neighbour also drops to
+// first order so a wet/dry front never reconstructs a negative depth.
+void ReconstructLine(int2 cell, int2 step, out FaceState minus, out FaceState plus)
+{
+    int2 previous = clamp(cell - step, int2(0, 0), _GridSize - int2(1, 1));
+    int2 following = clamp(cell + step, int2(0, 0), _GridSize - int2(1, 1));
+    float4 centre = SanitizeState(_StateRead[cell]);
+    float4 before = SanitizeState(_StateRead[previous]);
+    float4 after = SanitizeState(_StateRead[following]);
+    float2 velocity = CellVelocity(centre);
+    float2 velocityBefore = CellVelocity(before);
+    float2 velocityAfter = CellVelocity(after);
+
+    bool firstOrder = centre.x <= _DryDepth || before.x <= _DryDepth || after.x <= _DryDepth;
+    float slopeEta = firstOrder ? 0.0 : LimitedSlope(before.w, centre.w, after.w);
+    float slopeH = firstOrder ? 0.0 : LimitedSlope(before.x, centre.x, after.x);
+    float slopeU = firstOrder ? 0.0 : LimitedSlope(velocityBefore.x, velocity.x, velocityAfter.x);
+    float slopeV = firstOrder ? 0.0 : LimitedSlope(velocityBefore.y, velocity.y, velocityAfter.y);
+
+    minus.eta = centre.w - 0.5 * slopeEta;
+    minus.h = max(centre.x - 0.5 * slopeH, 0.0);
+    minus.u = velocity.x - 0.5 * slopeU;
+    minus.v = velocity.y - 0.5 * slopeV;
+    plus.eta = centre.w + 0.5 * slopeEta;
+    plus.h = max(centre.x + 0.5 * slopeH, 0.0);
+    plus.u = velocity.x + 0.5 * slopeU;
+    plus.v = velocity.y + 0.5 * slopeV;
+}
+
+// Hydrostatic reconstruction of the two sides of an interface: returns the
+// conserved states measured from the shared interface bed, and that bed.
+float InterfaceStates(FaceState left, FaceState right, out float4 stateLeft, out float4 stateRight)
+{
+    float bedLeft = left.eta - left.h;
+    float bedRight = right.eta - right.h;
+    float bed = max(bedLeft, bedRight);
+    float hLeft = max(left.eta - bed, 0.0);
+    float hRight = max(right.eta - bed, 0.0);
+    stateLeft = float4(hLeft, hLeft * left.u, hLeft * left.v, 0.0);
+    stateRight = float4(hRight, hRight * right.u, hRight * right.v, 0.0);
+    return bed;
 }
 
 float4 HllFluxX(float4 left, float4 right)
@@ -166,10 +263,20 @@ void Boundary(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= (uint)_GridSize.x || _BoundaryEnabled == 0) return;
     int2 cell = int2(id.x, 0);
-    float2 sample = _BoundarySamples[id.x];
+    float4 sample = _BoundarySamples[id.x];
     float stillDepth = _Bathymetry[cell];
-    float h = max(stillDepth + sample.x, _DryDepth);
-    float normalVelocity = sample.y;
+    // Generating-absorbing paddle. The incident wave is prescribed; whatever
+    // the basin sends back offshore passes out through the boundary instead
+    // of re-reflecting off a clamped row (which stacked partial standing
+    // waves 20-40% taller than the requested swell). The outgoing part of the
+    // neighbouring cell is read off the characteristic eta - (d/c) u, which a
+    // linear progressive wave at the paddle frequency satisfies exactly.
+    float4 inner = _StateRead[int2(id.x, 1)];
+    float innerDepth = max(inner.x, _DryDepth);
+    float outgoingEta = 0.5 * (inner.w - (inner.z / innerDepth) * _BoundaryDepthOverCelerity);
+    float eta = sample.x + outgoingEta;
+    float normalVelocity = sample.y - outgoingEta / max(_BoundaryDepthOverCelerity, 1e-4);
+    float h = max(stillDepth + eta, _DryDepth);
     _StateRead[cell] = float4(
         h,
         h * normalVelocity * _BoundaryTangentialScale,
@@ -177,31 +284,43 @@ void Boundary(uint3 id : SV_DispatchThreadID)
         h - stillDepth);
 }
 
+// Interface fluxes carry (mass, x-momentum, z-momentum, interface bed); the
+// bed lets Update recover each side's hydrostatic depth for the pressure
+// correction without a second texture.
 [numthreads(THREADS_X, THREADS_Y, 1)]
 void FluxX(uint3 id : SV_DispatchThreadID)
 {
     if (id.x > (uint)_GridSize.x || id.y >= (uint)_GridSize.y) return;
     int z = (int)id.y;
-    float4 left;
-    float4 right;
+    int2 step = int2(1, 0);
+    FaceState left;
+    FaceState right;
+    FaceState unused;
 
     if (id.x == 0)
     {
-        right = _StateRead[int2(0, z)];
-        left = ReflectX(right);
+        ReconstructLine(int2(0, z), step, right, unused);
+        left = right;
+        left.u = -left.u;
     }
     else if (id.x == (uint)_GridSize.x)
     {
-        left = _StateRead[int2(_GridSize.x - 1, z)];
-        right = ReflectX(left);
+        ReconstructLine(int2(_GridSize.x - 1, z), step, unused, left);
+        right = left;
+        right.u = -right.u;
     }
     else
     {
-        left = _StateRead[int2(id.x - 1, z)];
-        right = _StateRead[int2(id.x, z)];
+        ReconstructLine(int2(id.x - 1, z), step, unused, left);
+        ReconstructLine(int2(id.x, z), step, right, unused);
     }
 
-    _FluxX[int2(id.xy)] = HllFluxX(left, right);
+    float4 stateLeft;
+    float4 stateRight;
+    float bed = InterfaceStates(left, right, stateLeft, stateRight);
+    float4 flux = HllFluxX(stateLeft, stateRight);
+    flux.w = bed;
+    _FluxX[int2(id.xy)] = flux;
 }
 
 [numthreads(THREADS_X, THREADS_Y, 1)]
@@ -209,28 +328,41 @@ void FluxZ(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= (uint)_GridSize.x || id.y > (uint)_GridSize.y) return;
     int x = (int)id.x;
-    float4 lower;
-    float4 upper;
+    int2 step = int2(0, 1);
+    FaceState lower;
+    FaceState upper;
+    FaceState unused;
 
     if (id.y == 0)
     {
-        lower = _StateRead[int2(x, 0)];
+        // The paddle row supplies its own flux (prescribed by Boundary).
+        ReconstructLine(int2(x, 0), step, lower, unused);
         upper = lower;
     }
     else if (id.y == (uint)_GridSize.y)
     {
-        lower = _StateRead[int2(x, _GridSize.y - 1)];
+        ReconstructLine(int2(x, _GridSize.y - 1), step, unused, lower);
         upper = lower;
     }
     else
     {
-        lower = _StateRead[int2(x, id.y - 1)];
-        upper = _StateRead[int2(x, id.y)];
+        ReconstructLine(int2(x, id.y - 1), step, unused, lower);
+        ReconstructLine(int2(x, id.y), step, upper, unused);
     }
 
-    _FluxZ[int2(id.xy)] = HllFluxZ(lower, upper);
+    float4 stateLower;
+    float4 stateUpper;
+    float bed = InterfaceStates(lower, upper, stateLower, stateUpper);
+    float4 flux = HllFluxZ(stateLower, stateUpper);
+    flux.w = bed;
+    _FluxZ[int2(id.xy)] = flux;
 }
 
+// One forward-Euler stage: _StateWrite = _StateRead + dt * L(_StateRead).
+// The bed source is Audusse's well-balanced split: each face's pressure is
+// corrected from the interface depth back to the cell's own face depth, and
+// the in-cell bed slope (from the reconstructed face beds) acts on the mean
+// face depth. Both vanish identically for a lake at rest.
 [numthreads(THREADS_X, THREADS_Y, 1)]
 void Update(uint3 id : SV_DispatchThreadID)
 {
@@ -241,20 +373,39 @@ void Update(uint3 id : SV_DispatchThreadID)
     float4 fluxRight = _FluxX[int2(id.x + 1, id.y)];
     float4 fluxLower = _FluxZ[int2(id.x, id.y)];
     float4 fluxUpper = _FluxZ[int2(id.x, id.y + 1)];
-    float4 next = state - (_DeltaTime / _CellSize.x) * (fluxRight - fluxLeft) -
-                  (_DeltaTime / _CellSize.y) * (fluxUpper - fluxLower);
 
-    int leftX = max(cell.x - 1, 0);
-    int rightX = min(cell.x + 1, _GridSize.x - 1);
-    int lowerZ = max(cell.y - 1, 0);
-    int upperZ = min(cell.y + 1, _GridSize.y - 1);
-    float depthGradientX = (_Bathymetry[int2(rightX, cell.y)] - _Bathymetry[int2(leftX, cell.y)]) /
-                           max((rightX - leftX) * _CellSize.x, _CellSize.x);
-    float depthGradientZ = (_Bathymetry[int2(cell.x, upperZ)] - _Bathymetry[int2(cell.x, lowerZ)]) /
-                           max((upperZ - lowerZ) * _CellSize.y, _CellSize.y);
-    float sourceDepth = max(state.x, 0.0);
-    next.y += _DeltaTime * GRAVITY * sourceDepth * depthGradientX;
-    next.z += _DeltaTime * GRAVITY * sourceDepth * depthGradientZ;
+    FaceState xMinus;
+    FaceState xPlus;
+    FaceState zMinus;
+    FaceState zPlus;
+    ReconstructLine(cell, int2(1, 0), xMinus, xPlus);
+    ReconstructLine(cell, int2(0, 1), zMinus, zPlus);
+
+    float halfGravity = 0.5 * GRAVITY;
+    float hStarLeft = max(xMinus.eta - fluxLeft.w, 0.0);
+    float hStarRight = max(xPlus.eta - fluxRight.w, 0.0);
+    float hStarLower = max(zMinus.eta - fluxLower.w, 0.0);
+    float hStarUpper = max(zPlus.eta - fluxUpper.w, 0.0);
+    float pressureLeft = halfGravity * (xMinus.h * xMinus.h - hStarLeft * hStarLeft);
+    float pressureRight = halfGravity * (xPlus.h * xPlus.h - hStarRight * hStarRight);
+    float pressureLower = halfGravity * (zMinus.h * zMinus.h - hStarLower * hStarLower);
+    float pressureUpper = halfGravity * (zPlus.h * zPlus.h - hStarUpper * hStarUpper);
+
+    float3 divergence = (fluxRight.xyz - fluxLeft.xyz) / _CellSize.x + (fluxUpper.xyz - fluxLower.xyz) / _CellSize.y;
+    divergence.y += (pressureRight - pressureLeft) / _CellSize.x;
+    divergence.z += (pressureUpper - pressureLower) / _CellSize.y;
+
+    float bedLeft = xMinus.eta - xMinus.h;
+    float bedRight = xPlus.eta - xPlus.h;
+    float bedLower = zMinus.eta - zMinus.h;
+    float bedUpper = zPlus.eta - zPlus.h;
+    float3 source = float3(
+        0.0,
+        GRAVITY * 0.5 * (xMinus.h + xPlus.h) * (bedLeft - bedRight) / _CellSize.x,
+        GRAVITY * 0.5 * (zMinus.h + zPlus.h) * (bedLower - bedUpper) / _CellSize.y);
+
+    float4 next;
+    next.xyz = state.xyz + _DeltaTime * (source - divergence);
 
     float stillDepth = _Bathymetry[cell];
     if (next.x < _DryDepth)
@@ -269,6 +420,34 @@ void Update(uint3 id : SV_DispatchThreadID)
     _StateWrite[cell] = next;
 }
 
+// Heun's method: _StateWrite = (U^n + S(S(U^n))) / 2, with _StateRead the
+// substep's starting state and _StateStage the twice-advanced one. Second
+// order in time is what lets the second-order fluxes actually keep their
+// accuracy; forward Euler on them is not even stable.
+[numthreads(THREADS_X, THREADS_Y, 1)]
+void AverageStages(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_GridSize.x || id.y >= (uint)_GridSize.y) return;
+    int2 cell = int2(id.xy);
+    float4 next = 0.5 * (_StateRead[cell] + _StateStage[cell]);
+    float stillDepth = _Bathymetry[cell];
+    if (next.x < _DryDepth)
+    {
+        next = float4(0.0, 0.0, 0.0, -stillDepth);
+    }
+    else
+    {
+        next.w = next.x - stillDepth;
+    }
+
+    _StateWrite[cell] = next;
+}
+
+bool PaddleRow(int2 cell)
+{
+    return _BoundaryEnabled != 0 && cell.y == 0;
+}
+
 [numthreads(THREADS_X, THREADS_Y, 1)]
 void DispersionInitialize(uint3 id : SV_DispatchThreadID)
 {
@@ -278,19 +457,126 @@ void DispersionInitialize(uint3 id : SV_DispatchThreadID)
     int rightX = min(cell.x + 1, _GridSize.x - 1);
     int lowerZ = max(cell.y - 1, 0);
     int upperZ = min(cell.y + 1, _GridSize.y - 1);
-    float etaLeft = _StateWrite[int2(leftX, cell.y)].w;
-    float etaRight = _StateWrite[int2(rightX, cell.y)].w;
-    float etaLower = _StateWrite[int2(cell.x, lowerZ)].w;
-    float etaUpper = _StateWrite[int2(cell.x, upperZ)].w;
+    // The surface the hyperbolic stage pushed with, not the one it produced.
+    // The correction replaces that stage's hydrostatic acceleration with the
+    // filtered one; taking the gradient from the updated surface instead
+    // leaves a residual -dt^2 g d d2q/dx2 on short waves (anti-diffusion of
+    // momentum), which first-order fluxes damped and second-order ones do
+    // not: with it, waves grew 7x on a flat flume section.
+    float etaLeft = _StateRead[int2(leftX, cell.y)].w;
+    float etaRight = _StateRead[int2(rightX, cell.y)].w;
+    float etaLower = _StateRead[int2(cell.x, lowerZ)].w;
+    float etaUpper = _StateRead[int2(cell.x, upperZ)].w;
     float gradientX = (etaRight - etaLeft) / max((rightX - leftX) * _CellSize.x, _CellSize.x);
     float gradientZ = (etaUpper - etaLower) / max((upperZ - lowerZ) * _CellSize.y, _CellSize.y);
     float4 rhs = float4(-GRAVITY * gradientX, -GRAVITY * gradientZ, 0.0, 0.0);
+    if (PaddleRow(cell))
+    {
+        // The paddle row's acceleration is the incident wave's, prescribed:
+        // a zero-gradient end on the filtered acceleration is wrong by about
+        // k*sqrt(alpha) (a third at kd 0.6) over a boundary layer sqrt(alpha)
+        // deep, and that mis-forced the first three rows into radiating a
+        // train 8% taller than the paddle drove.
+        float acceleration = _BoundarySamples[cell.x].z;
+        rhs = float4(acceleration * _BoundaryTangentialScale, acceleration, 0.0, 0.0);
+    }
+
     _AccelerationRhs[cell] = rhs;
     _AccelerationRead[cell] = rhs;
 }
 
+// Boussinesq (Peregrine) dispersion: (1 - alpha * laplacian) a = -g grad(eta),
+// alpha = d^2/3. On this grid alpha/dx^2 runs 40-170, so point Jacobi needs
+// hundreds of sweeps and a handful of them leaves the swell effectively
+// non-dispersive - it shocks into a sawtooth long before the take-off zone.
+// Instead the operator is factorised, (1 - alpha d_zz)(1 - alpha d_xx), each
+// factor solved exactly along its grid lines (Thomas algorithm, one thread per
+// line), then the factorisation error is removed with a defect correction.
+// Forward and backward sweeps are separate dispatches so no thread ever reads
+// a texel it has just written. Boundaries clamp the missing neighbour to the
+// cell itself, matching the flux kernels.
+float DispersionAlpha(int2 cell)
+{
+    float depth = _Bathymetry[cell];
+    float breakerMask = saturate(_BreakerState[cell].x);
+    // Start handing the front from the dispersive solver to the shock solver
+    // before the binary breaker lifecycle flips. This preserves main's
+    // anti-glitch ramp while using the RK stage input consistently.
+    float steepness = max(_StateRead[cell].w, 0.0) / max(depth, 0.01);
+    float steepnessMask = saturate((0.6 - steepness) / 0.2);
+    float combinedMask = min(1.0 - breakerMask, steepnessMask);
+    return min(depth * depth / 3.0, 20.0) * combinedMask;
+}
+
+// Forward Thomas sweep along one line: writes (d.xy, c.z) per cell.
+void ForwardSweep(int2 first, int2 step, int count, float inverseSpacingSquared)
+{
+    float previousC = 0.0;
+    float2 previousD = 0.0;
+    for (int n = 0; n < count; n++)
+    {
+        int2 cell = first + step * n;
+        // A prescribed row decouples: its equation reads a = rhs.
+        float coupling = PaddleRow(cell) ? 0.0 : DispersionAlpha(cell) * inverseSpacingSquared;
+        float lower = n > 0 ? -coupling : 0.0;
+        float upper = n < count - 1 ? -coupling : 0.0;
+        float diagonal = 1.0 + 2.0 * coupling;
+        if (n == 0 || n == count - 1) diagonal -= coupling;
+        float denominator = diagonal - lower * previousC;
+        float c = upper / denominator;
+        float2 d = (_AccelerationRead[cell].xy - lower * previousD) / denominator;
+        _AccelerationSweep[cell] = float4(d, c, 0.0);
+        previousC = c;
+        previousD = d;
+    }
+}
+
+// Backward substitution; optionally adds a base field (defect correction).
+void BackwardSweep(int2 last, int2 step, int count)
+{
+    float2 solution = 0.0;
+    for (int n = 0; n < count; n++)
+    {
+        int2 cell = last - step * n;
+        float4 sweep = _AccelerationSweep[cell];
+        solution = sweep.xy - sweep.z * solution;
+        float2 base = _AccelerationBaseScale * _AccelerationBase[cell].xy;
+        _AccelerationWrite[cell] = float4(solution + base, 0.0, 0.0);
+    }
+}
+
+[numthreads(64, 1, 1)]
+void DispersionForwardZ(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= _GridSize.x) return;
+    ForwardSweep(int2(id.x, 0), int2(0, 1), _GridSize.y, rcp(_CellSize.y * _CellSize.y));
+}
+
+[numthreads(64, 1, 1)]
+void DispersionBackwardZ(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= _GridSize.x) return;
+    BackwardSweep(int2(id.x, _GridSize.y - 1), int2(0, 1), _GridSize.y);
+}
+
+[numthreads(64, 1, 1)]
+void DispersionForwardX(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= _GridSize.y) return;
+    ForwardSweep(int2(0, id.x), int2(1, 0), _GridSize.x, rcp(_CellSize.x * _CellSize.x));
+}
+
+[numthreads(64, 1, 1)]
+void DispersionBackwardX(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= _GridSize.y) return;
+    BackwardSweep(int2(_GridSize.x - 1, id.x), int2(1, 0), _GridSize.x);
+}
+
+// Residual of the full operator for the current solution in _AccelerationBase:
+// rhs - (1 - alpha * laplacian) a, written to _AccelerationWrite.
 [numthreads(THREADS_X, THREADS_Y, 1)]
-void DispersionJacobi(uint3 id : SV_DispatchThreadID)
+void DispersionResidual(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= (uint)_GridSize.x || id.y >= (uint)_GridSize.y) return;
     int2 cell = int2(id.xy);
@@ -298,22 +584,16 @@ void DispersionJacobi(uint3 id : SV_DispatchThreadID)
     int2 right = int2(min(cell.x + 1, _GridSize.x - 1), cell.y);
     int2 lower = int2(cell.x, max(cell.y - 1, 0));
     int2 upper = int2(cell.x, min(cell.y + 1, _GridSize.y - 1));
-    float depth = _Bathymetry[cell];
-    float eta = _StateWrite[cell].w;
-    float breakerMask = saturate(_BreakerState[cell].x);
-
-    // Smoothly ramp down dispersion as waves steepen toward breaking
-    float steepness = max(eta, 0.0) / max(depth, 0.01);
-    float steepnessMask = saturate((0.6 - steepness) / 0.2); // Ramp down between steepness 0.4 and 0.6
-    float combinedMask = min(1.0 - breakerMask, steepnessMask);
-
-    float alpha = min(depth * depth / 3.0, 20.0) * combinedMask;
+    float alpha = DispersionAlpha(cell);
     float inverseDxSquared = rcp(_CellSize.x * _CellSize.x);
     float inverseDzSquared = rcp(_CellSize.y * _CellSize.y);
-    float4 neighbors = (_AccelerationRead[left] + _AccelerationRead[right]) * inverseDxSquared +
-                       (_AccelerationRead[lower] + _AccelerationRead[upper]) * inverseDzSquared;
-    float denominator = 1.0 + 2.0 * alpha * (inverseDxSquared + inverseDzSquared);
-    _AccelerationWrite[cell] = (_AccelerationRhs[cell] + alpha * neighbors) / denominator;
+    float2 centre = _AccelerationBase[cell].xy;
+    float2 laplacian =
+        (_AccelerationBase[left].xy + _AccelerationBase[right].xy - 2.0 * centre) * inverseDxSquared +
+        (_AccelerationBase[lower].xy + _AccelerationBase[upper].xy - 2.0 * centre) * inverseDzSquared;
+    float2 residual = _AccelerationRhs[cell].xy - (centre - alpha * laplacian);
+    if (PaddleRow(cell)) residual = 0.0;
+    _AccelerationWrite[cell] = float4(residual, 0.0, 0.0);
 }
 
 [numthreads(THREADS_X, THREADS_Y, 1)]
@@ -322,11 +602,11 @@ void ApplyDispersion(uint3 id : SV_DispatchThreadID)
     if (id.x >= (uint)_GridSize.x || id.y >= (uint)_GridSize.y) return;
     int2 cell = int2(id.xy);
     float4 state = _StateWrite[cell];
-    if (state.x <= _DryDepth) return;
+    float depth = _StateRead[cell].x;
+    if (state.x <= _DryDepth || depth <= _DryDepth) return;
     float2 correction = _AccelerationRead[cell].xy - _AccelerationRhs[cell].xy;
-    // Tighten the clamp to prevent numeric explosion during violent breaking
     correction = clamp(correction, -GRAVITY, GRAVITY);
-    state.yz += _DeltaTime * state.x * correction;
+    state.yz += _DeltaTime * depth * correction;
     _StateWrite[cell] = state;
 }
 

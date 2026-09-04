@@ -1,0 +1,524 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace GnarShredder.WaveLab
+{
+    /// <summary>
+    /// Per-column description of the breaking crest used to build the
+    /// overturning-lip mesh. One entry per grid column (x index).
+    /// </summary>
+    public struct LipColumn
+    {
+        public bool HasLip;
+
+        /// <summary>World z of the shoreward edge of the crest plateau — where
+        /// the face starts dropping and the lip roots.</summary>
+        public float CrestZ;
+
+        /// <summary>Surface height at <see cref="CrestZ"/>.</summary>
+        public float Eta;
+
+        /// <summary>Vertical semi-axis of the tube.</summary>
+        public float Radius;
+
+        /// <summary>0..1 progression of the throw: 0 a bump on the face, 1 a
+        /// lip landed on the trough.</summary>
+        public float Curl;
+
+        /// <summary>Horizontal distance from <see cref="CrestZ"/> to the
+        /// trough ahead of the face, metres along the travel direction.</summary>
+        public float FaceLength;
+
+        /// <summary>Surface height at that trough.</summary>
+        public float TroughEta;
+
+        public Vector2 Direction;
+    }
+
+    /// <summary>
+    /// Builds a real overturning-lip surface from the cached wave field. The
+    /// water heightfield is single-valued and can never fold over itself, so
+    /// the barrel is a separate mesh: for each grid column the strongest
+    /// breaking cell anchors an elliptical curl that roots on the face below
+    /// the crest, jacks above it, throws forward and plunges onto the trough.
+    /// The same per-column face measurements also drive the water surface's
+    /// face remap (<see cref="WriteFaceColumns"/>), so the wall under the lip
+    /// stands up vertical instead of sloping away as a mound. Pure geometry —
+    /// reads sim state only, writes nothing back.
+    /// </summary>
+    public static class BarrelLipBuilder
+    {
+        public const int ProfileSteps = 12;
+
+        /// <summary>Ellipse angle where the lip roots: 200°, on the face just
+        /// below and behind the plateau edge, so the seam hides under the crest.</summary>
+        public const float RootAngle = 200f * Mathf.Deg2Rad;
+
+        /// <summary>How far around the ellipse a fully thrown lip sweeps from
+        /// the root: 260°, over the top and down to -60° — the plunge point
+        /// forward of the crest, a hand above the trough.</summary>
+        public const float MaxSweep = 260f * Mathf.Deg2Rad;
+
+        /// <summary>Tube centre sits this many horizontal semi-axes ahead of
+        /// the plateau edge. With the 200° root that buries the root ~0.2 a
+        /// behind the edge.</summary>
+        public const float CentreForward = 0.75f;
+
+        public const float MinCurl = 0.08f;
+        public const float MinRadius = 0.25f;
+        public const float MaxRadius = 1.8f;
+
+        /// <summary>Horizontal semi-axis as a fraction of the measured face
+        /// length: the lip lands about half way to the trough.</summary>
+        public const float ThrowFraction = 0.45f;
+
+        /// <summary>Bounds on the horizontal semi-axis relative to the vertical
+        /// one: never rounder than 1.2:1, never flatter than 2.4:1.</summary>
+        public const float MinAspect = 1.2f;
+        public const float MaxAspect = 2.4f;
+
+        /// <summary>Crest z jumps beyond this between neighbor columns split the strip.
+        /// Kept tight: bridging bigger offsets builds shear walls running down the
+        /// face that read as a lip rotated 90 degrees into the wave.</summary>
+        public const float MaxNeighborZGap = 2f;
+
+        public const int MinStripColumns = 3;
+
+        /// <summary>A real breaker sheds roller energy; phase-flagged cells with
+        /// none (transient flags on deep-water swell fronts) draw no lip.</summary>
+        public const float MinRollerEnergy = 0.003f;
+
+        /// <summary>Depth-limited breaking only: lips exist where shoaling makes
+        /// the wave break, never on wave-maker fronts crossing the 7 m basin. A
+        /// 3 m swell breaks near 4 m of water, so the gate sits above that.</summary>
+        public const float MaxBreakingDepth = 4.5f;
+
+        /// <summary>A pitching crest stands above still water. Swash-zone bores
+        /// sit at eta~0; anchoring curls there hides the whole profile under the
+        /// surface and paints flat ribbons across the shallows.</summary>
+        public const float MinCrestEta = 0.2f;
+
+        /// <summary>Columns this close to the lateral walls never lip: the
+        /// sidewall/sponge seam holds a permanently "breaking" cell that pins a
+        /// fake curl to the edge of the pool.</summary>
+        public const int EdgeMarginColumns = 2;
+
+        /// <summary>The trough of a breaking wave sits up to a dozen meters
+        /// shoreward of the crest; a short probe under-measures the face.</summary>
+        private const float FaceSearchDistance = 12f;
+
+        private const int FaceSearchSteps = 16;
+
+        /// <summary>The classifier flags the actively breaking cell, which rides
+        /// the bore front partway down the face; the curl must hang from the
+        /// crest peak behind it, so we probe this far seaward for the eta max.</summary>
+        private const float CrestSearchDistance = 6f;
+
+        private const int CrestSearchSteps = 8;
+
+        /// <summary>How far seaward of the crest we look for the water deep
+        /// enough that the wave had not yet broken there.</summary>
+        private const float RunSearchDistance = 16f;
+
+        private const int RunSearchSteps = 20;
+
+        /// <summary>Distance a breaker has travelled past its breaking depth
+        /// over which the lip fades out: throwing for the first few metres,
+        /// then a collapsed lip and whitewater. Every cell along a bore front is
+        /// "Active" for its 0.25 s, so phase alone paints a lip down the whole
+        /// broken length of the wave; the run since breaking is what separates
+        /// the pocket from a bore that has been running across the shelf.</summary>
+        public const float RunTaperStart = 3f;
+
+        public const float RunTaperEnd = 9f;
+
+        /// <summary>Vertical semi-axis as a fraction of the face height: the
+        /// tube stands 1.2 faces tall off the trough, so the lip jacks a fifth
+        /// of a face above the crest before it pitches.</summary>
+        public const float RadiusPerFace = 0.6f;
+
+        /// <summary>Solver crests are flat-topped: eta holds near the peak for
+        /// meters shoreward before the face drops. The lip must hang from the
+        /// shoreward edge of that plateau — anchoring at the eta max puts it at
+        /// the BACK of the mound, floating over flat water.</summary>
+        private const float PlateauEdgeFraction = 0.85f;
+
+        public static void ExtractColumns(
+            in WaveGridDescriptor grid,
+            IReadOnlyList<Vector4> hydrodynamics,
+            IReadOnlyList<float> bathymetry,
+            IReadOnlyList<Vector4> breakers,
+            IReadOnlyList<float> rollers,
+            LipColumn[] columns)
+        {
+            for (var x = 0; x < grid.Width; x++)
+            {
+                columns[x] = default;
+                if (x < EdgeMarginColumns || x >= grid.Width - EdgeMarginColumns)
+                {
+                    continue;
+                }
+
+                var bestScore = 0f;
+                var bestZ = -1;
+                var bestCurl = 0f;
+                for (var z = 0; z < grid.Height; z++)
+                {
+                    var index = z * grid.Width + x;
+                    var phase = (BreakerPhase)Mathf.Clamp(
+                        Mathf.RoundToInt(breakers[index].y), 0, (int)BreakerPhase.Dissipated);
+                    var curl = PhaseCurl(phase);
+                    if (curl <= 0f || rollers[index] < MinRollerEnergy ||
+                        hydrodynamics[index].x > MaxBreakingDepth)
+                    {
+                        continue;
+                    }
+
+                    var score = curl * (0.5f + rollers[index]);
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        bestZ = z;
+                        bestCurl = curl;
+                    }
+                }
+
+                if (bestZ < 0)
+                {
+                    continue;
+                }
+
+                var crestIndex = bestZ * grid.Width + x;
+                var direction = new Vector2(breakers[crestIndex].z, breakers[crestIndex].w);
+                direction = direction.sqrMagnitude > 1e-8f ? direction.normalized : Vector2.up;
+                var eta = hydrodynamics[crestIndex].w;
+                var crestZ = grid.CellToWorld(x, bestZ).y;
+                SeekCrestPeak(grid, hydrodynamics, x, bestZ, direction, ref crestZ, ref eta);
+                if (eta < MinCrestEta)
+                {
+                    continue;
+                }
+
+                var anchor = new Vector2(grid.CellToWorld(x, 0).x, crestZ);
+                MeasureFace(grid, hydrodynamics, anchor, direction, eta, out var troughEta, out var faceLength);
+                var faceHeight = Mathf.Max(0f, eta - troughEta);
+                var run = RunSinceBreaking(grid, bathymetry, anchor, direction, eta);
+                var freshness = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(RunTaperStart, RunTaperEnd, run));
+                columns[x] = new LipColumn
+                {
+                    HasLip = true,
+                    CrestZ = crestZ,
+                    Eta = eta,
+                    Radius = Mathf.Clamp(faceHeight * RadiusPerFace, MinRadius, MaxRadius),
+                    // Only a real face throws a lip: the curl ramps in over
+                    // 0.3-0.9 m of face height, so knee-high crumblers stay bald
+                    // instead of ringing the pool with flat collars. And only a
+                    // fresh break throws one: past the run taper it is whitewater.
+                    Curl = bestCurl * freshness *
+                           Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.3f, 0.9f, faceHeight)),
+                    FaceLength = faceLength,
+                    TroughEta = troughEta,
+                    Direction = direction
+                };
+            }
+        }
+
+        public static void BuildMesh(
+            in WaveGridDescriptor grid,
+            LipColumn[] columns,
+            List<Vector3> vertices,
+            List<Vector3> normals,
+            List<Vector2> uvs,
+            List<int> triangles)
+        {
+            vertices.Clear();
+            normals.Clear();
+            uvs.Clear();
+            triangles.Clear();
+
+            var stripStart = -1;
+            for (var x = 0; x <= columns.Length; x++)
+            {
+                var valid = x < columns.Length && columns[x].HasLip && columns[x].Curl >= MinCurl;
+                var splits = valid && stripStart >= 0 &&
+                             Mathf.Abs(columns[x].CrestZ - columns[x - 1].CrestZ) > MaxNeighborZGap;
+                if (valid && !splits)
+                {
+                    if (stripStart < 0)
+                    {
+                        stripStart = x;
+                    }
+
+                    continue;
+                }
+
+                if (stripStart >= 0)
+                {
+                    EmitStrip(grid, columns, stripStart, x - 1, vertices, normals, uvs, triangles);
+                }
+
+                stripStart = splits ? x : -1;
+            }
+        }
+
+        /// <summary>Horizontal semi-axis of a column's tube.</summary>
+        public static float HorizontalRadius(in LipColumn column)
+        {
+            return Mathf.Clamp(
+                column.FaceLength * ThrowFraction,
+                column.Radius * MinAspect,
+                column.Radius * MaxAspect);
+        }
+
+        /// <summary>
+        /// Packs the per-column face for the water shader: r = crest z, g = face
+        /// length, b = remap strength (the curl, zero where no lip is drawn),
+        /// a = trough eta. One pixel per grid column.
+        /// </summary>
+        public static void WriteFaceColumns(LipColumn[] columns, Color[] pixels)
+        {
+            for (var x = 0; x < columns.Length; x++)
+            {
+                var column = columns[x];
+                var strength = column.HasLip && column.Curl >= MinCurl ? column.Curl : 0f;
+                pixels[x] = strength > 0f
+                    ? new Color(column.CrestZ, column.FaceLength, strength, column.TroughEta)
+                    : Color.clear;
+            }
+        }
+
+        private static void EmitStrip(
+            in WaveGridDescriptor grid,
+            LipColumn[] columns,
+            int first,
+            int last,
+            List<Vector3> vertices,
+            List<Vector3> normals,
+            List<Vector2> uvs,
+            List<int> triangles)
+        {
+            if (last - first + 1 < MinStripColumns)
+            {
+                return;
+            }
+
+            var rows = ProfileSteps + 1;
+            var baseIndex = vertices.Count;
+            for (var x = first; x <= last; x++)
+            {
+                var column = columns[x];
+                var forward = new Vector3(column.Direction.x, 0f, column.Direction.y);
+                var a = HorizontalRadius(column);
+                var b = column.Radius;
+                // Tube centre: ahead of the plateau edge, bottom resting on the trough.
+                var centre = new Vector3(grid.CellToWorld(x, 0).x, column.TroughEta + b, column.CrestZ)
+                             + forward * (a * CentreForward);
+                var along = (x - first) / (float)Mathf.Max(1, last - first);
+                for (var row = 0; row < rows; row++)
+                {
+                    var t = row / (float)ProfileSteps;
+                    var theta = RootAngle - t * MaxSweep * column.Curl;
+                    var cos = Mathf.Cos(theta);
+                    var sin = Mathf.Sin(theta);
+                    vertices.Add(centre + forward * (a * cos) + Vector3.up * (b * sin));
+                    // Outward ellipse normal: (cos/a, sin/b) up to scale.
+                    normals.Add((forward * (cos / a) + Vector3.up * (sin / b)).normalized);
+                    uvs.Add(new Vector2(along, t));
+                }
+            }
+
+            for (var x = 0; x < last - first; x++)
+            {
+                for (var row = 0; row < ProfileSteps; row++)
+                {
+                    var a = baseIndex + x * rows + row;
+                    var b = a + rows;
+                    triangles.Add(a);
+                    triangles.Add(b);
+                    triangles.Add(a + 1);
+                    triangles.Add(a + 1);
+                    triangles.Add(b);
+                    triangles.Add(b + 1);
+                }
+            }
+        }
+
+        private static void SeekCrestPeak(
+            in WaveGridDescriptor grid,
+            IReadOnlyList<Vector4> hydrodynamics,
+            int x,
+            int z,
+            Vector2 direction,
+            ref float crestZ,
+            ref float eta)
+        {
+            // Bilinear sampling at half-cell probe steps: nearest-cell reads
+            // quantize CrestZ/Eta to the grid, and neighbor columns landing on
+            // different cells serrate the strip into stair-steps.
+            var fineSteps = CrestSearchSteps * 2;
+            var world = grid.CellToWorld(x, z);
+            var bestEta = eta;
+            var bestPosition = world;
+            for (var step = -fineSteps; step <= fineSteps; step++)
+            {
+                var probe = world + direction * (CrestSearchDistance * step / fineSteps);
+                if (!grid.Contains(probe))
+                {
+                    continue;
+                }
+
+                var sample = SampleEta(grid, hydrodynamics, probe);
+                if (sample > bestEta)
+                {
+                    bestEta = sample;
+                    bestPosition = probe;
+                }
+            }
+
+            // Walk from the peak to the shoreward edge of the crest plateau so
+            // the lip hangs over the face.
+            var anchorPosition = bestPosition;
+            var anchorEta = bestEta;
+            for (var step = 1; step <= fineSteps * 2; step++)
+            {
+                var probe = bestPosition + direction * (CrestSearchDistance * step / fineSteps);
+                if (!grid.Contains(probe))
+                {
+                    break;
+                }
+
+                var sample = SampleEta(grid, hydrodynamics, probe);
+                if (sample < bestEta * PlateauEdgeFraction)
+                {
+                    break;
+                }
+
+                anchorPosition = probe;
+                anchorEta = sample;
+            }
+
+            crestZ = anchorPosition.y;
+            eta = anchorEta;
+        }
+
+        private static float SampleEta(
+            in WaveGridDescriptor grid,
+            IReadOnlyList<Vector4> hydrodynamics,
+            Vector2 world)
+        {
+            var local = world - grid.Origin;
+            var fx = Mathf.Clamp(local.x / grid.CellSize.x, 0f, grid.Width - 1f);
+            var fz = Mathf.Clamp(local.y / grid.CellSize.y, 0f, grid.Height - 1f);
+            var x0 = Mathf.Min((int)fx, grid.Width - 2);
+            var z0 = Mathf.Min((int)fz, grid.Height - 2);
+            var tx = fx - x0;
+            var tz = fz - z0;
+            var bottom = Mathf.Lerp(
+                hydrodynamics[z0 * grid.Width + x0].w,
+                hydrodynamics[z0 * grid.Width + x0 + 1].w,
+                tx);
+            var top = Mathf.Lerp(
+                hydrodynamics[(z0 + 1) * grid.Width + x0].w,
+                hydrodynamics[(z0 + 1) * grid.Width + x0 + 1].w,
+                tx);
+            return Mathf.Lerp(bottom, top, tz);
+        }
+
+        /// <summary>
+        /// Probes shoreward from the plateau edge for the trough: the lowest
+        /// surface within reach, and how far away it sits. The first probe to
+        /// reach the minimum wins, so flat water ahead reads as a short face.
+        /// </summary>
+        private static void MeasureFace(
+            in WaveGridDescriptor grid,
+            IReadOnlyList<Vector4> hydrodynamics,
+            Vector2 anchor,
+            Vector2 direction,
+            float crestEta,
+            out float troughEta,
+            out float faceLength)
+        {
+            troughEta = crestEta;
+            faceLength = FaceSearchDistance / FaceSearchSteps;
+            for (var step = 1; step <= FaceSearchSteps; step++)
+            {
+                var distance = FaceSearchDistance * step / FaceSearchSteps;
+                var probe = anchor + direction * distance;
+                if (!grid.Contains(probe))
+                {
+                    break;
+                }
+
+                var sample = SampleEta(grid, hydrodynamics, probe);
+                if (sample < troughEta)
+                {
+                    troughEta = sample;
+                    faceLength = distance;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Distance the breaker has run past its breaking depth: probes seaward
+        /// from the anchor for the first still-water depth at which the crest's
+        /// onset ratio (2 eta / total depth, the classifier's H/d proxy) would
+        /// not yet have tripped. A crest sitting right at that depth just broke;
+        /// one many metres shoreward of it is a bore that broke a while ago.
+        /// </summary>
+        private static float RunSinceBreaking(
+            in WaveGridDescriptor grid,
+            IReadOnlyList<float> bathymetry,
+            Vector2 anchor,
+            Vector2 direction,
+            float crestEta)
+        {
+            var breakDepth = Mathf.Max(0f, crestEta) * (2f / BreakerParameters.Default.OnsetRatio - 1f);
+            for (var step = 0; step <= RunSearchSteps; step++)
+            {
+                var distance = RunSearchDistance * step / RunSearchSteps;
+                var probe = anchor - direction * distance;
+                if (!grid.Contains(probe))
+                {
+                    break;
+                }
+
+                if (SampleDepth(grid, bathymetry, probe) >= breakDepth)
+                {
+                    return distance;
+                }
+            }
+
+            return RunSearchDistance;
+        }
+
+        private static float SampleDepth(
+            in WaveGridDescriptor grid,
+            IReadOnlyList<float> bathymetry,
+            Vector2 world)
+        {
+            var local = world - grid.Origin;
+            var fx = Mathf.Clamp(local.x / grid.CellSize.x, 0f, grid.Width - 1f);
+            var fz = Mathf.Clamp(local.y / grid.CellSize.y, 0f, grid.Height - 1f);
+            var x0 = Mathf.Min((int)fx, grid.Width - 2);
+            var z0 = Mathf.Min((int)fz, grid.Height - 2);
+            var tx = fx - x0;
+            var tz = fz - z0;
+            var bottom = Mathf.Lerp(bathymetry[z0 * grid.Width + x0], bathymetry[z0 * grid.Width + x0 + 1], tx);
+            var top = Mathf.Lerp(bathymetry[(z0 + 1) * grid.Width + x0], bathymetry[(z0 + 1) * grid.Width + x0 + 1], tx);
+            return Mathf.Lerp(bottom, top, tz);
+        }
+
+        // Onset deliberately excluded: it flags steepening swells that have not
+        // broken yet, and drawing on them paints a false lip line across open
+        // water. The curl belongs to the tracked breaker only.
+        private static float PhaseCurl(BreakerPhase phase)
+        {
+            switch (phase)
+            {
+                case BreakerPhase.Active: return 1f;
+                case BreakerPhase.Collapsing: return 0.55f;
+                default: return 0f;
+            }
+        }
+    }
+}

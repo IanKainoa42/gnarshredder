@@ -1,0 +1,270 @@
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace GnarShredder.WaveLab
+{
+    /// <summary>
+    /// Procedural capsule stick figure standing on the board. Purely visual:
+    /// selects a pose from board speed/steer via <see cref="RiderPoseSolver"/>
+    /// and blends joints toward it. Applies no forces.
+    /// </summary>
+    public sealed class StickRider : MonoBehaviour
+    {
+        private const float BlendRate = 8f;
+
+        /// <summary>How long the board has to run with the wave before a
+        /// pop-up is accepted. Short on purpose — this is a sanity check that
+        /// the wave has the board, not a waiting period, and every tenth of a
+        /// second here is felt as swipe lag.</summary>
+        private const float RideConfirmSeconds = 0.25f;
+
+        /// <summary>The confirm timer bleeds down at this multiple of real time
+        /// instead of snapping to zero. A single frame where the velocity dot
+        /// dips — spray, a lull between rollers, a nudge off the face — used to
+        /// throw away the whole confirmation and restart it, which is what put
+        /// a dead window under the swipe.</summary>
+        private const float RideDecayRate = 2f;
+
+        private SurfboardBody _board;
+        private Material _material;
+        private float _rideTimer;
+
+        private Transform _pelvis;
+        private Transform _chest;
+        private Transform _armLeft;
+        private Transform _armRight;
+        private Transform _thighLeft;
+        private Transform _shinLeft;
+        private Transform _thighRight;
+        private Transform _shinRight;
+
+        public RiderPose Pose { get; private set; }
+
+        /// <summary>Whether a pop-up would actually be accepted right now: the
+        /// board is running with a wave and carrying enough speed for
+        /// <see cref="RiderPoseSolver"/> to stand the rider up. The gesture
+        /// only opens the gate — on flat water the perfect swipe does nothing —
+        /// so the HUD reads this to say when the gate is open rather than
+        /// leaving the player pushing at a wall.</summary>
+        public bool RideReady { get; private set; }
+
+        public void Bind(SurfboardBody board)
+        {
+            _board = board;
+        }
+
+        public void Awake()
+        {
+            BuildFigure();
+        }
+
+        public void Update()
+        {
+            if (_board != null)
+            {
+                var velocity = _board.Body != null ? _board.Body.linearVelocity : Vector3.zero;
+                var flat = new Vector3(velocity.x, 0f, velocity.z);
+                var sample = _board.CenterSample;
+                var waveDirection = sample.IsValid
+                    ? new Vector3(sample.BreakerDirection.x, 0f, sample.BreakerDirection.y)
+                    : Vector3.forward;
+                // Being mowed backward by whitewash while paddling out counts as
+                // "moving with the wave" — the board-forward dot keeps the rider
+                // prone unless the board is actually running nose-first.
+                var boardForward = _board.transform.forward;
+                var forwardFlat = new Vector3(boardForward.x, 0f, boardForward.z);
+                var movingWithWave = flat.magnitude > 0.5f &&
+                                     Vector3.Dot(flat.normalized, waveDirection.normalized) > 0.25f &&
+                                     Vector3.Dot(flat, forwardFlat) > 0f;
+                _rideTimer = movingWithWave
+                    ? Mathf.Min(_rideTimer + Time.deltaTime, RideConfirmSeconds)
+                    : Mathf.Max(0f, _rideTimer - Time.deltaTime * RideDecayRate);
+                RideReady = _rideTimer >= RideConfirmSeconds &&
+                            _board.Speed >= RiderPoseSolver.PopUpSpeed;
+                // Two separate memories, deliberately not merged. "Stand held"
+                // only unblocks standing mid-stroke, so the button can never
+                // stand a rider on flat water. "Already up" is last tick's pose
+                // and is what lets the solver switch to its ride-it-out
+                // threshold — merging them would let the button cheat past the
+                // wave check.
+                var alreadyStanding = Pose == RiderPose.PopUp ||
+                                      Pose == RiderPose.Riding ||
+                                      Pose == RiderPose.Carving;
+                Pose = RiderPoseSolver.Select(
+                    _board.Speed,
+                    _board.Steer,
+                    _rideTimer >= RideConfirmSeconds,
+                    _board.Sitting,
+                    _board.PaddleEffort > 0.05f,
+                    _board.Standing,
+                    alreadyStanding);
+            }
+
+            ApplyPose(Pose, 1f - Mathf.Exp(-BlendRate * Time.deltaTime));
+        }
+
+        public void OnDestroy()
+        {
+            if (_material != null)
+            {
+                Destroy(_material);
+                _material = null;
+            }
+        }
+
+        private void BuildFigure()
+        {
+            _material = CreateMaterial(new Color(0.92f, 0.22f, 0.15f));
+
+            _pelvis = new GameObject("Pelvis").transform;
+            _pelvis.SetParent(transform, false);
+
+            _chest = Limb("Chest", _pelvis, Vector3.zero, 0.5f, 0.16f, up: true);
+            var head = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            head.name = "Head";
+            Destroy(head.GetComponent<Collider>());
+            head.GetComponent<MeshRenderer>().sharedMaterial = _material;
+            head.transform.SetParent(_chest, false);
+            head.transform.localPosition = new Vector3(0f, 0.62f, 0f);
+            head.transform.localScale = Vector3.one * 0.22f;
+
+            _armLeft = Limb("Arm L", _chest, new Vector3(-0.2f, 0.45f, 0f), 0.55f, 0.09f, up: false);
+            _armRight = Limb("Arm R", _chest, new Vector3(0.2f, 0.45f, 0f), 0.55f, 0.09f, up: false);
+            _thighLeft = Limb("Thigh L", _pelvis, new Vector3(-0.11f, 0f, 0f), 0.42f, 0.11f, up: false);
+            _shinLeft = Limb("Shin L", _thighLeft, new Vector3(0f, -0.42f, 0f), 0.4f, 0.09f, up: false);
+            _thighRight = Limb("Thigh R", _pelvis, new Vector3(0.11f, 0f, 0f), 0.42f, 0.11f, up: false);
+            _shinRight = Limb("Shin R", _thighRight, new Vector3(0f, -0.42f, 0f), 0.4f, 0.09f, up: false);
+
+            ApplyPose(RiderPose.Prone, 1f);
+        }
+
+        private Transform Limb(string name, Transform parent, Vector3 localPosition, float length, float thickness, bool up)
+        {
+            var joint = new GameObject(name).transform;
+            joint.SetParent(parent, false);
+            joint.localPosition = localPosition;
+
+            var visual = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+            visual.name = name + " Visual";
+            Destroy(visual.GetComponent<Collider>());
+            visual.GetComponent<MeshRenderer>().sharedMaterial = _material;
+            visual.transform.SetParent(joint, false);
+            var half = length * 0.5f;
+            visual.transform.localPosition = new Vector3(0f, up ? half : -half, 0f);
+            visual.transform.localScale = new Vector3(thickness, half, thickness);
+            return joint;
+        }
+
+        private void ApplyPose(RiderPose pose, float blend)
+        {
+            GetPoseTargets(
+                pose,
+                out var pelvisPosition,
+                out var pelvisEuler,
+                out var armLeftEuler,
+                out var armRightEuler,
+                out var thighEuler,
+                out var shinEuler);
+
+            _pelvis.localPosition = Vector3.Lerp(_pelvis.localPosition, pelvisPosition, blend);
+            BlendJoint(_pelvis, pelvisEuler, blend);
+            BlendJoint(_armLeft, armLeftEuler, blend);
+            BlendJoint(_armRight, armRightEuler, blend);
+            // Right thigh mirrors left across the board so the sitting straddle
+            // hangs one leg down each rail; standing poses have z = 0 and are
+            // unaffected.
+            BlendJoint(_thighLeft, thighEuler, blend);
+            BlendJoint(_thighRight, new Vector3(thighEuler.x, -thighEuler.y, -thighEuler.z), blend);
+            BlendJoint(_shinLeft, shinEuler, blend);
+            BlendJoint(_shinRight, shinEuler, blend);
+        }
+
+        private static void BlendJoint(Transform joint, Vector3 targetEuler, float blend)
+        {
+            joint.localRotation = Quaternion.Slerp(joint.localRotation, Quaternion.Euler(targetEuler), blend);
+        }
+
+        private static void GetPoseTargets(
+            RiderPose pose,
+            out Vector3 pelvisPosition,
+            out Vector3 pelvisEuler,
+            out Vector3 armLeftEuler,
+            out Vector3 armRightEuler,
+            out Vector3 thighEuler,
+            out Vector3 shinEuler)
+        {
+            switch (pose)
+            {
+                case RiderPose.PopUp:
+                    pelvisPosition = new Vector3(0f, 0.42f, 0f);
+                    pelvisEuler = new Vector3(22f, -70f, 0f);
+                    armLeftEuler = new Vector3(35f, 0f, 55f);
+                    armRightEuler = new Vector3(35f, 0f, -55f);
+                    thighEuler = new Vector3(-70f, 0f, 0f);
+                    shinEuler = new Vector3(85f, 0f, 0f);
+                    break;
+                case RiderPose.Riding:
+                    pelvisPosition = new Vector3(0f, 0.62f, 0f);
+                    pelvisEuler = new Vector3(8f, -70f, 0f);
+                    armLeftEuler = new Vector3(0f, 0f, 62f);
+                    armRightEuler = new Vector3(0f, 0f, -62f);
+                    thighEuler = new Vector3(-28f, 0f, 0f);
+                    shinEuler = new Vector3(34f, 0f, 0f);
+                    break;
+                case RiderPose.Carving:
+                    pelvisPosition = new Vector3(0f, 0.5f, 0f);
+                    pelvisEuler = new Vector3(18f, -70f, 0f);
+                    armLeftEuler = new Vector3(-15f, 0f, 78f);
+                    armRightEuler = new Vector3(15f, 0f, -78f);
+                    thighEuler = new Vector3(-44f, 0f, 0f);
+                    shinEuler = new Vector3(52f, 0f, 0f);
+                    break;
+                case RiderPose.Sitting:
+                    // Astride the board, torso upright facing the nose, legs
+                    // dangling one off each rail — the pivot-and-wait stance.
+                    pelvisPosition = new Vector3(0f, 0.4f, -0.15f);
+                    pelvisEuler = new Vector3(5f, 0f, 0f);
+                    armLeftEuler = new Vector3(10f, 0f, 28f);
+                    armRightEuler = new Vector3(10f, 0f, -28f);
+                    thighEuler = new Vector3(55f, 0f, 35f);
+                    shinEuler = new Vector3(30f, 0f, 0f);
+                    break;
+                default: // Prone — paddling flat on the deck, head toward the nose.
+                    pelvisPosition = new Vector3(0f, 0.16f, -0.25f);
+                    pelvisEuler = new Vector3(82f, 0f, 0f);
+                    armLeftEuler = new Vector3(-40f, 0f, 75f);
+                    armRightEuler = new Vector3(-40f, 0f, -75f);
+                    thighEuler = new Vector3(-4f, 0f, 0f);
+                    shinEuler = new Vector3(6f, 0f, 0f);
+                    break;
+            }
+        }
+
+        public static Material CreateMaterial(Color color)
+        {
+            // Shader.Find and the pipeline's defaultMaterial return null in player
+            // builds; the shipped Resources asset is the only reliable source.
+            var baseMaterial = Resources.Load<Material>("SurferSolid");
+            Material material;
+            if (baseMaterial != null)
+            {
+                material = new Material(baseMaterial);
+            }
+            else
+            {
+                var pipeline = GraphicsSettings.currentRenderPipeline;
+                var shader = pipeline != null && pipeline.defaultMaterial != null
+                    ? pipeline.defaultMaterial.shader
+                    : Shader.Find("Universal Render Pipeline/Lit");
+                if (shader == null)
+                {
+                    shader = Shader.Find("Hidden/InternalErrorShader");
+                }
+                material = new Material(shader);
+            }
+
+            material.SetColor("_BaseColor", color);
+            return material;
+        }
+    }
+}

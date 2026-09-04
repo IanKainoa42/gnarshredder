@@ -13,6 +13,7 @@ namespace GnarShredder.WaveLab
             Grid = grid;
             StateA = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Wave State A");
             StateB = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Wave State B");
+            StateScratch = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Wave State Scratch");
             PublishedState = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Published Wave State");
             Bathymetry = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32_SFloat, "Bathymetry");
             FluxX = CreateTexture(grid.Width + 1, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Wave Flux X");
@@ -20,6 +21,7 @@ namespace GnarShredder.WaveLab
             AccelerationRhs = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Dispersion RHS");
             AccelerationA = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Dispersion A");
             AccelerationB = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Dispersion B");
+            AccelerationSweep = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Dispersion Sweep");
             BreakerState = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Breaker State");
             BreakerHistory = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Breaker History");
             BreakerStateScratch = CreateTexture(grid.Width, grid.Height, GraphicsFormat.R32G32B32A32_SFloat, "Breaker State Scratch");
@@ -39,6 +41,9 @@ namespace GnarShredder.WaveLab
 
         public RenderTexture StateB { get; }
 
+        /// <summary>Second Heun stage; never Current or Next.</summary>
+        public RenderTexture StateScratch { get; }
+
         public RenderTexture Current => _stateAIsCurrent ? StateA : StateB;
 
         public RenderTexture Next => _stateAIsCurrent ? StateB : StateA;
@@ -56,6 +61,8 @@ namespace GnarShredder.WaveLab
         public RenderTexture AccelerationA { get; }
 
         public RenderTexture AccelerationB { get; }
+
+        public RenderTexture AccelerationSweep { get; }
 
         public RenderTexture BreakerState { get; }
 
@@ -103,6 +110,7 @@ namespace GnarShredder.WaveLab
         {
             ReleaseTexture(StateA);
             ReleaseTexture(StateB);
+            ReleaseTexture(StateScratch);
             ReleaseTexture(PublishedState);
             ReleaseTexture(Bathymetry);
             ReleaseTexture(FluxX);
@@ -110,6 +118,7 @@ namespace GnarShredder.WaveLab
             ReleaseTexture(AccelerationRhs);
             ReleaseTexture(AccelerationA);
             ReleaseTexture(AccelerationB);
+            ReleaseTexture(AccelerationSweep);
             ReleaseTexture(BreakerState);
             ReleaseTexture(BreakerHistory);
             ReleaseTexture(BreakerStateScratch);

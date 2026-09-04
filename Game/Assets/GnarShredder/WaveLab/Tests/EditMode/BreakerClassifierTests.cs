@@ -34,7 +34,11 @@ namespace GnarShredder.WaveLab.Tests
         public void LifecycleAdvancesInOrderAndEventuallyClears()
         {
             var classifier = new BreakerClassifier();
-            var strong = new BreakerInputs(0.9f, 0.5f, 1.2f);
+            // Froude 0.6: a depth-averaged crest speed, half again over the
+            // onset threshold. The kinematic 1.2 of the old fixture sat 0.8
+            // above the threshold and pumped roller energy the bore then took
+            // over three seconds to shed.
+            var strong = new BreakerInputs(0.9f, 0.5f, 0.6f);
             var weak = new BreakerInputs(0.2f, 0.05f, 0.1f);
             var state = BreakerCellState.None;
             var highestPhase = BreakerPhase.None;

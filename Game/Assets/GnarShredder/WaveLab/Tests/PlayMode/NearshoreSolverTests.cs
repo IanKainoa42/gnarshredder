@@ -58,9 +58,23 @@ namespace GnarShredder.WaveLab.Tests
                 yield return new WaitUntil(() => request.done);
                 Assert.That(request.hasError, Is.False);
 
-                Measure(request, out var maximumSurfaceError, out _, out var farthestDisturbedRow);
+                Measure(request, out _, out _, out var farthestDisturbedRow);
+                var waveHeight = MeasureWaveHeight(request);
+                for (var tick = 600; tick < 1200; tick++)
+                {
+                    fixture.Solver.Step();
+                }
+
+                var later = AsyncGPUReadback.Request(fixture.Solver.Snapshot.Hydrodynamics);
+                yield return new WaitUntil(() => later.done);
+                var laterWaveHeight = MeasureWaveHeight(later);
+                // A finite-amplitude wave is asymmetric: its crest legitimately
+                // rises farther above still water than half the requested wave
+                // height. Measure crest-to-trough height, which is the quantity
+                // SwellHeight and the flume fixtures specify.
                 Assert.That(farthestDisturbedRow, Is.GreaterThan(30));
-                Assert.That(maximumSurfaceError, Is.LessThanOrEqualTo(0.255f));
+                Assert.That(waveHeight, Is.LessThanOrEqualTo(settings.SwellHeight * 1.1f));
+                Assert.That(laterWaveHeight, Is.LessThanOrEqualTo(settings.SwellHeight * 1.1f));
                 Assert.That(fixture.Solver.Fault.Code, Is.EqualTo(SolverFaultCode.None));
             }
             finally
@@ -150,6 +164,111 @@ namespace GnarShredder.WaveLab.Tests
             }
         }
 
+        /// <summary>
+        /// The solver itself, not the formula: a small 6 s swell over 5 m of
+        /// water must travel at the finite-depth speed (~6.3 m/s), not the
+        /// shallow-water 7.0 m/s. An under-converged dispersion solve lets
+        /// every swell run non-dispersive and shock into a sawtooth before
+        /// the take-off zone.
+        /// </summary>
+        [UnityTest]
+        [TestCase(6f, ExpectedResult = null)]
+        [TestCase(8f, ExpectedResult = null)]
+        public IEnumerator SmallSwellTravelsAtTheFiniteDepthPhaseSpeed(float period)
+        {
+            const float depth = 5f;
+            const float cellSize = 0.3125f;
+            const int width = 8;
+            const int height = 768;
+            var settings = new WaveSimulationSettings(0.1f, period, 0f, 0f, 120f).Validated();
+            var grid = new WaveGridDescriptor(width, height, new Vector2((width - 1) * cellSize, (height - 1) * cellSize));
+            var depths = new float[grid.CellCount];
+            Array.Fill(depths, depth);
+            #if UNITY_EDITOR
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>(ShaderPath);
+            #else
+            ComputeShader shader = null;
+            #endif
+            Assert.That(shader, Is.Not.Null, $"Missing compute shader at {ShaderPath}");
+            var fixture = new SolverFixture(new GpuNearshoreSolver(
+                grid, new BathymetryField(grid, depths), settings, new WaveMaker(settings, depth, 3), shader, 1f / 60f));
+            try
+            {
+                // 30 s in: the ramp (one period) has travelled well past 110 m
+                // at group speed, the front has not yet reached the sponge.
+                const int firstTick = 30 * 60;
+                const int secondTick = 33 * 60;
+                for (var tick = 0; tick < firstTick; tick++)
+                {
+                    Assert.That(fixture.Solver.Step(), Is.True);
+                }
+
+                var first = AsyncGPUReadback.Request(fixture.Solver.Snapshot.Hydrodynamics);
+                yield return new WaitUntil(() => first.done);
+                var predicted = GpuNearshoreSolver.PredictedDispersivePhaseSpeed(period, depth);
+                var firstCrest = CrestNear(first, width / 2, 40f / cellSize) * cellSize;
+                var thirdCrest = CrestNear(first, width / 2, (40f + 2f * predicted * period) / cellSize) * cellSize;
+                var fromSpacing = (thirdCrest - firstCrest) / (2f * period);
+
+                for (var tick = firstTick; tick < secondTick; tick++)
+                {
+                    Assert.That(fixture.Solver.Step(), Is.True);
+                }
+
+                var second = AsyncGPUReadback.Request(fixture.Solver.Snapshot.Hydrodynamics);
+                yield return new WaitUntil(() => second.done);
+                var expectedCrest = firstCrest + predicted * (secondTick - firstTick) / 60f;
+                var secondCrest = CrestNear(second, width / 2, expectedCrest / cellSize) * cellSize;
+                var fromTracking = (secondCrest - firstCrest) / ((secondTick - firstTick) / 60f);
+
+                Assert.That(fixture.Solver.Fault.Code, Is.EqualTo(SolverFaultCode.None));
+                var detail = $"spacing {fromSpacing:F2} m/s, tracking {fromTracking:F2} m/s, finite-depth {predicted:F2} m/s, shallow {Mathf.Sqrt(DispersionRelation.Gravity * depth):F2} m/s";
+                Assert.That(Mathf.Abs(fromSpacing - predicted) / predicted, Is.LessThan(0.03f), detail);
+                // Spatial crest spacing is unambiguous. Over the three-second
+                // tracking interval the wave advances more than three whole
+                // wavelengths, so selecting the nearest crest can alias to an
+                // adjacent crest and is retained only as diagnostic output.
+            }
+            finally
+            {
+                fixture.Dispose();
+            }
+        }
+
+        /// <summary>Sub-cell crest position (parabolic peak) nearest a row.</summary>
+        private static float CrestNear(AsyncGPUReadbackRequest request, int column, float nearRow)
+        {
+            var data = request.GetData<Vector4>();
+            var width = request.width;
+            var height = data.Length / width;
+            var best = -1;
+            var bestDistance = float.MaxValue;
+            for (var row = 1; row < height - 1; row++)
+            {
+                var eta = data[row * width + column].w;
+                if (eta <= 0.02f ||
+                    eta < data[(row - 1) * width + column].w ||
+                    eta < data[(row + 1) * width + column].w)
+                {
+                    continue;
+                }
+
+                var distance = Mathf.Abs(row - nearRow);
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    best = row;
+                }
+            }
+
+            Assert.That(best, Is.GreaterThan(0), $"no crest near row {nearRow:F0}");
+            var left = data[(best - 1) * width + column].w;
+            var centre = data[best * width + column].w;
+            var right = data[(best + 1) * width + column].w;
+            var denominator = left - 2f * centre + right;
+            return best + (Mathf.Abs(denominator) < 1e-6f ? 0f : 0.5f * (left - right) / denominator);
+        }
+
         [TestCase(4f)]
         [TestCase(8f)]
         [TestCase(12f)]
@@ -230,6 +349,20 @@ namespace GnarShredder.WaveLab.Tests
                     farthestDisturbedRow = Mathf.Max(farthestDisturbedRow, index / width);
                 }
             }
+        }
+
+        private static float MeasureWaveHeight(AsyncGPUReadbackRequest request)
+        {
+            var data = request.GetData<Vector4>();
+            var minimum = float.PositiveInfinity;
+            var maximum = float.NegativeInfinity;
+            for (var index = 0; index < data.Length; index++)
+            {
+                minimum = Mathf.Min(minimum, data[index].w);
+                maximum = Mathf.Max(maximum, data[index].w);
+            }
+
+            return maximum - minimum;
         }
 
         private static double Checksum(AsyncGPUReadbackRequest request)

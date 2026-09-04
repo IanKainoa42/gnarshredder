@@ -1,0 +1,458 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.EnhancedTouch;
+using Touch = UnityEngine.InputSystem.EnhancedTouch.Touch;
+using TouchPhase = UnityEngine.InputSystem.TouchPhase;
+
+namespace GnarShredder.WaveLab
+{
+    public enum SurferControlMode
+    {
+        Auto = 0,
+        Manual = 1
+    }
+
+    /// <summary>
+    /// Keyboard and touch control for the surfboard. Any steering or pose
+    /// input takes over from <see cref="AutoSurfer"/>; the HUD "Control"
+    /// button hands back.
+    ///
+    /// Touch is two thumbs and nothing else — no stick, no buttons. The bottom
+    /// of the screen is split into a left oar and a right oar, and every
+    /// control falls out of how long a thumb stays down and which one went
+    /// before it: alternate them to paddle, hold one to put that hand in the
+    /// water and pivot, hold both to stop, push one up the screen to pop up,
+    /// rest and you sit. <see cref="OarPaddle"/> owns those rules; this class
+    /// turns fingers into presses, releases and swipes and draws the zones.
+    /// The swipe is the one gesture that wants a position rather than a clock,
+    /// so the distance is measured here and the paddle is only told it
+    /// happened.
+    ///
+    /// Keyboard is the same scheme on keys and is deliberately unchanged: A/D
+    /// or Left/Right steer, W/Up paddles, S/Down sits, Shift sprints. Space
+    /// stands, which only adds a key — releasing the paddle still pops you up.
+    ///
+    /// On mobile (<see cref="Application.isMobilePlatform"/>) the zones are
+    /// drawn as an on-screen overlay and read directly from
+    /// <see cref="Touchscreen"/> via <see cref="EnhancedTouchSupport"/>,
+    /// tracking each finger by id rather than routing through legacy IMGUI
+    /// buttons — IMGUI only synthesizes a single emulated mouse pointer from
+    /// touch, so two thumbs would never both register, and two thumbs is the
+    /// whole scheme. Layout is computed in <see cref="Update"/>, not at draw
+    /// time, so the very first frames hit-test against real rectangles.
+    /// </summary>
+    public sealed class SurferInput : MonoBehaviour
+    {
+        private const float SeawardProbeDistance = 4f;
+
+        private SurfboardBody _board;
+        private AutoSurfer _brain;
+        private WaterQueryService _query;
+
+        private float _steer;
+        private float _paddle;
+        private bool _sprintOverride;
+        private bool _sit;
+        private bool _stand;
+
+        private readonly OarPaddle _oars = new OarPaddle();
+        private Rect _guiSafe;
+        private bool _guiSafeKnown;
+        private readonly int[] _oarTouch = { -1, -1 };
+
+        // Where each claimed thumb landed, so the distance it has since
+        // travelled up the screen can be measured. IMGUI coordinates, so up is
+        // a *smaller* y and the rise is press-minus-now.
+        private readonly float[] _oarPressY = { 0f, 0f };
+        private readonly bool[] _oarSwiped = { false, false };
+
+        // Every finger id seen last frame, and the set being filled this frame.
+        // Two sets swapped rather than one rebuilt, so the per-frame scan
+        // allocates nothing.
+        private HashSet<int> _seenTouches = new HashSet<int>();
+        private HashSet<int> _seenScratch = new HashSet<int>();
+
+        private GUIStyle _labelStyle;
+        private Texture2D _zoneTexture;
+
+        public SurferControlMode Mode { get; private set; }
+
+        /// <summary>How far up from the safe-area bottom the oar band reaches,
+        /// so the HUD can keep its own text clear of it.</summary>
+        public float ControlBandHeight { get; private set; }
+
+        public void Bind(SurfboardBody board, AutoSurfer brain)
+        {
+            _board = board;
+            _brain = brain;
+        }
+
+        /// <summary>Optional: lets the assist see the wave astern so it can
+        /// sprint for it. Absent (as in physics-only tests) the assist just
+        /// never sees a set coming.</summary>
+        public void BindWater(WaterQueryService query)
+        {
+            _query = query;
+        }
+
+        public void SetMode(SurferControlMode mode)
+        {
+            Mode = mode;
+            if (_brain != null)
+            {
+                _brain.enabled = mode == SurferControlMode.Auto;
+            }
+
+            if (mode == SurferControlMode.Auto)
+            {
+                _steer = 0f;
+                _paddle = 0f;
+                _sprintOverride = false;
+                _sit = false;
+                _stand = false;
+                _oarTouch[0] = -1;
+                _oarTouch[1] = -1;
+                // The stroke history has to go with the fingers, or coming back
+                // to Manual resumes at a cadence from whenever the player last
+                // let go and the board lurches on the first frame.
+                _oars.Reset(Time.unscaledTime);
+                // The auto brain overwrites steer/paddle every tick but never
+                // touches sit/sprint/stand — clear them on the board or a hold
+                // that was live at the handover survives it.
+                if (_board != null)
+                {
+                    _board.SetSitting(false);
+                    _board.SetSprint(false);
+                    _board.SetStanding(false);
+                }
+            }
+        }
+
+        public void OnEnable()
+        {
+            if (Application.isMobilePlatform && !EnhancedTouchSupport.enabled)
+            {
+                EnhancedTouchSupport.Enable();
+            }
+        }
+
+        public void OnDestroy()
+        {
+            if (_zoneTexture != null)
+            {
+                Destroy(_zoneTexture);
+                _zoneTexture = null;
+            }
+        }
+
+        public void Update()
+        {
+            RefreshLayout();
+
+            var keyboard = Keyboard.current;
+            var left = false;
+            var right = false;
+            var paddleKey = false;
+            var sprint = false;
+            var sitKey = false;
+            var standKey = false;
+
+            if (keyboard != null)
+            {
+                left = keyboard.leftArrowKey.isPressed || keyboard.aKey.isPressed;
+                right = keyboard.rightArrowKey.isPressed || keyboard.dKey.isPressed;
+                paddleKey = keyboard.upArrowKey.isPressed || keyboard.wKey.isPressed;
+                sprint = keyboard.leftShiftKey.isPressed || keyboard.rightShiftKey.isPressed;
+                sitKey = keyboard.sKey.isPressed || keyboard.downArrowKey.isPressed;
+                standKey = keyboard.spaceKey.isPressed;
+            }
+
+            var steer = (right ? 1f : 0f) - (left ? 1f : 0f);
+            var paddle = paddleKey ? 1f : 0f;
+            var oarSit = false;
+            var touched = false;
+
+            if (Application.isMobilePlatform)
+            {
+                // Wall clock, not scaled time: a paddling rhythm is measured
+                // against the player's arms, and the HUD's speed slider must
+                // not retune the cadence thresholds under them.
+                var now = Time.unscaledTime;
+                ReadTouch(now);
+                var oars = _oars.Step(
+                    now, Time.unscaledDeltaTime, _board != null ? _board.Speed : 0f);
+
+                steer = Mathf.Clamp(steer + oars.Steer, -1f, 1f);
+                paddle = Mathf.Max(paddle, oars.Paddle);
+                sprint |= oars.Sprint;
+                oarSit = oars.Sit;
+                standKey |= oars.Stand;
+                touched = oars.Engaged;
+            }
+
+            _steer = steer;
+            _paddle = paddle;
+            _sprintOverride = sprint;
+            _sit = sitKey || oarSit;
+            _stand = standKey;
+
+            if (Mode == SurferControlMode.Auto &&
+                (left || right || paddleKey || sitKey || standKey || sprint || touched))
+            {
+                SetMode(SurferControlMode.Manual);
+            }
+        }
+
+        public void FixedUpdate()
+        {
+            if (_board == null || Mode != SurferControlMode.Manual)
+            {
+                return;
+            }
+
+            var assist = SurfAssist.Decide(_sit, _paddle, _board.Speed, SeawardWaveHeight());
+
+            _board.SetSteer(_steer);
+            _board.SetPaddle(assist.Paddle);
+            // Sprint stays a modifier on a stroke rather than a throttle of its
+            // own, on the cadence exactly as on Shift — asserted alone it would
+            // self-propel the board across flat water and pop the rider up.
+            _board.SetSprint(assist.Sprint || (_sprintOverride && _paddle > 0f));
+            _board.SetSitting(_sit);
+            _board.SetStanding(_stand && !_sit);
+        }
+
+        // A wave "behind you" is one shoreward-travelling swell probed seaward
+        // of the board — the same probe the auto brain uses to decide it is
+        // worth going for.
+        private float SeawardWaveHeight()
+        {
+            if (_query == null)
+            {
+                return 0f;
+            }
+
+            var position = _board.transform.position;
+            _query.TrySample(new Vector2(position.x, position.z - SeawardProbeDistance), out var seaward);
+            return seaward.IsValid ? seaward.SurfaceHeight : 0f;
+        }
+
+        private void RefreshLayout()
+        {
+            var guiSafe = OarZones.GuiSafeArea(Screen.safeArea, Screen.height);
+
+            // A rotation moves both zones out from under the thumbs holding
+            // them, so whatever they were doing is no longer what the player
+            // meant. Start clean rather than leave a phantom hold behind.
+            if (_guiSafeKnown && guiSafe != _guiSafe)
+            {
+                _oarTouch[0] = -1;
+                _oarTouch[1] = -1;
+                _oars.Reset(Time.unscaledTime);
+            }
+
+            _guiSafe = guiSafe;
+            _guiSafeKnown = true;
+            ControlBandHeight = Application.isMobilePlatform
+                ? OarZones.BandHeight(guiSafe) + OarZones.GestureClearance(guiSafe)
+                : 0f;
+        }
+
+        // Reads every active finger directly rather than through GUI.Button so
+        // both thumbs register on the same frame, and tracks each by touchId so
+        // a thumb that slides keeps driving the oar it started on. A finger
+        // that lifts stops appearing here, which is the release edge every one
+        // of these gestures is timed against.
+        private void ReadTouch(float now)
+        {
+            var touches = Touch.activeTouches;
+            var leftAlive = false;
+            var rightAlive = false;
+            _seenScratch.Clear();
+
+            for (var i = 0; i < touches.Count; i++)
+            {
+                var touch = touches[i];
+                var id = touch.touchId;
+                var point = new Vector2(
+                    touch.screenPosition.x, Screen.height - touch.screenPosition.y);
+
+                if (touch.phase == TouchPhase.Ended || touch.phase == TouchPhase.Canceled)
+                {
+                    // Deliberately not recorded as seen: the finger is gone, and
+                    // if its id is ever recycled the next one must read as new.
+                    ReleaseIfClaimed(id, now);
+                    continue;
+                }
+
+                var fresh = !_seenTouches.Contains(id);
+                _seenScratch.Add(id);
+
+                if (id == _oarTouch[0]) { leftAlive = true; TrackSwipe(0, point.y, now); continue; }
+                if (id == _oarTouch[1]) { rightAlive = true; TrackSwipe(1, point.y, now); continue; }
+
+                // Only a fresh touch may claim an oar. A finger that came down
+                // on the HUD and slid into the band must not start a stroke.
+                //
+                // Freshness is "this id was not on screen last frame" rather
+                // than TouchPhase.Began: activeTouches reports a finger's
+                // *latest* phase, so one that lands and moves within a single
+                // frame is already Moved by the time it is read, and gating on
+                // Began would leave the controls dead.
+                if (!fresh || WaveLabHUD.PanelBlocks(point))
+                {
+                    continue;
+                }
+
+                var side = OarZones.Hit(_guiSafe, point);
+                if (side == null)
+                {
+                    continue;
+                }
+
+                var index = (int)side.Value;
+                // A second finger on an oar already held changes nothing: the
+                // oar is in the water either way, and letting it re-press would
+                // hand a resting thumb a free double tap.
+                if (_oarTouch[index] >= 0)
+                {
+                    continue;
+                }
+
+                _oarTouch[index] = id;
+                _oarPressY[index] = point.y;
+                _oarSwiped[index] = false;
+                if (index == 0) { leftAlive = true; } else { rightAlive = true; }
+                _oars.Press(side.Value, now);
+            }
+
+            // Belt and braces: a lift that never reports an Ended phase (a
+            // dropped frame, an interrupted gesture) would otherwise leave a
+            // hand stuck in the water and the board pivoting for ever.
+            if (!leftAlive) { ReleaseSide(OarSide.Left, now); }
+            if (!rightAlive) { ReleaseSide(OarSide.Right, now); }
+
+            (_seenTouches, _seenScratch) = (_seenScratch, _seenTouches);
+        }
+
+        // A claimed thumb pushed far enough up the screen is the pop-up. The
+        // travel is measured from where the finger landed and fires once, so a
+        // thumb that keeps sliding does not re-request it every frame; the flag
+        // is cleared when that oar is claimed again.
+        private void TrackSwipe(int index, float y, float now)
+        {
+            if (_oarSwiped[index] || _oarPressY[index] - y < OarZones.SwipeUpDistance(_guiSafe))
+            {
+                return;
+            }
+
+            _oarSwiped[index] = true;
+            _oars.Swipe((OarSide)index, now);
+        }
+
+        private void ReleaseIfClaimed(int id, float now)
+        {
+            if (id == _oarTouch[0]) { ReleaseSide(OarSide.Left, now); }
+            if (id == _oarTouch[1]) { ReleaseSide(OarSide.Right, now); }
+        }
+
+        private void ReleaseSide(OarSide side, float now)
+        {
+            var index = (int)side;
+            if (_oarTouch[index] < 0)
+            {
+                return;
+            }
+
+            _oarTouch[index] = -1;
+            _oars.Release(side, now);
+        }
+
+        public void OnGUI()
+        {
+            if (!Application.isMobilePlatform)
+            {
+                return;
+            }
+
+            EnsureTouchStyles();
+
+            var previous = GUI.color;
+            DrawZone(OarSide.Left, Localization.Key.TouchOarLeft);
+            DrawZone(OarSide.Right, Localization.Key.TouchOarRight);
+            GUI.color = previous;
+        }
+
+        // The zones have to be visible or the scheme is undiscoverable, and
+        // they have to stay see-through or they cover a third of the wave.
+        // A quarter-strength wash - the faint one read as nothing on a phone
+        // in daylight - that lights up under the thumb is the compromise: with
+        // no OS-level press state, the brightening is the only feedback that
+        // the finger landed. Scale the channels and leave alpha alone —
+        // multiplying the whole colour would fade the panel rather than light
+        // it up.
+        private void DrawZone(OarSide side, Localization.Key label)
+        {
+            var rect = OarZones.Zone(_guiSafe, side);
+            var held = _oarTouch[(int)side] >= 0;
+            GUI.color = held ? new Color(1.7f, 1.7f, 1.7f, 1f) : Color.white;
+            GUI.DrawTexture(rect, _zoneTexture);
+            GUI.color = new Color(1f, 1f, 1f, held ? 0.95f : 0.6f);
+            var caption = _labelStyle.fontSize * 1.6f;
+            GUI.Label(
+                new Rect(rect.x, rect.yMin + caption * 0.4f, rect.width, caption),
+                Localization.Get(label),
+                _labelStyle);
+        }
+
+        private void EnsureTouchStyles()
+        {
+            if (_labelStyle != null)
+            {
+                return;
+            }
+
+            // The HUD draws in raw device pixels — resolution scaling is off —
+            // so a fixed point size is a smear on a 3x phone. Sized off DPI,
+            // the caption is the same physical height everywhere.
+            var dpi = Screen.dpi > 1f ? Screen.dpi : 160f;
+            _labelStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = Mathf.RoundToInt(Mathf.Max(15f, dpi * 0.1f)),
+                alignment = TextAnchor.MiddleCenter,
+                normal = { textColor = Color.white }
+            };
+
+            _zoneTexture = MakePanel(48, 3, new Color(0.55f, 0.85f, 1f, 0.25f));
+        }
+
+        // A flat wash with a brighter rim, baked into one small texture and
+        // stretched. IMGUI has no rounded-rect or outline primitive, and the
+        // rim is what makes the two halves read as two controls rather than as
+        // a tint over the bottom of the screen. Point-filtered and drawn
+        // unstretched at the corners is overkill here — the border is a
+        // deliberate soft glow at this scale.
+        private static Texture2D MakePanel(int size, int border, Color color)
+        {
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+
+            for (var y = 0; y < size; y++)
+            {
+                for (var x = 0; x < size; x++)
+                {
+                    var edge = Mathf.Min(Mathf.Min(x, y), Mathf.Min(size - 1 - x, size - 1 - y));
+                    var alpha = edge < border ? color.a * 3.4f : color.a;
+                    texture.SetPixel(x, y, new Color(color.r, color.g, color.b, Mathf.Clamp01(alpha)));
+                }
+            }
+
+            texture.Apply();
+            return texture;
+        }
+    }
+}

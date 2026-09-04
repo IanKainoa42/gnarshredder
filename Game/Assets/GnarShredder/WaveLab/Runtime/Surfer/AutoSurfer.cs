@@ -1,0 +1,54 @@
+using UnityEngine;
+
+namespace GnarShredder.WaveLab
+{
+    /// <summary>
+    /// Demo brain that drives <see cref="SurfboardBody"/> through the
+    /// wait/paddle/ride/recover loop using <see cref="AutoSurferLogic"/>.
+    /// Deterministic: no randomness, senses the world only through wave samples.
+    /// </summary>
+    public sealed class AutoSurfer : MonoBehaviour
+    {
+        private const float SeawardProbeDistance = 4f;
+        private const float SteerResponseDegrees = 45f;
+
+        private SurfboardBody _board;
+        private WaterQueryService _query;
+        private float _faceSign;
+        private Vector2 _start;
+
+        public SurferPhase Phase { get; private set; }
+
+        public void Bind(SurfboardBody board, WaterQueryService query, float faceSign)
+        {
+            _board = board;
+            _query = query;
+            _faceSign = faceSign;
+            _start = new Vector2(board.transform.position.x, board.transform.position.z);
+        }
+
+        public void FixedUpdate()
+        {
+            if (_board == null || _query == null)
+            {
+                return;
+            }
+
+            var position = _board.transform.position;
+            _query.TrySample(new Vector2(position.x, position.z - SeawardProbeDistance), out var seaward);
+
+            var decision = AutoSurferLogic.Decide(
+                Phase, _board.CenterSample, seaward, _board.Speed, _faceSign,
+                new Vector2(position.x, position.z) - _start);
+            Phase = decision.Phase;
+
+            _board.SetPaddle(decision.Paddle);
+
+            var forward = new Vector3(_board.transform.forward.x, 0f, _board.transform.forward.z);
+            forward = forward.sqrMagnitude > 1e-6f ? forward.normalized : Vector3.forward;
+            var target = new Vector3(decision.TargetHeading.x, 0f, decision.TargetHeading.y);
+            var angle = Vector3.SignedAngle(forward, target, Vector3.up);
+            _board.SetSteer(Mathf.Clamp(angle / SteerResponseDegrees, -1f, 1f));
+        }
+    }
+}

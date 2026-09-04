@@ -1,0 +1,507 @@
+{
+  "name": "hansen-svendsen-1979-051041",
+  "source": {
+    "doiOrUrl": "https://arxiv.org/abs/1902.03021",
+    "locator": "Hansen & Svendsen 1979 (ISVA Tech. Rep. 21, DTU) test 051041: regular waves, T 2.0 s, A 0.018 m (H 0.036 m), h0 0.36 m, plane beach 1:34.26 (the slope quoted by Cienfuegos et al. 2010 and most reuses; Kazolea & Ricchiuto 2019 print 1:32.26, which is inconsistent with the inner-surf heights). Wave height H(x) at 44 stations digitized by square template matching from the raster of Fig. 20 (left) in Kazolea & Ricchiuto 2019 (arXiv:1902.03021, 898x289 px, axes calibrated on the tick marks). Series per gauge: [+H/2, -H/2]. 'breakpoint' marks the station of maximum height (x = 9.84 m).",
+    "digitizationUncertainty": 0.03
+  },
+  "stillWaterDepth": 0.36,
+  "incidentWaveHeight": 0.036,
+  "incidentWavePeriod": 2.0,
+  "bathymetryXZ": [
+    {
+      "x": 0.0,
+      "y": 0.36
+    },
+    {
+      "x": 12.3336,
+      "y": 0.0
+    }
+  ],
+  "gauges": [
+    {
+      "name": "s01",
+      "positionXZ": {
+        "x": 0.18,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0183,
+        -0.0183
+      ]
+    },
+    {
+      "name": "s02",
+      "positionXZ": {
+        "x": 0.52,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0183,
+        -0.0183
+      ]
+    },
+    {
+      "name": "s03",
+      "positionXZ": {
+        "x": 0.81,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0177,
+        -0.0177
+      ]
+    },
+    {
+      "name": "s04",
+      "positionXZ": {
+        "x": 1.17,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0183,
+        -0.0183
+      ]
+    },
+    {
+      "name": "s05",
+      "positionXZ": {
+        "x": 1.4,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0179,
+        -0.0179
+      ]
+    },
+    {
+      "name": "s06",
+      "positionXZ": {
+        "x": 1.69,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0177,
+        -0.0177
+      ]
+    },
+    {
+      "name": "s07",
+      "positionXZ": {
+        "x": 2.03,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0189,
+        -0.0189
+      ]
+    },
+    {
+      "name": "s08",
+      "positionXZ": {
+        "x": 2.29,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0189,
+        -0.0189
+      ]
+    },
+    {
+      "name": "s09",
+      "positionXZ": {
+        "x": 2.55,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0189,
+        -0.0189
+      ]
+    },
+    {
+      "name": "s10",
+      "positionXZ": {
+        "x": 2.87,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0187,
+        -0.0187
+      ]
+    },
+    {
+      "name": "s11",
+      "positionXZ": {
+        "x": 3.23,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0183,
+        -0.0183
+      ]
+    },
+    {
+      "name": "s12",
+      "positionXZ": {
+        "x": 3.49,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0193,
+        -0.0193
+      ]
+    },
+    {
+      "name": "s13",
+      "positionXZ": {
+        "x": 3.8,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0187,
+        -0.0187
+      ]
+    },
+    {
+      "name": "s14",
+      "positionXZ": {
+        "x": 4.09,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.02,
+        -0.02
+      ]
+    },
+    {
+      "name": "s15",
+      "positionXZ": {
+        "x": 4.41,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0198,
+        -0.0198
+      ]
+    },
+    {
+      "name": "s16",
+      "positionXZ": {
+        "x": 4.74,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0198,
+        -0.0198
+      ]
+    },
+    {
+      "name": "s17",
+      "positionXZ": {
+        "x": 5.03,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.02,
+        -0.02
+      ]
+    },
+    {
+      "name": "s18",
+      "positionXZ": {
+        "x": 5.3,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0198,
+        -0.0198
+      ]
+    },
+    {
+      "name": "s19",
+      "positionXZ": {
+        "x": 5.59,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0204,
+        -0.0204
+      ]
+    },
+    {
+      "name": "s20",
+      "positionXZ": {
+        "x": 5.86,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0214,
+        -0.0214
+      ]
+    },
+    {
+      "name": "s21",
+      "positionXZ": {
+        "x": 6.22,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0214,
+        -0.0214
+      ]
+    },
+    {
+      "name": "s22",
+      "positionXZ": {
+        "x": 6.48,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0218,
+        -0.0218
+      ]
+    },
+    {
+      "name": "s23",
+      "positionXZ": {
+        "x": 6.84,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.022,
+        -0.022
+      ]
+    },
+    {
+      "name": "s24",
+      "positionXZ": {
+        "x": 7.08,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0228,
+        -0.0228
+      ]
+    },
+    {
+      "name": "s25",
+      "positionXZ": {
+        "x": 7.39,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0234,
+        -0.0234
+      ]
+    },
+    {
+      "name": "s26",
+      "positionXZ": {
+        "x": 7.68,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.024,
+        -0.024
+      ]
+    },
+    {
+      "name": "s27",
+      "positionXZ": {
+        "x": 7.99,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0244,
+        -0.0244
+      ]
+    },
+    {
+      "name": "s28",
+      "positionXZ": {
+        "x": 8.28,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0254,
+        -0.0254
+      ]
+    },
+    {
+      "name": "s29",
+      "positionXZ": {
+        "x": 8.61,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0272,
+        -0.0272
+      ]
+    },
+    {
+      "name": "s30",
+      "positionXZ": {
+        "x": 8.93,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0283,
+        -0.0283
+      ]
+    },
+    {
+      "name": "s31",
+      "positionXZ": {
+        "x": 9.22,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0303,
+        -0.0303
+      ]
+    },
+    {
+      "name": "s32",
+      "positionXZ": {
+        "x": 9.34,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0313,
+        -0.0313
+      ]
+    },
+    {
+      "name": "s33",
+      "positionXZ": {
+        "x": 9.47,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0327,
+        -0.0327
+      ]
+    },
+    {
+      "name": "s34",
+      "positionXZ": {
+        "x": 9.61,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0343,
+        -0.0343
+      ]
+    },
+    {
+      "name": "s35",
+      "positionXZ": {
+        "x": 9.7,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0347,
+        -0.0347
+      ]
+    },
+    {
+      "name": "breakpoint",
+      "positionXZ": {
+        "x": 9.84,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0354,
+        -0.0354
+      ]
+    },
+    {
+      "name": "s37",
+      "positionXZ": {
+        "x": 10.0,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0333,
+        -0.0333
+      ]
+    },
+    {
+      "name": "s38",
+      "positionXZ": {
+        "x": 10.08,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0268,
+        -0.0268
+      ]
+    },
+    {
+      "name": "s39",
+      "positionXZ": {
+        "x": 10.23,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0307,
+        -0.0307
+      ]
+    },
+    {
+      "name": "s40",
+      "positionXZ": {
+        "x": 10.31,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.021,
+        -0.021
+      ]
+    },
+    {
+      "name": "s41",
+      "positionXZ": {
+        "x": 10.44,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0177,
+        -0.0177
+      ]
+    },
+    {
+      "name": "s42",
+      "positionXZ": {
+        "x": 10.55,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0163,
+        -0.0163
+      ]
+    },
+    {
+      "name": "s43",
+      "positionXZ": {
+        "x": 10.73,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0163,
+        -0.0163
+      ]
+    },
+    {
+      "name": "s44",
+      "positionXZ": {
+        "x": 10.83,
+        "y": 0.0
+      },
+      "surfaceHeightSeries": [
+        0.0155,
+        -0.0155
+      ]
+    }
+  ]
+}

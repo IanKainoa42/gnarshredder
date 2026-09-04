@@ -1,0 +1,222 @@
+using UnityEngine;
+
+namespace GnarShredder.WaveLab
+{
+    /// <summary>
+    /// Rigidbody surfboard floated by four buoyancy probes sampling the cached
+    /// wave field. Consumes wave state only through <see cref="WaterQueryService"/>;
+    /// never touches solver internals.
+    /// </summary>
+    public sealed class SurfboardBody : MonoBehaviour
+    {
+        // Probes sit on a keel line below the deck so the equilibrium submersion
+        // (~0.10 m) leaves the deck visibly proud of the waterline.
+        private static readonly Vector3[] ProbeOffsets =
+        {
+            new Vector3(0f, -0.15f, 0.8f),   // nose
+            new Vector3(0f, -0.15f, -0.8f),  // tail
+            new Vector3(-0.24f, -0.15f, 0f), // left rail
+            new Vector3(0.24f, -0.15f, 0f)   // right rail
+        };
+
+        [SerializeField] private SurfboardTuning tuning = SurfboardTuning.Default;
+
+        private Rigidbody _body;
+        private WaterQueryService _query;
+        private Material _ownedMaterial;
+        private float _steer;
+        private float _paddle;
+        private bool _sitting;
+        private bool _sprint;
+        private bool _standing;
+
+        public Rigidbody Body => _body;
+
+        public WaveSample CenterSample { get; private set; }
+
+        public float Speed => _body == null ? 0f : _body.linearVelocity.magnitude;
+
+        public float SubmergedFraction { get; private set; }
+
+        public float Steer => _steer;
+
+        public float Paddle => _paddle;
+
+        /// <summary>Sprinting is a hard dig, not a multiplier on an existing
+        /// stroke — it implies full effort on its own. Without this, sprint
+        /// held without paddle scaled the thrust by a zero paddle and produced
+        /// no force at all.</summary>
+        public float PaddleEffort => Mathf.Max(_paddle, _sprint ? 1f : 0f);
+
+        public bool Sitting => _sitting;
+
+        public bool Sprinting => _sprint;
+
+        /// <summary>The player is asking to be on their feet. Carried here
+        /// rather than read off the input so the rider only ever reads the
+        /// board, and it changes no force: it is the pose layer's business, and
+        /// <see cref="RiderPoseSolver"/> still refuses it without a wave and
+        /// speed underneath.</summary>
+        public bool Standing => _standing;
+
+        public void Bind(WaterQueryService query)
+        {
+            _query = query;
+        }
+
+        public void AttachOwnedMaterial(Material material)
+        {
+            _ownedMaterial = material;
+        }
+
+        public void OnDestroy()
+        {
+            if (_ownedMaterial != null)
+            {
+                Destroy(_ownedMaterial);
+                _ownedMaterial = null;
+            }
+        }
+
+        public void SetSteer(float value)
+        {
+            _steer = Mathf.Clamp(value, -1f, 1f);
+        }
+
+        public void SetPaddle(float value)
+        {
+            _paddle = Mathf.Clamp01(value);
+        }
+
+        public void SetSitting(bool value)
+        {
+            _sitting = value;
+        }
+
+        public void SetSprint(bool value)
+        {
+            _sprint = value;
+        }
+
+        public void SetStanding(bool value)
+        {
+            _standing = value;
+        }
+
+        public void Awake()
+        {
+            // Without a collider PhysX falls back to a unit inertia tensor, and the
+            // steer torque spins the board violently. Nothing else has colliders, so
+            // this never generates contacts.
+            if (GetComponent<Collider>() == null)
+            {
+                var shape = gameObject.AddComponent<BoxCollider>();
+                shape.size = new Vector3(0.55f, 0.12f, 1.9f);
+            }
+
+            _body = GetComponent<Rigidbody>();
+            if (_body == null)
+            {
+                _body = gameObject.AddComponent<Rigidbody>();
+            }
+
+            _body.mass = 70f;
+            _body.linearDamping = 0.05f;
+            _body.angularDamping = 4f;
+            _body.maxAngularVelocity = 4f;
+            // Rider weight sits low so inverted floating is never a stable state.
+            _body.centerOfMass = new Vector3(0f, -0.25f, 0f);
+            _body.interpolation = RigidbodyInterpolation.Interpolate;
+            _body.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
+        }
+
+        public void FixedUpdate()
+        {
+            if (_query == null || _body == null)
+            {
+                return;
+            }
+
+            var submergedTotal = 0f;
+            for (var index = 0; index < ProbeOffsets.Length; index++)
+            {
+                var world = transform.TransformPoint(ProbeOffsets[index]);
+                _query.TrySample(new Vector2(world.x, world.z), out var sample);
+                var probeVelocity = _body.GetPointVelocity(world);
+                var force = SurfboardPhysics.BuoyancyForce(sample, world, probeVelocity, tuning);
+                _body.AddForceAtPosition(force, world);
+                submergedTotal += SurfboardPhysics.SubmergedFraction(sample, world, tuning);
+            }
+
+            SubmergedFraction = submergedTotal / ProbeOffsets.Length;
+            _query.TrySample(new Vector2(transform.position.x, transform.position.z), out var center);
+            CenterSample = center;
+
+            var hydro = SurfboardPhysics.HydrodynamicForce(
+                center, _body.linearVelocity, transform.forward, SubmergedFraction, tuning);
+            _body.AddForce(hydro);
+            _body.AddForce(SurfboardPhysics.PlaningLift(center, _body.linearVelocity, SubmergedFraction, tuning));
+
+            if (SubmergedFraction > 0f)
+            {
+                // Zero when upright, strongest at 90°+; makes capsize self-correcting.
+                _body.AddTorque(Vector3.Cross(transform.up, Vector3.up) * tuning.RightingTorque);
+
+                var forward = new Vector3(transform.forward.x, 0f, transform.forward.z);
+                forward = forward.sqrMagnitude > 1e-6f ? forward.normalized : Vector3.forward;
+                if (_sitting)
+                {
+                    // Sitting: the legs hang as a sea anchor and a pivot paddle —
+                    // no thrust, quick stop, big yaw authority for spinning to
+                    // face an incoming set.
+                    var horizontal = new Vector3(_body.linearVelocity.x, 0f, _body.linearVelocity.z);
+                    _body.AddForce(-horizontal * tuning.SitDrag);
+                    _body.AddTorque(Vector3.up * (_steer * tuning.SteerTorque * tuning.SitPivotBoost));
+                }
+                else
+                {
+                    var thrust = tuning.PaddleThrust * (_sprint ? tuning.SprintThrust : 1f);
+                    _body.AddForce(forward * (PaddleEffort * thrust));
+                    // Rail pressure grows with speed: the same steer input digs a
+                    // harder, more banked carve the faster the board moves.
+                    var steerAuthority = tuning.SteerTorque +
+                                         tuning.CarveSteer * Mathf.Abs(Vector3.Dot(_body.linearVelocity, forward));
+                    _body.AddTorque(Vector3.up * (_steer * steerAuthority));
+                    _body.AddTorque(forward * (-_steer * steerAuthority * 0.35f));
+                }
+            }
+
+            ContainWithinDomain();
+        }
+
+        // Outside the wave grid there is no water: without containment the board
+        // free-falls off the edge of the world and never comes back.
+        private void ContainWithinDomain()
+        {
+            var grid = _query.Grid;
+            var margin = 1f;
+            var min = grid.Origin + new Vector2(margin, margin);
+            var max = grid.Origin + grid.Size - new Vector2(margin, margin);
+            var position = _body.position;
+            var clampedX = Mathf.Clamp(position.x, min.x, max.x);
+            var clampedZ = Mathf.Clamp(position.z, min.y, max.y);
+            if (Mathf.Approximately(clampedX, position.x) && Mathf.Approximately(clampedZ, position.z))
+            {
+                return;
+            }
+
+            var velocity = _body.linearVelocity;
+            if (position.x < min.x && velocity.x < 0f || position.x > max.x && velocity.x > 0f)
+            {
+                velocity.x = 0f;
+            }
+            if (position.z < min.y && velocity.z < 0f || position.z > max.y && velocity.z > 0f)
+            {
+                velocity.z = 0f;
+            }
+
+            _body.position = new Vector3(clampedX, position.y, clampedZ);
+            _body.linearVelocity = velocity;
+        }
+    }
+}

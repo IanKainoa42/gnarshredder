@@ -39,9 +39,50 @@ namespace GnarShredder.WaveLab.Tests
             Assert.That(beach.DepthAt(Grid.Width / 2, 0), Is.GreaterThan(5f));
         }
 
+        [Test]
+        public void ReefDropsOverALedgeOntoAShelfAndPeelsTowardPlusX()
+        {
+            var reef = BathymetryGenerator.Generate(BathymetryPresetKind.Reef, Grid);
+            var shallowX = 0;
+            var deepX = Grid.Width - 1;
+
+            // Deep water holds right up to the ledge on the shallow side...
+            var ledgeStartZ = Mathf.RoundToInt((Grid.Height - 1) * BathymetryGenerator.ReefLedgeStart);
+            Assert.That(reef.DepthAt(shallowX, ledgeStartZ), Is.EqualTo(BathymetryGenerator.OffshoreDepth).Within(0.05f));
+
+            // ...and the ledge lands on the shelf within its nominal length.
+            var ledgeEndZ = Mathf.RoundToInt((Grid.Height - 1) * (BathymetryGenerator.ReefLedgeStart + BathymetryGenerator.ReefLedgeLength));
+            Assert.That(reef.DepthAt(shallowX, ledgeEndZ), Is.EqualTo(BathymetryGenerator.ReefShelfDepth).Within(0.05f));
+
+            // Mean ledge slope steeper than 1:6 in the production pool — the
+            // plunging Iribarren band for a 2 m, 6.5 s swell; the point beach
+            // is 1:10 there and spills. (Depth is normalized to the domain, so
+            // the slope only means anything on the real 60 x 120 m grid.)
+            var pool = new WaveGridDescriptor(192, 384, new Vector2(60f, 120f));
+            var poolReef = BathymetryGenerator.Generate(BathymetryPresetKind.Reef, pool);
+            var poolStart = Mathf.RoundToInt((pool.Height - 1) * BathymetryGenerator.ReefLedgeStart);
+            var poolEnd = Mathf.RoundToInt((pool.Height - 1) * (BathymetryGenerator.ReefLedgeStart + BathymetryGenerator.ReefLedgeLength));
+            var ledgeRun = (poolEnd - poolStart) * pool.CellSize.y;
+            var ledgeDrop = poolReef.DepthAt(0, poolStart) - poolReef.DepthAt(0, poolEnd);
+            Assert.That(ledgeDrop / ledgeRun, Is.GreaterThan(1f / 6f));
+
+            // The shelf is flat: no second break between the ledge and the beach.
+            var beachZ = Mathf.RoundToInt((Grid.Height - 1) * BathymetryGenerator.ReefBeachStart);
+            for (var z = ledgeEndZ; z <= beachZ; z++)
+            {
+                Assert.That(reef.DepthAt(shallowX, z), Is.EqualTo(BathymetryGenerator.ReefShelfDepth).Within(0.05f));
+            }
+
+            // The ledge sits further shoreward on the +x side, so the break
+            // starts at -x and walks toward +x: a right.
+            var midLedge = (ledgeStartZ + ledgeEndZ) / 2;
+            Assert.That(reef.DepthAt(deepX, midLedge), Is.GreaterThan(reef.DepthAt(shallowX, midLedge) + 1f));
+        }
+
         [TestCase(BathymetryPresetKind.BeachBreak)]
         [TestCase(BathymetryPresetKind.RightPoint)]
         [TestCase(BathymetryPresetKind.LeftPoint)]
+        [TestCase(BathymetryPresetKind.Reef)]
         public void EveryPresetHasPositiveDepthAndAShallowShore(BathymetryPresetKind kind)
         {
             var field = BathymetryGenerator.Generate(kind, Grid);

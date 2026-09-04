@@ -38,6 +38,8 @@ namespace GnarShredder.WaveLab
                     return PointBreakDepth(x, z);
                 case BathymetryPresetKind.LeftPoint:
                     return PointBreakDepth(-x, z);
+                case BathymetryPresetKind.Reef:
+                    return ReefDepth(x, z);
                 default:
                     throw new ArgumentOutOfRangeException(nameof(kind));
             }
@@ -62,6 +64,42 @@ namespace GnarShredder.WaveLab
             var shoreAnchoredShift = contourShift * Mathf.Sin(Mathf.PI * z);
             var warpedZ = Mathf.Clamp01(z - shoreAnchoredShift);
             return BaseBeachDepth(warpedZ);
+        }
+
+        /// <summary>Offshore depth of every preset; the wave maker is tuned to it.</summary>
+        public const float OffshoreDepth = 7f;
+
+        /// <summary>Reef flat depth: bores run over it into the beach.</summary>
+        public const float ReefShelfDepth = 1.5f;
+
+        /// <summary>Normalized z where the ledge starts on the shallow (-x) side.</summary>
+        public const float ReefLedgeStart = 0.40f;
+
+        /// <summary>Normalized length of the ledge: 5.5 m over 24 m of a 120 m
+        /// pool is a 1:4.4 mean slope. With a 2.2 m, 6.5 s swell that is an
+        /// Iribarren number near 1.3 — squarely plunging, where the 1:10 beach
+        /// of the point presets sits at 0.5 on the spilling boundary.</summary>
+        public const float ReefLedgeLength = 0.20f;
+
+        /// <summary>How far shoreward the ledge slides across the pool, -x to
+        /// +x. The break point walks along the ledge at roughly the wave
+        /// celerity times width/shift — about 8 m/s here — so the barrel
+        /// peels rather than closing out.</summary>
+        public const float ReefPeelShift = 0.26f;
+
+        /// <summary>Normalized z where the shelf climbs to the shore. Fixed
+        /// across x so every column still dries at the beach.</summary>
+        public const float ReefBeachStart = 0.86f;
+
+        private static float ReefDepth(float x, float z)
+        {
+            var ledgeStart = ReefLedgeStart + ReefPeelShift * SmoothStep(-0.95f, 0.95f, x);
+            var ledge = SmoothStep(ledgeStart, ledgeStart + ReefLedgeLength, z);
+            var depth = Mathf.Lerp(OffshoreDepth, ReefShelfDepth, ledge);
+
+            var beach = Mathf.Clamp01((z - ReefBeachStart) / (0.98f - ReefBeachStart));
+            depth = Mathf.Lerp(depth, MinimumDepth, beach);
+            return Mathf.Max(MinimumDepth, depth);
         }
 
         private static float BaseBeachDepth(float z)

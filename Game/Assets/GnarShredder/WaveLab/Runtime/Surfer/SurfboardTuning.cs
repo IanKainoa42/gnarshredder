@@ -1,0 +1,81 @@
+using System;
+using UnityEngine;
+
+namespace GnarShredder.WaveLab
+{
+    [Serializable]
+    public struct SurfboardTuning
+    {
+        [Tooltip("Newtons applied upward per probe at full submersion.")]
+        public float BuoyancyStrength;
+
+        [Tooltip("Meters of submersion over which probe buoyancy ramps to full.")]
+        public float ProbeSubmersionRange;
+
+        [Tooltip("Vertical damping per probe while submerged (N·s/m).")]
+        public float VerticalDamping;
+
+        [Tooltip("Drag against sideways slip through the water (N·s/m). High values make the board carve.")]
+        public float LateralGrip;
+
+        [Tooltip("Drag along the board's long axis (N·s/m). Sets paddle responsiveness (tau = mass/drag) and, with PaddleThrust, terminal paddle speed.")]
+        public float ForwardDrag;
+
+        [Tooltip("Newtons of shoreward push per unit roller energy inside broken water. Solver roller energies peak near 0.1, so this is large.")]
+        public float RollerPush;
+
+        [Tooltip("Newtons of forward thrust at full paddle effort.")]
+        public float PaddleThrust;
+
+        [Tooltip("Yaw torque at full steer input (N·m).")]
+        public float SteerTorque;
+
+        [Tooltip("Torque righting the board toward world-up (N·m at 90° tilt). Prevents stable capsize.")]
+        public float RightingTorque;
+
+        [Tooltip("Upward planing lift per (m/s)² of horizontal speed while submerged (N·s²/m²). Makes the board rise and free up at trim speed.")]
+        public float PlaningLift;
+
+        [Tooltip("Multiplier on PaddleThrust while sprint-paddling (Shift).")]
+        public float SprintThrust;
+
+        [Tooltip("Multiplier on SteerTorque while sitting — dangling legs work as a pivot paddle.")]
+        public float SitPivotBoost;
+
+        [Tooltip("Extra linear drag while sitting (N·s/m) — the seated body is a sea anchor.")]
+        public float SitDrag;
+
+        [Tooltip("Extra lateral grip per m/s of along-board speed (N·s²/m²). The rail bites harder the faster the board moves, so turns carve instead of drifting.")]
+        public float CarveGrip;
+
+        [Tooltip("Extra steer torque per m/s of along-board speed (N·m·s/m) — rail pressure grows with speed.")]
+        public float CarveSteer;
+
+        public static SurfboardTuning Default => new SurfboardTuning
+        {
+            // Equilibrium sink = ProbeSubmersionRange * weight / (probes * strength)
+            // ≈ 0.10 m — the deck rides awash instead of hiding under the surface.
+            BuoyancyStrength = 300f,
+            ProbeSubmersionRange = 0.18f,
+            VerticalDamping = 120f,
+            LateralGrip = 220f,
+            ForwardDrag = 45f,
+            RollerPush = 1200f,
+            // Terminal paddle speed = PaddleThrust / ForwardDrag ≈ 1.9 m/s, a strong
+            // surfer's sprint paddle, reached in ~1.6 s (tau = mass/ForwardDrag).
+            PaddleThrust = 85f,
+            SteerTorque = 60f,
+            RightingTorque = 150f,
+            PlaningLift = 6f,
+            // Sprint terminal speed ≈ 1.8 × 1.9 ≈ 3.4 m/s — a burst, not a cruise.
+            SprintThrust = 1.8f,
+            SitPivotBoost = 2.5f,
+            // Tau = mass/SitDrag ≈ 0.8 s: sitting sheds way quickly, which is
+            // exactly what makes the pivot feel planted.
+            SitDrag = 90f,
+            // At 4 m/s these roughly double both grip and steer authority.
+            CarveGrip = 40f,
+            CarveSteer = 14f
+        };
+    }
+}
