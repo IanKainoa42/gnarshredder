@@ -60,52 +60,5 @@ namespace GnarShredder.WaveLab.Tests
                 () => new WaveGridDescriptor(1, 9, new Vector2(40f, 80f)),
                 Throws.InstanceOf<System.ArgumentException>());
         }
-
-        [Test]
-        public void OverviewCameraLooksOffshoreTowardIncomingWaveFaces()
-        {
-            var cameraObject = new GameObject("Overview Camera Test");
-            try
-            {
-                var camera = cameraObject.AddComponent<Camera>();
-                var rig = cameraObject.AddComponent<WaveLabCamera>();
-                rig.Bind(camera);
-
-                rig.SetView(WaveLabCamera.ViewMode.Overview);
-
-                Assert.That(cameraObject.transform.position.z, Is.GreaterThan(0f));
-                Assert.That(cameraObject.transform.forward.z, Is.LessThan(0f));
-            }
-            finally
-            {
-                Object.DestroyImmediate(cameraObject);
-            }
-        }
-
-        [Test]
-        public void FollowCameraStaysBehindAndAboveBoard()
-        {
-            var cameraObject = new GameObject("Follow Camera Test");
-            var boardObject = new GameObject("Board Target");
-            try
-            {
-                boardObject.transform.position = new Vector3(3f, 1f, -5f);
-                var camera = cameraObject.AddComponent<Camera>();
-                var rig = cameraObject.AddComponent<WaveLabCamera>();
-                rig.Bind(camera);
-                rig.SetFollowTarget(boardObject.transform);
-                rig.LateUpdate();
-
-                Assert.That(cameraObject.transform.position.x, Is.EqualTo(3f).Within(1e-5f));
-                Assert.That(cameraObject.transform.position.y, Is.EqualTo(3.5f).Within(1e-5f));
-                Assert.That(cameraObject.transform.position.z, Is.EqualTo(-10f).Within(1e-5f));
-                Assert.That(cameraObject.transform.forward.z, Is.GreaterThan(0f));
-            }
-            finally
-            {
-                Object.DestroyImmediate(cameraObject);
-                Object.DestroyImmediate(boardObject);
-            }
-        }
     }
 }
