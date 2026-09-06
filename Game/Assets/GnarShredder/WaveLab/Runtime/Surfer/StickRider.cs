@@ -25,6 +25,13 @@ namespace GnarShredder.WaveLab
         /// a dead window under the swipe.</summary>
         private const float RideDecayRate = 2f;
 
+        /// <summary>Leg segment lengths. The knee hangs a thigh below the hip
+        /// and the foot a shin below the knee, so these set how far the feet
+        /// fall from the pelvis at a given fold.</summary>
+        public const float ThighLength = 0.42f;
+
+        public const float ShinLength = 0.4f;
+
         private SurfboardBody _board;
         private Material _material;
         private float _rideTimer;
@@ -130,10 +137,10 @@ namespace GnarShredder.WaveLab
 
             _armLeft = Limb("Arm L", _chest, new Vector3(-0.2f, 0.45f, 0f), 0.55f, 0.09f, up: false);
             _armRight = Limb("Arm R", _chest, new Vector3(0.2f, 0.45f, 0f), 0.55f, 0.09f, up: false);
-            _thighLeft = Limb("Thigh L", _pelvis, new Vector3(-0.11f, 0f, 0f), 0.42f, 0.11f, up: false);
-            _shinLeft = Limb("Shin L", _thighLeft, new Vector3(0f, -0.42f, 0f), 0.4f, 0.09f, up: false);
-            _thighRight = Limb("Thigh R", _pelvis, new Vector3(0.11f, 0f, 0f), 0.42f, 0.11f, up: false);
-            _shinRight = Limb("Shin R", _thighRight, new Vector3(0f, -0.42f, 0f), 0.4f, 0.09f, up: false);
+            _thighLeft = Limb("Thigh L", _pelvis, new Vector3(-0.11f, 0f, 0f), ThighLength, 0.11f, up: false);
+            _shinLeft = Limb("Shin L", _thighLeft, new Vector3(0f, -ThighLength, 0f), ShinLength, 0.09f, up: false);
+            _thighRight = Limb("Thigh R", _pelvis, new Vector3(0.11f, 0f, 0f), ThighLength, 0.11f, up: false);
+            _shinRight = Limb("Shin R", _thighRight, new Vector3(0f, -ThighLength, 0f), ShinLength, 0.09f, up: false);
 
             ApplyPose(RiderPose.Prone, 1f);
         }
@@ -177,6 +184,13 @@ namespace GnarShredder.WaveLab
                 pelvisEuler.z += -shift.x * 14f;
             }
 
+            // Feet last: the pose's pelvis height and the weight shift are both
+            // authored by eye, and either can push the soles through the deck.
+            // Standing the pelvis on top of its own leg fold is the only thing
+            // that keeps them on the board.
+            pelvisPosition.y = GroundedPelvisHeight(
+                pose, pelvisPosition.y, pelvisEuler.x, thighEuler.x, shinEuler.x);
+
             _pelvis.localPosition = Vector3.Lerp(_pelvis.localPosition, pelvisPosition, blend);
             BlendJoint(_pelvis, pelvisEuler, blend);
             BlendJoint(_armLeft, armLeftEuler, blend);
@@ -190,12 +204,46 @@ namespace GnarShredder.WaveLab
             BlendJoint(_shinRight, shinEuler, blend);
         }
 
+        /// <summary>How far below the pelvis the sole ends up, in rider-root
+        /// metres. Unity composes euler angles as Ry.Rx.Rz, and Ry leaves the
+        /// y component of a vector alone, so a limb chain carrying only pitch
+        /// collapses to the summed pitches — which is why the pelvis yaw of the
+        /// surf stance drops out of this entirely. Roll does not collapse, but
+        /// the only roll here is the carve lean at 14 degrees, worth under two
+        /// centimetres of lift: it can never push a foot down.</summary>
+        public static float FootDrop(float pelvisPitch, float thighPitch, float shinPitch)
+        {
+            var thigh = (pelvisPitch + thighPitch) * Mathf.Deg2Rad;
+            var shin = thigh + shinPitch * Mathf.Deg2Rad;
+            return ThighLength * Mathf.Cos(thigh) + ShinLength * Mathf.Cos(shin);
+        }
+
+        /// <summary>The pelvis height that keeps this pose's soles on the deck.
+        /// Never lowers a pose — the authored height wins wherever it already
+        /// clears — so the silhouette the art asked for survives everywhere it
+        /// was reachable in the first place.</summary>
+        public static float GroundedPelvisHeight(
+            RiderPose pose, float authoredHeight, float pelvisPitch, float thighPitch, float shinPitch)
+        {
+            return StandsOnItsFeet(pose)
+                ? Mathf.Max(authoredHeight, SurferRig.DeckTopAboveRider + FootDrop(pelvisPitch, thighPitch, shinPitch))
+                : authoredHeight;
+        }
+
+        /// <summary>Whether the pose puts both soles on the deck. Sitting is the
+        /// exception on purpose: the legs straddle the rails and hang in the
+        /// water, and its thigh yaw/roll break the pitch-only collapse
+        /// <see cref="FootDrop"/> relies on.</summary>
+        public static bool StandsOnItsFeet(RiderPose pose) => pose != RiderPose.Sitting;
+
         private static void BlendJoint(Transform joint, Vector3 targetEuler, float blend)
         {
             joint.localRotation = Quaternion.Slerp(joint.localRotation, Quaternion.Euler(targetEuler), blend);
         }
 
-        private static void GetPoseTargets(
+        /// <summary>Authored joint targets per pose. Public so the foot-on-deck
+        /// test drives the same numbers the rig does.</summary>
+        public static void GetPoseTargets(
             RiderPose pose,
             out Vector3 pelvisPosition,
             out Vector3 pelvisEuler,
