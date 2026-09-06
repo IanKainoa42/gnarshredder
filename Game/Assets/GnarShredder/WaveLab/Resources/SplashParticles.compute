@@ -1,7 +1,8 @@
-// Splash particles: breaking cells and the lip become emitters. Rendering
-// only — reads the completed snapshot and the lip columns, never writes
-// anything the solver reads.
+// Splash particles: breaking cells, the crest itself and the lip columns
+// all become emitters. Rendering only — reads the completed snapshot and
+// the lip columns, never writes anything the solver reads.
 #pragma kernel Emit
+#pragma kernel EmitCrest
 #pragma kernel EmitLip
 #pragma kernel Update
 
@@ -49,6 +50,20 @@ float _DryDepth;
 uint _LipCount;
 // Particles per second from one lip column at full curl.
 float _LipRate;
+// Particles per second from one crest cell at full strength.
+float _CrestRate;
+// Froude number the crest has to reach before it throws anything. Below
+// the classifier's onset on purpose: the curl starts while the face is
+// still steepening.
+float _CrestFroude;
+// Crest height and face drop a peak needs before it counts as a lip;
+// keeps wind chop and the swash edge from sparkling.
+float _CrestMinEta;
+float _CrestMinFace;
+// Cells skipped at every wall: the paddle row and the sponge seams hold a
+// permanently fast, permanently steep cell that would weld a fountain to
+// the pool edge.
+int _CrestEdgeCells;
 
 uint Hash(uint x)
 {
@@ -66,6 +81,12 @@ uint SpawnCount(float expected, uint key, uint cap)
     uint count = (uint)floor(expected);
     if (Rand(key) < frac(expected)) count++;
     return min(count, cap);
+}
+
+float SampleEta(int2 cell)
+{
+    int2 clamped = clamp(cell, int2(0, 0), _GridSize - int2(1, 1));
+    return _Hydrodynamics[clamped].w;
 }
 
 void Spawn(Splash p)
@@ -108,6 +129,79 @@ void Emit(uint3 id : SV_DispatchThreadID)
         p.velocity = float3(planar.x, up, planar.y);
         p.life = 0.5 + 0.9 * Rand(seed + 5u);
         p.seed = Rand(seed + 6u);
+        Spawn(p);
+    }
+}
+
+// The crest as the lip. A cell qualifies when it is the high point along
+// its own travel direction, the face in front of it drops away, and it is
+// moving fast enough (Froude) to pitch — then it throws sparks forward at
+// the speed that lands them in the trough. Independent of the breaker
+// classifier, so the curl and the barrel show up while the wave is still
+// steepening rather than only where a roller has already been tracked.
+[numthreads(8, 8, 1)]
+void EmitCrest(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_GridSize.x || id.y >= (uint)_GridSize.y) return;
+    int2 cell = int2(id.xy);
+    int2 last = _GridSize - int2(1, 1);
+    if (any(cell < _CrestEdgeCells) || any(cell > last - _CrestEdgeCells)) return;
+
+    float4 hydro = _Hydrodynamics[cell];
+    float depth = hydro.x;
+    float eta = hydro.w;
+    if (depth <= _DryDepth || eta < _CrestMinEta) return;
+
+    float2 vel = hydro.yz / max(depth, 0.05);
+    float speedWater = length(vel);
+    float froude = speedWater / sqrt(9.81 * max(depth, 0.05));
+    if (froude < _CrestFroude) return;
+
+    float2 dir = speedWater > 1e-4 ? vel / speedWater : float2(0.0, 1.0);
+    // A three-cell stencil, not one: at sub-metre cells a single-cell peak
+    // test lights up every ripple instead of the wave.
+    if (eta < SampleEta(cell - int2(round(dir * 3.0)))) return;
+
+    float cellLength = max(0.05, length(dir * _CellSize.xy));
+    float troughEta = eta;
+    for (int step = 2; step <= 10; step += 2)
+    {
+        troughEta = min(troughEta, SampleEta(cell + int2(round(dir * (float)step))));
+    }
+
+    float faceHeight = eta - troughEta;
+    if (faceHeight < _CrestMinFace) return;
+
+    uint key = (id.y * (uint)_GridSize.x + id.x) * 26417u + _Frame * 104729u + 13u;
+    float strength = saturate(0.15 + 0.85 * saturate((froude - _CrestFroude) / 0.25)) *
+                     saturate(faceHeight / 0.6);
+    uint count = SpawnCount(_CrestRate * strength * _DeltaTime, key, 3u);
+    if (count == 0u) return;
+
+    // Thrown at the wave's own celerity, not merely fast enough to land in
+    // the trough: a spark slower than sqrt(g*h) is overtaken by the crest
+    // that threw it, so it rides the face instead of pitching off it, which
+    // reads as sparks sitting on the wave. A plunging lip leaves at about c
+    // and lands out in front, so lead c by a margin that grows with how hard
+    // the crest is pitching.
+    float celerity = sqrt(9.81 * max(depth, 0.05));
+    float throwSpeed = celerity * (1.0 + 0.45 * strength);
+    float2 crestLine = float2(-dir.y, dir.x);
+    float2 world = _GridOrigin.xy + float2(id.xy) * _CellSize.xy;
+    for (uint k = 0u; k < count; k++)
+    {
+        uint seed = key + k * 7331u;
+        float along = (Rand(seed + 1u) - 0.5) * cellLength * 1.5;
+        float2 origin = world + crestLine * along;
+        Splash p;
+        p.position = float3(origin.x, eta + 0.05 + 0.25 * Rand(seed + 2u), origin.y);
+        float lift = (0.8 + 2.2 * strength) * (0.5 + 0.5 * Rand(seed + 3u));
+        float2 spread = float2(Rand(seed + 4u) - 0.5, Rand(seed + 5u) - 0.5) * 0.6;
+        p.velocity = float3(dir.x * throwSpeed + spread.x, lift, dir.y * throwSpeed + spread.y);
+        // Long enough to arc over the face and land ahead of it; the update
+        // kernel kills it the moment it drops back through the surface.
+        p.life = 1.0 + 0.8 * Rand(seed + 6u);
+        p.seed = 1.0 + Rand(seed + 7u);
         Spawn(p);
     }
 }

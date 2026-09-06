@@ -6,8 +6,9 @@ namespace GnarShredder.WaveLab
 {
     /// <summary>
     /// Breaking water as particle emitters: wherever the roller runs, sparks
-    /// leave the surface with the flow and the break direction; every drawn
-    /// lip column throws a curtain of them off the crest into the trough.
+    /// leave the surface with the flow and the break direction; every crest
+    /// moving fast enough throws them forward off its own face, and every
+    /// drawn lip column throws a curtain of them from the crest to the trough.
     /// All fly ballistically and die when they fall back through the surface.
     /// Reads only the completed snapshot and the lip columns; the simulation
     /// never sees it.
@@ -26,6 +27,7 @@ namespace GnarShredder.WaveLab
         private readonly float[] _lipData;
         private readonly Bounds _bounds;
         private readonly int _emitKernel;
+        private readonly int _emitCrestKernel;
         private readonly int _emitLipKernel;
         private readonly int _updateKernel;
         private uint _frame;
@@ -49,6 +51,7 @@ namespace GnarShredder.WaveLab
             if (_compute != null)
             {
                 _emitKernel = _compute.FindKernel("Emit");
+                _emitCrestKernel = _compute.FindKernel("EmitCrest");
                 _emitLipKernel = _compute.FindKernel("EmitLip");
                 _updateKernel = _compute.FindKernel("Update");
             }
@@ -60,6 +63,8 @@ namespace GnarShredder.WaveLab
             _lipColumns = new GraphicsBuffer(GraphicsBuffer.Target.Structured, Mathf.Max(1, grid.Width), LipStride);
             _lipData = new float[Mathf.Max(1, grid.Width) * 8];
             _bounds = new Bounds(Vector3.zero, new Vector3(grid.Size.x + 10f, 30f, grid.Size.y + 10f));
+            CrestRate = EnvFloat("WAVELAB_CREST_RATE", CrestRate);
+            CrestFroude = EnvFloat("WAVELAB_CREST_FROUDE", CrestFroude);
         }
 
         public WaveGridDescriptor Grid { get; }
@@ -71,6 +76,24 @@ namespace GnarShredder.WaveLab
 
         /// <summary>Particles per second from one lip column at full curl.</summary>
         public float LipRate { get; set; } = 220f;
+
+        /// <summary>Particles per second from one crest cell at full strength.
+        /// Override with WAVELAB_CREST_RATE.</summary>
+        public float CrestRate { get; set; } = 14f;
+
+        /// <summary>Froude number a crest reaches before it throws anything.
+        /// Deliberately under the classifier's onset so the curl starts while
+        /// the face is still steepening. Override with WAVELAB_CREST_FROUDE.</summary>
+        public float CrestFroude { get; set; } = 0.22f;
+
+        /// <summary>Crest height and face drop a peak needs to count as a lip.</summary>
+        public float CrestMinEta { get; set; } = 0.15f;
+
+        public float CrestMinFace { get; set; } = 0.2f;
+
+        /// <summary>Cells ignored at every wall: the paddle row and the sponge
+        /// seams hold a permanently steep, permanently fast cell.</summary>
+        public int CrestEdgeCells { get; set; } = 6;
 
         /// <param name="deltaTime">Simulation seconds advanced this frame; zero
         /// freezes the sparks with the water.</param>
@@ -101,6 +124,16 @@ namespace GnarShredder.WaveLab
                 _compute.SetTexture(_emitKernel, "_BreakerState", snapshot.BreakerState);
                 _compute.SetTexture(_emitKernel, "_RollerEnergy", snapshot.RollerEnergy);
                 _compute.Dispatch(_emitKernel, (Grid.Width + 7) / 8, (Grid.Height + 7) / 8, 1);
+
+                _compute.SetFloat("_CrestRate", CrestRate);
+                _compute.SetFloat("_CrestFroude", CrestFroude);
+                _compute.SetFloat("_CrestMinEta", CrestMinEta);
+                _compute.SetFloat("_CrestMinFace", CrestMinFace);
+                _compute.SetInt("_CrestEdgeCells", CrestEdgeCells);
+                _compute.SetBuffer(_emitCrestKernel, "_Particles", _particles);
+                _compute.SetBuffer(_emitCrestKernel, "_Counter", _counter);
+                _compute.SetTexture(_emitCrestKernel, "_Hydrodynamics", snapshot.Hydrodynamics);
+                _compute.Dispatch(_emitCrestKernel, (Grid.Width + 7) / 8, (Grid.Height + 7) / 8, 1);
 
                 if (lip != null && lip.IsReady)
                 {
@@ -152,6 +185,16 @@ namespace GnarShredder.WaveLab
                 _lipData[offset + 6] = column.Direction.x;
                 _lipData[offset + 7] = column.Direction.y;
             }
+        }
+
+        private static float EnvFloat(string name, float fallback)
+        {
+            var raw = Environment.GetEnvironmentVariable(name);
+            return !string.IsNullOrEmpty(raw) &&
+                   float.TryParse(raw, System.Globalization.NumberStyles.Float,
+                       System.Globalization.CultureInfo.InvariantCulture, out var value)
+                ? value
+                : fallback;
         }
 
         public void Dispose()
