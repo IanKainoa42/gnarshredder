@@ -15,6 +15,11 @@ namespace GnarShredder.WaveLab
         /// it is running on a Mac.</summary>
         public static bool HasKeyboard => !Application.isMobilePlatform || IosAppOnMac;
 
+        /// <summary>Touch controls belong on a touch screen. The iOS build on
+        /// a Mac has a mouse and a keyboard and no touch surface, so the oar
+        /// pads stay off there.</summary>
+        public static bool HasTouch => Application.isMobilePlatform && !IosAppOnMac;
+
         /// <summary>The iOS binary running under macOS (TestFlight "Mac" or
         /// "Designed for iPad" in Xcode). Only the iOS engine module exposes
         /// the flag; the macOS standalone module does not have it at all.</summary>

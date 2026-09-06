@@ -221,7 +221,7 @@ namespace GnarShredder.WaveLab
                 // The band depends on where the player dragged them, so it is
                 // asked for rather than assumed.
                 var band = surferInput != null ? surferInput.ControlBandHeight : 0f;
-                var hintY = Application.isMobilePlatform
+                var hintY = WaveLabPlatform.HasTouch
                     ? Screen.height - Screen.safeArea.yMin - band - 28f
                     : Screen.height - 34f;
                 GUI.Label(

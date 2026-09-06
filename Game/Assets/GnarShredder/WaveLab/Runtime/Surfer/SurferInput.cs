@@ -134,7 +134,7 @@ namespace GnarShredder.WaveLab
 
         public void OnEnable()
         {
-            if (Application.isMobilePlatform && !EnhancedTouchSupport.enabled)
+            if (WaveLabPlatform.HasTouch && !EnhancedTouchSupport.enabled)
             {
                 EnhancedTouchSupport.Enable();
             }
@@ -161,15 +161,12 @@ namespace GnarShredder.WaveLab
             var sitKey = false;
             var standKey = false;
 
-            if (keyboard != null)
-            {
-                left = keyboard.leftArrowKey.isPressed || keyboard.aKey.isPressed;
-                right = keyboard.rightArrowKey.isPressed || keyboard.dKey.isPressed;
-                paddleKey = keyboard.upArrowKey.isPressed || keyboard.wKey.isPressed;
-                sprint = keyboard.leftShiftKey.isPressed || keyboard.rightShiftKey.isPressed;
-                sitKey = keyboard.sKey.isPressed || keyboard.downArrowKey.isPressed;
-                standKey = keyboard.spaceKey.isPressed;
-            }
+            left = KeyHeld(keyboard, Key.LeftArrow, KeyCode.LeftArrow) || KeyHeld(keyboard, Key.A, KeyCode.A);
+            right = KeyHeld(keyboard, Key.RightArrow, KeyCode.RightArrow) || KeyHeld(keyboard, Key.D, KeyCode.D);
+            paddleKey = KeyHeld(keyboard, Key.UpArrow, KeyCode.UpArrow) || KeyHeld(keyboard, Key.W, KeyCode.W);
+            sprint = KeyHeld(keyboard, Key.LeftShift, KeyCode.LeftShift) || KeyHeld(keyboard, Key.RightShift, KeyCode.RightShift);
+            sitKey = KeyHeld(keyboard, Key.S, KeyCode.S) || KeyHeld(keyboard, Key.DownArrow, KeyCode.DownArrow);
+            standKey = KeyHeld(keyboard, Key.Space, KeyCode.Space);
 
             var steer = (right ? 1f : 0f) - (left ? 1f : 0f);
             var paddle = paddleKey ? 1f : 0f;
@@ -203,7 +200,7 @@ namespace GnarShredder.WaveLab
 
             var weightShift = new Vector2(steer, longitudinal);
 
-            if (Application.isMobilePlatform)
+            if (WaveLabPlatform.HasTouch)
             {
                 // Wall clock, not scaled time: a paddling rhythm is measured
                 // against the player's arms, and the HUD's speed slider must
@@ -241,6 +238,25 @@ namespace GnarShredder.WaveLab
             {
                 SetMode(SurferControlMode.Manual);
             }
+        }
+
+        // The Input System has no keyboard on iOS at all (its device table
+        // says so), and the iOS build is what TestFlight installs on a Mac.
+        // There the hardware keys arrive through the legacy Input Manager
+        // only — UnityView+Keyboard.mm turns UIKeyCommands into
+        // UnitySetKeyboardKeyState — so both sources are read. The project
+        // keeps "Active Input Handling: Both" for exactly this reason.
+        private static bool KeyHeld(Keyboard keyboard, Key key, KeyCode legacy)
+        {
+            if (keyboard != null && keyboard[key].isPressed)
+            {
+                return true;
+            }
+#if ENABLE_LEGACY_INPUT_MANAGER
+            return Input.GetKey(legacy);
+#else
+            return false;
+#endif
         }
 
         public void FixedUpdate()
@@ -294,7 +310,7 @@ namespace GnarShredder.WaveLab
 
             _guiSafe = guiSafe;
             _guiSafeKnown = true;
-            ControlBandHeight = Application.isMobilePlatform
+            ControlBandHeight = WaveLabPlatform.HasTouch
                 ? OarZones.BandHeight(guiSafe) + OarZones.GestureClearance(guiSafe)
                 : 0f;
         }
@@ -411,7 +427,7 @@ namespace GnarShredder.WaveLab
 
         public void OnGUI()
         {
-            if (!Application.isMobilePlatform)
+            if (!WaveLabPlatform.HasTouch)
             {
                 return;
             }
