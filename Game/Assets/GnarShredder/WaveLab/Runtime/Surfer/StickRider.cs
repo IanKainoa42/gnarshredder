@@ -55,6 +55,7 @@ namespace GnarShredder.WaveLab
         private Quaternion _mountRotation;
 
         private float _wipeoutTimer;
+        private float _standGrace;
         private Vector3 _tumbleVelocity;
         private Vector3 _tumbleSpin;
 
@@ -156,7 +157,15 @@ namespace GnarShredder.WaveLab
                     _board.Standing,
                     alreadyStanding);
 
-                Stress = StandsOnTheBoard(Pose)
+                // A fall in progress outlives the pose that started it. A bore
+                // running the board down drops the pose to prone the moment it
+                // bites, so gating on this tick's pose alone would let the very
+                // thing that beats a rider hand their meter straight back.
+                _standGrace = WipeoutSolver.StepGrace(
+                    _standGrace, StandsOnTheBoard(Pose), Time.deltaTime);
+                var footed = StandsOnTheBoard(Pose) || _standGrace > 0f;
+
+                Stress = footed
                     ? WipeoutSolver.Stress(
                         _board.transform.up,
                         _board.CenterSample.IsValid ? _board.CenterSample.SurfaceNormal : Vector3.up,
@@ -166,7 +175,7 @@ namespace GnarShredder.WaveLab
                         _board.Speed)
                     : 0f;
                 Balance = WipeoutSolver.Step(Balance, Stress, Time.deltaTime);
-                if (Balance <= 0f && StandsOnTheBoard(Pose))
+                if (Balance <= 0f && footed)
                 {
                     BeginWipeout();
                     return;
@@ -242,6 +251,7 @@ namespace GnarShredder.WaveLab
         private void Remount()
         {
             _wipeoutTimer = 0f;
+            _standGrace = 0f;
             Balance = 1f;
             Stress = 0f;
             Pose = RiderPose.Prone;

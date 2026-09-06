@@ -239,6 +239,18 @@ namespace GnarShredder.WaveLab
         /// <summary>How fast the framing height follows the deck.</summary>
         private const float RiderHeightResponsiveness = 6f;
 
+        /// <summary>What the shot is about. Normally the board, because the
+        /// rider is bolted to it and its transform is the steadier of the two.
+        /// A rider being tumbled is not on it any more, and the board keeps
+        /// planing on without them — following it there would leave the camera
+        /// watching an empty deck while the fall, which is the whole point of
+        /// the shot, happens off-frame. Only the position moves across: the
+        /// heading stays the board's, because a tumbling rider is spinning.</summary>
+        private Vector3 AnchorPosition()
+        {
+            return _rider != null && _rider.Wiped ? _rider.transform.position : followTarget.position;
+        }
+
         /// <summary>The board floats on a wave field that only refreshes when a
         /// GPU readback lands, so its height arrives in steps. Framing off the
         /// raw value puts every one of those steps in the shot; the eye and the
@@ -247,7 +259,7 @@ namespace GnarShredder.WaveLab
         /// the ride.</summary>
         private Vector3 SteadyRider()
         {
-            var raw = followTarget.position;
+            var raw = AnchorPosition();
             if (Instant || !_hasRiderHeight)
             {
                 _riderHeight = raw.y;
@@ -672,7 +684,7 @@ namespace GnarShredder.WaveLab
 
             // A straight lerp of the two offsets passes over the rider's head
             // at mid-swing, which is the arc the shot wants.
-            var desired = ClearWater(Vector3.Lerp(overhead, ride, swing), followTarget.position);
+            var desired = ClearWater(Vector3.Lerp(overhead, ride, swing), AnchorPosition());
             var aim = Vector3.Lerp(overheadAim, rideAim, swing);
             var position = Glide(desired, responsiveness);
             transform.SetPositionAndRotation(position, Turn(aim - position, responsiveness));
@@ -696,7 +708,7 @@ namespace GnarShredder.WaveLab
             var lift = SmoothedLift(rider);
             var desired = ClearWater(
                 rider - heading * distance + Vector3.up * (height + lift * RiseGain),
-                followTarget.position);
+                AnchorPosition());
             var position = Glide(desired, responsiveness);
             var pull = Mathf.Clamp01(lift / FullTiltLift) * TiltAimPull;
             var lookTarget = rider + heading * (aimAhead * (1f - pull)) + Vector3.up * aimHeight;

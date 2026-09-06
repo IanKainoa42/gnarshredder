@@ -77,6 +77,69 @@ namespace GnarShredder.WaveLab.Tests
         }
 
         [Test]
+        public void AFallInProgressOutlivesTheStanceThatStartedIt()
+        {
+            var grace = WipeoutSolver.StepGrace(0f, standing: true, deltaTime: 1f / 60f);
+            Assert.That(grace, Is.EqualTo(WipeoutSolver.StandGraceSeconds));
+
+            // Standing ends. The window has to still be open a moment later,
+            // because a rider mid-fall is no longer in a standing pose.
+            for (var step = 0; step < 12; step++)
+            {
+                grace = WipeoutSolver.StepGrace(grace, standing: false, deltaTime: 1f / 60f);
+            }
+
+            Assert.That(grace, Is.GreaterThan(0f), "0.2 s after letting go the fall is still live");
+
+            for (var step = 0; step < 40; step++)
+            {
+                grace = WipeoutSolver.StepGrace(grace, standing: false, deltaTime: 1f / 60f);
+            }
+
+            Assert.That(grace, Is.EqualTo(0f), "and it closes, so a paddler never accrues stress");
+        }
+
+        [Test]
+        public void ABoreThatStopsTheBoardStillTakesTheRider()
+        {
+            // The whole reason the window exists. Whitewater deep enough to
+            // biff a rider is also deep enough to drag the board under
+            // RiderPoseSolver.DropSpeed, which drops the pose to prone. Gate
+            // the drain on this tick's pose alone and the bore cancels its own
+            // stress on the frame it bites, handing back a full meter.
+            var stress = WipeoutSolver.Stress(
+                Quaternion.Euler(0f, 0f, 70f) * Vector3.up, Vector3.up,
+                submergedFraction: 0.9f, rollerEnergy: 0.1f, steer: 0f, speed: 1f);
+            Assert.That(stress, Is.GreaterThan(WipeoutSolver.Tolerance));
+
+            var balance = 1f;
+            var grace = WipeoutSolver.StandGraceSeconds;
+            var deltaTime = 1f / 60f;
+            var standing = true;
+            var fellAfter = float.PositiveInfinity;
+            for (var step = 0; step < 60 && balance > 0f; step++)
+            {
+                // The board bogs down a tenth of a second in.
+                if (step == 6)
+                {
+                    standing = false;
+                }
+
+                grace = WipeoutSolver.StepGrace(grace, standing, deltaTime);
+                var footed = standing || grace > 0f;
+                balance = WipeoutSolver.Step(balance, footed ? stress : 0f, deltaTime);
+                if (balance <= 0f)
+                {
+                    fellAfter = (step + 1) * deltaTime;
+                }
+            }
+
+            Assert.That(balance, Is.EqualTo(0f), "the bore takes them, prone pose or not");
+            Assert.That(fellAfter, Is.LessThan(WipeoutSolver.StandGraceSeconds),
+                "and inside the window, so the fall never needs the pose back");
+        }
+
+        [Test]
         public void LeanIsMeasuredAgainstTheWaveNotTheSky()
         {
             // A board lying flat on a 40-degree face is not leaning at all. If

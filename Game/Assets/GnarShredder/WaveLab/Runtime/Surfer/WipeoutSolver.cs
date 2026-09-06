@@ -29,6 +29,22 @@ namespace GnarShredder.WaveLab
         /// <summary>How long the rider is in the water before remounting.</summary>
         public const float RecoverySeconds = 2.5f;
 
+        /// <summary>How long a fall stays in progress after the rider's pose
+        /// stops being a standing one. The pose is re-derived from board speed
+        /// every frame and drops to prone below <see
+        /// cref="RiderPoseSolver.DropSpeed"/> — which is exactly what a bore
+        /// running the board down does. Without this window the cause most
+        /// likely to biff a rider would cancel its own stress the instant it
+        /// bit, and hand back a full meter instead of taking one.</summary>
+        public const float StandGraceSeconds = 0.4f;
+
+        /// <summary>Carries the "weight is still on their feet" window. Held
+        /// full while standing, counted down once the pose lets go.</summary>
+        public static float StepGrace(float grace, bool standing, float deltaTime)
+        {
+            return standing ? StandGraceSeconds : Mathf.Max(0f, grace - deltaTime);
+        }
+
         /// <summary>Degrees the board may lean off the water it is standing on
         /// before the rider is fighting it. A hard carve banks the rails well
         /// past vertical-to-gravity, which is why this is measured against the
