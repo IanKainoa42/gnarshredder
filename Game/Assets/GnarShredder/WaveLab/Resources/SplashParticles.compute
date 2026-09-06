@@ -173,8 +173,14 @@ void EmitCrest(uint3 id : SV_DispatchThreadID)
     if (faceHeight < _CrestMinFace) return;
 
     uint key = (id.y * (uint)_GridSize.x + id.x) * 26417u + _Frame * 104729u + 13u;
+    // How ripe the wave is: crest elevation against the water under it. A
+    // swell running over deep water sits near 0.1; one standing up to its
+    // breaking limit reaches ~0.35. Gating the rate on this is what makes the
+    // sheet pour when the wave is as big as it is going to get instead of
+    // trickling the whole way up the shoal.
+    float ripeness = saturate((eta / max(depth, 0.05) - 0.10) / 0.22);
     float strength = saturate(0.15 + 0.85 * saturate((froude - _CrestFroude) / 0.25)) *
-                     saturate(faceHeight / 0.6);
+                     ripeness * saturate(faceHeight / 0.6);
     uint count = SpawnCount(_CrestRate * strength * _DeltaTime, key, 3u);
     if (count == 0u) return;
 
@@ -185,7 +191,7 @@ void EmitCrest(uint3 id : SV_DispatchThreadID)
     // and lands out in front, so lead c by a margin that grows with how hard
     // the crest is pitching.
     float celerity = sqrt(9.81 * max(depth, 0.05));
-    float throwSpeed = celerity * (1.0 + 0.45 * strength);
+    float throwSpeed = celerity * (1.0 + 0.5 * strength);
     float2 crestLine = float2(-dir.y, dir.x);
     float2 world = _GridOrigin.xy + float2(id.xy) * _CellSize.xy;
     for (uint k = 0u; k < count; k++)
@@ -195,7 +201,9 @@ void EmitCrest(uint3 id : SV_DispatchThreadID)
         float2 origin = world + crestLine * along;
         Splash p;
         p.position = float3(origin.x, eta + 0.05 + 0.25 * Rand(seed + 2u), origin.y);
-        float lift = (0.8 + 2.2 * strength) * (0.5 + 0.5 * Rand(seed + 3u));
+        // Enough to rise about a third of the face it came off, so a tall
+        // wave throws its sheet high and a small one barely lifts it.
+        float lift = sqrt(2.0 * 9.81 * 0.35 * faceHeight) * (0.6 + 0.6 * Rand(seed + 3u));
         float2 spread = float2(Rand(seed + 4u) - 0.5, Rand(seed + 5u) - 0.5) * 0.6;
         p.velocity = float3(dir.x * throwSpeed + spread.x, lift, dir.y * throwSpeed + spread.y);
         // Long enough to arc over the face and land ahead of it; the update
