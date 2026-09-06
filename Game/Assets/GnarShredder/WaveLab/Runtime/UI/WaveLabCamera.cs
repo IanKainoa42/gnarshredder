@@ -517,6 +517,11 @@ namespace GnarShredder.WaveLab
         /// is too close to climb, it tucks in nearer the rider instead of
         /// staring into a wall of water.
         /// </summary>
+        /// <param name="rider">The rider's *raw* position, not the filtered
+        /// framing height. On a fast drop the filtered height lags above the
+        /// real deck, and clearing a sight line to a chest that is higher than
+        /// the real one is exactly how the surfer goes behind the face at the
+        /// steepest moment.</param>
         private Vector3 ClearWater(Vector3 eye, Vector3 rider)
         {
             if (_surfaceSampler == null)
@@ -665,7 +670,7 @@ namespace GnarShredder.WaveLab
 
             // A straight lerp of the two offsets passes over the rider's head
             // at mid-swing, which is the arc the shot wants.
-            var desired = ClearWater(Vector3.Lerp(overhead, ride, swing), rider);
+            var desired = ClearWater(Vector3.Lerp(overhead, ride, swing), followTarget.position);
             var aim = Vector3.Lerp(overheadAim, rideAim, swing);
             var position = Glide(desired, responsiveness);
             transform.SetPositionAndRotation(position, Turn(aim - position, responsiveness));
@@ -688,7 +693,8 @@ namespace GnarShredder.WaveLab
             var rider = SteadyRider();
             var lift = SmoothedLift(rider);
             var desired = ClearWater(
-                rider - heading * distance + Vector3.up * (height + lift * RiseGain), rider);
+                rider - heading * distance + Vector3.up * (height + lift * RiseGain),
+                followTarget.position);
             var position = Glide(desired, responsiveness);
             var pull = Mathf.Clamp01(lift / FullTiltLift) * TiltAimPull;
             var lookTarget = rider + heading * (aimAhead * (1f - pull)) + Vector3.up * aimHeight;
