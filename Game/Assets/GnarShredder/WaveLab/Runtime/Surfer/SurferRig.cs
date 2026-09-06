@@ -9,6 +9,26 @@ namespace GnarShredder.WaveLab
     /// </summary>
     public static class SurferRig
     {
+        /// <summary>Deck slab geometry, board-local. A Unity cube primitive is
+        /// 1 m on a side, so the slab's top face sits half a thickness above
+        /// its centre.</summary>
+        public const float DeckCentreHeight = 0.05f;
+
+        public const float DeckThickness = 0.08f;
+
+        public const float DeckWidth = 0.55f;
+
+        public const float DeckLength = 1.9f;
+
+        /// <summary>Height of the rider root above the board origin.</summary>
+        public const float RiderRootHeight = 0.06f;
+
+        /// <summary>The deck surface expressed in the rider root's own local
+        /// space — the plane the rider's feet must stand on. Derived, because a
+        /// literal here silently rots the moment the slab or the root moves.</summary>
+        public const float DeckTopAboveRider =
+            DeckCentreHeight + DeckThickness * 0.5f - RiderRootHeight;
+
         public static SurfboardBody Build(Transform parent, WaterQueryService query, BathymetryPresetKind preset, WaveGridDescriptor grid)
         {
             var faceSign = preset == BathymetryPresetKind.RightPoint || preset == BathymetryPresetKind.Reef ? 1f
@@ -16,7 +36,9 @@ namespace GnarShredder.WaveLab
                 : 0f;
             // Point breaks peel from the shallow side toward faceSign, so start up-current of the peel.
             var spawnX = -faceSign * grid.Size.x * 0.2f;
-            var spawnZ = grid.Origin.y + grid.Size.y * 0.63f;
+            // 0.55 of the 150 m pool is 82.5 m: about 3 m onto the shelf past the
+            // ledge at this x, where 0.63 of the 120 m pool used to put it.
+            var spawnZ = grid.Origin.y + grid.Size.y * 0.55f;
 
             var root = new GameObject("Surfer");
             root.transform.SetParent(parent, false);
@@ -24,24 +46,27 @@ namespace GnarShredder.WaveLab
                 new Vector3(spawnX, 0.1f, spawnZ),
                 Quaternion.LookRotation(Vector3.forward, Vector3.up));
 
-            var deck = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            deck.name = "Board Visual";
-            Object.Destroy(deck.GetComponent<Collider>());
+            var deck = new GameObject("Board Visual");
             deck.transform.SetParent(root.transform, false);
-            deck.transform.localPosition = new Vector3(0f, 0.05f, 0f);
-            deck.transform.localScale = new Vector3(0.55f, 0.08f, 1.9f);
+            deck.transform.localPosition = new Vector3(0f, DeckCentreHeight, 0f);
+            var meshFilter = deck.AddComponent<MeshFilter>();
+            var boardMesh = SurfboardMeshBuilder.BuildBoardMesh();
+            meshFilter.sharedMesh = boardMesh;
+            var meshRenderer = deck.AddComponent<MeshRenderer>();
             var deckMaterial = StickRider.CreateMaterial(new Color(0.95f, 0.78f, 0.12f));
-            deck.GetComponent<MeshRenderer>().sharedMaterial = deckMaterial;
+            meshRenderer.sharedMaterial = deckMaterial;
 
             var body = root.AddComponent<SurfboardBody>();
             body.AttachOwnedMaterial(deckMaterial);
+            body.AttachOwnedMesh(boardMesh);
             body.Bind(query);
 
             var riderRoot = new GameObject("Rider");
             riderRoot.transform.SetParent(root.transform, false);
-            riderRoot.transform.localPosition = new Vector3(0f, 0.06f, 0f);
+            riderRoot.transform.localPosition = new Vector3(0f, RiderRootHeight, 0f);
             var rider = riderRoot.AddComponent<StickRider>();
             rider.Bind(body);
+            rider.BindWater(query);
 
             var brain = root.AddComponent<AutoSurfer>();
             brain.Bind(body, query, faceSign);

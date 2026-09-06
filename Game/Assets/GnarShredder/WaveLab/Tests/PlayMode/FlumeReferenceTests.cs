@@ -37,7 +37,7 @@ namespace GnarShredder.WaveLab.Tests
         private const int SampleStride = 2;
 
         [UnityTest]
-        [Explicit("flume gate: Ting & Kirby 1994 spilling case; run via -testFilter; 2026-09-03 MUSCL/RK2 run classified breaking and matched the breakpoint, but gauge-height error still reached 151%")]
+        [Explicit("flume gate: Ting & Kirby 1994 spilling case; run via -testFilter; 2026-09-03 MUSCL/RK2 run with the 192-row sponge classified breaking and matched the breakpoint (2%), but gauge-height error still reached 151%")]
         [Timeout(900000)]
         public IEnumerator TingKirbySpillingReproducesReferenceWaveHeights()
         {
@@ -45,7 +45,7 @@ namespace GnarShredder.WaveLab.Tests
         }
 
         [UnityTest]
-        [Explicit("flume gate: Hansen & Svendsen 1979 test 051041; run via -testFilter; 2026-09-03 MUSCL/RK2 run matched the breakpoint, but gauge-height error still reached 77%")]
+        [Explicit("flume gate: Hansen & Svendsen 1979 test 051041; run via -testFilter; 2026-09-03 MUSCL/RK2 run with the 192-row sponge matched the breakpoint (9%), but gauge-height error still reached 77%")]
         [Timeout(900000)]
         public IEnumerator HansenSvendsen051041ReproducesReferenceWaveHeights()
         {
@@ -53,7 +53,7 @@ namespace GnarShredder.WaveLab.Tests
         }
 
         [UnityTest]
-        [Explicit("flume gate: Beji & Battjes 1993 breaking bar; run via -testFilter; 2026-09-03 MUSCL/RK2 run classified breaking near the reference location, but gauge-height error still reached 65%")]
+        [Explicit("flume gate: Beji & Battjes 1993 breaking bar; run via -testFilter; 2026-09-03 MUSCL/RK2 run with the 192-row sponge classified breaking near the reference location, but gauge-height error still reached 67%")]
         [Timeout(900000)]
         public IEnumerator BejiBattjesBreakingBarReproducesReferenceWaveHeights()
         {
@@ -61,7 +61,7 @@ namespace GnarShredder.WaveLab.Tests
         }
 
         [UnityTest]
-        [Explicit("flume gate: Beji & Battjes 1993 non-breaking bar; run via -testFilter; 2026-09-03 MUSCL/RK2 correctly stayed non-breaking, but gauge-height error still reached 46%")]
+        [Explicit("flume gate: Beji & Battjes 1993 non-breaking bar; run via -testFilter; 2026-09-03 MUSCL/RK2 run with the 192-row sponge correctly stayed non-breaking, but gauge-height error still reached 42%")]
         [Timeout(900000)]
         public IEnumerator BejiBattjesNonBreakingBarReproducesReferenceWaveHeights()
         {
@@ -98,7 +98,8 @@ namespace GnarShredder.WaveLab.Tests
             // groups would ramp down long before the far gauges are steady.
             var maker = new WaveMaker(flume.Settings, FlumeScenario.TargetOffshoreDepth, 7, continuous: true);
             var solver = new GpuNearshoreSolver(
-                flume.Grid, flume.Bathymetry, flume.Settings, maker, waveShader, PublicDeltaTime, breakerShader);
+                flume.Grid, flume.Bathymetry, flume.Settings, maker, waveShader, PublicDeltaTime, breakerShader,
+                spongeCells: FlumeScenario.SpongeRows);
             try
             {
                 var settleTicks = Mathf.CeilToInt(settleSeconds / PublicDeltaTime);

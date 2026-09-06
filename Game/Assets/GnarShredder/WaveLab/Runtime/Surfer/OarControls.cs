@@ -13,6 +13,7 @@ namespace GnarShredder.WaveLab
     {
         public float Steer;
         public float Paddle;
+        public Vector2 WeightShift;
         public bool Sprint;
         public bool Sit;
         public bool Stand;
@@ -339,10 +340,14 @@ namespace GnarShredder.WaveLab
             var standing = time < _standUntil;
             var resting = !anyDown && time - _lastActivityTime >= IdleSitSeconds;
 
+            var weightX = _steer;
+            var weightY = bothHold ? -1f : Mathf.Clamp(_thrust * 1.2f, -1f, 1f);
+
             return new OarCommand
             {
                 Steer = _steer,
                 Paddle = _thrust,
+                WeightShift = new Vector2(weightX, weightY),
                 Sprint = _thrust >= SprintThrust,
                 // The idle sit is for a rider drifting about on their belly
                 // doing nothing, never for one who just asked to stand: a

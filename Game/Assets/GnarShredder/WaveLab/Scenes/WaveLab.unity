@@ -388,9 +388,9 @@ MonoBehaviour:
   waveSolverShader: {fileID: 7200000, guid: 32381cc9ba8ed4e6b8781d9b5ccde688, type: 3}
   breakerShader: {fileID: 7200000, guid: 48102d3747d7a418f83a5ed63aa1b1da, type: 3}
   waterSurfaceMaterial: {fileID: 2100000, guid: 605c3b63db973433c94fd685f3501e97, type: 2}
-  gridWidth: 192
-  gridHeight: 384
-  domainSize: {x: 60, y: 120}
+  gridWidth: 384
+  gridHeight: 480
+  domainSize: {x: 120, y: 150}
   fixedDeltaTime: 0.016666668
   preset: 3
   swellHeight: 2.2

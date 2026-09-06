@@ -1,0 +1,320 @@
+// Splash particles: breaking cells, the crest itself and the lip columns
+// all become emitters. Rendering only — reads the completed snapshot and
+// the lip columns, never writes anything the solver reads.
+#pragma kernel Emit
+#pragma kernel EmitCrest
+#pragma kernel EmitLip
+#pragma kernel Update
+
+struct Splash
+{
+    float3 position;
+    float life;
+    float3 velocity;
+    // 0..1 a roller spark (cyan to magenta); 1..2 a lip spark (white).
+    float seed;
+};
+
+struct LipEmitter
+{
+    float x;
+    float crestZ;
+    float eta;
+    float curl;
+    float faceLength;
+    float troughEta;
+    float dirX;
+    float dirZ;
+};
+
+RWStructuredBuffer<Splash> _Particles;
+// [0] = next ring slot; the oldest particle is overwritten when full.
+RWStructuredBuffer<uint> _Counter;
+StructuredBuffer<LipEmitter> _LipColumns;
+Texture2D<float4> _Hydrodynamics;
+Texture2D<float4> _BreakerState;
+Texture2D<float> _RollerEnergy;
+int2 _GridSize;
+// xy: world x,z of cell (0,0); cells sit at origin + index * cell size,
+// the same mapping the water mesh uses.
+float4 _GridOrigin;
+float4 _CellSize;
+uint _Capacity;
+float _DeltaTime;
+uint _Frame;
+// Particles per second from one cell whose roller energy sits a full
+// 0.06 above the threshold.
+float _EmitRate;
+float _RollerThreshold;
+float _DryDepth;
+uint _LipCount;
+// Particles per second from one lip column at full curl.
+float _LipRate;
+// Particles per second from one crest cell at full strength.
+float _CrestRate;
+// Froude number the crest has to reach before it throws anything. Below
+// the classifier's onset on purpose: the curl starts while the face is
+// still steepening.
+float _CrestFroude;
+// Crest height and face drop a peak needs before it counts as a lip;
+// keeps wind chop and the swash edge from sparkling.
+float _CrestMinEta;
+float _CrestMinFace;
+// Cells skipped at every wall: the paddle row and the sponge seams hold a
+// permanently fast, permanently steep cell that would weld a fountain to
+// the pool edge.
+int _CrestEdgeCells;
+
+uint Hash(uint x)
+{
+    x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; x ^= x >> 16;
+    return x;
+}
+
+float Rand(uint x)
+{
+    return (Hash(x) & 0xffffffU) / 16777216.0;
+}
+
+uint SpawnCount(float expected, uint key, uint cap)
+{
+    uint count = (uint)floor(expected);
+    if (Rand(key) < frac(expected)) count++;
+    return min(count, cap);
+}
+
+float SampleEta(int2 cell)
+{
+    int2 clamped = clamp(cell, int2(0, 0), _GridSize - int2(1, 1));
+    return _Hydrodynamics[clamped].w;
+}
+
+void Spawn(Splash p)
+{
+    uint slot;
+    InterlockedAdd(_Counter[0], 1u, slot);
+    _Particles[slot % _Capacity] = p;
+}
+
+[numthreads(8, 8, 1)]
+void Emit(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_GridSize.x || id.y >= (uint)_GridSize.y) return;
+    int2 cell = int2(id.xy);
+    float roller = _RollerEnergy[cell];
+    float4 hydro = _Hydrodynamics[cell];
+    if (roller <= _RollerThreshold || hydro.x <= _DryDepth) return;
+
+    float strength = saturate((roller - _RollerThreshold) / 0.06);
+    uint key = (id.y * (uint)_GridSize.x + id.x) * 7919u + _Frame * 104729u;
+    uint count = SpawnCount(_EmitRate * strength * _DeltaTime, key, 4u);
+    if (count == 0u) return;
+
+    float4 breaker = _BreakerState[cell];
+    float2 flow = hydro.yz / max(hydro.x, 0.05);
+    float2 breakDir = breaker.zw;
+    for (uint k = 0u; k < count; k++)
+    {
+        uint seed = key + k * 7331u;
+        float rx = Rand(seed + 1u) - 0.5;
+        float rz = Rand(seed + 2u) - 0.5;
+        Splash p;
+        p.position = float3(
+            _GridOrigin.x + (id.x + rx) * _CellSize.x,
+            hydro.w + 0.1,
+            _GridOrigin.y + (id.y + rz) * _CellSize.y);
+        float up = 2.0 + 4.0 * strength * Rand(seed + 3u);
+        float2 jitter = float2(Rand(seed + 4u) - 0.5, Rand(seed + 7u) - 0.5) * 2.0;
+        float2 planar = flow * 0.6 + breakDir * (1.5 + 2.5 * strength) + jitter;
+        p.velocity = float3(planar.x, up, planar.y);
+        p.life = 0.5 + 0.9 * Rand(seed + 5u);
+        p.seed = Rand(seed + 6u);
+        Spawn(p);
+    }
+}
+
+// The crest as the lip. A cell qualifies when it is the high point along
+// its own travel direction, the face in front of it drops away, and it is
+// moving fast enough (Froude) to pitch — then it throws sparks forward at
+// the speed that lands them in the trough. Independent of the breaker
+// classifier, so the curl and the barrel show up while the wave is still
+// steepening rather than only where a roller has already been tracked.
+[numthreads(8, 8, 1)]
+void EmitCrest(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_GridSize.x || id.y >= (uint)_GridSize.y) return;
+    int2 cell = int2(id.xy);
+    int2 last = _GridSize - int2(1, 1);
+    if (any(cell < _CrestEdgeCells) || any(cell > last - _CrestEdgeCells)) return;
+
+    float4 hydro = _Hydrodynamics[cell];
+    float depth = hydro.x;
+    float eta = hydro.w;
+    if (depth <= _DryDepth || eta < _CrestMinEta) return;
+
+    float2 vel = hydro.yz / max(depth, 0.05);
+    float speedWater = length(vel);
+    float froude = speedWater / sqrt(9.81 * max(depth, 0.05));
+    if (froude < _CrestFroude) return;
+
+    float2 dir = speedWater > 1e-4 ? vel / speedWater : float2(0.0, 1.0);
+    // A three-cell stencil, not one: at sub-metre cells a single-cell peak
+    // test lights up every ripple instead of the wave.
+    if (eta < SampleEta(cell - int2(round(dir * 3.0)))) return;
+
+    float cellLength = max(0.05, length(dir * _CellSize.xy));
+    float troughEta = eta;
+    for (int step = 2; step <= 10; step += 2)
+    {
+        troughEta = min(troughEta, SampleEta(cell + int2(round(dir * (float)step))));
+    }
+
+    float faceHeight = eta - troughEta;
+    if (faceHeight < _CrestMinFace) return;
+
+    uint key = (id.y * (uint)_GridSize.x + id.x) * 26417u + _Frame * 104729u + 13u;
+    // How ripe the wave is: crest elevation against the water under it. A
+    // swell running over deep water sits near 0.1; one standing up to its
+    // breaking limit reaches ~0.35. Gating the rate on this is what makes the
+    // sheet pour when the wave is as big as it is going to get instead of
+    // trickling the whole way up the shoal.
+    float ripeness = saturate((eta / max(depth, 0.05) - 0.10) / 0.22);
+    float strength = saturate(0.15 + 0.85 * saturate((froude - _CrestFroude) / 0.25)) *
+                     ripeness * saturate(faceHeight / 0.6);
+    uint count = SpawnCount(_CrestRate * strength * _DeltaTime, key, 3u);
+    if (count == 0u) return;
+
+    // Thrown at the wave's own celerity, not merely fast enough to land in
+    // the trough: a spark slower than sqrt(g*h) is overtaken by the crest
+    // that threw it, so it rides the face instead of pitching off it, which
+    // reads as sparks sitting on the wave. A plunging lip leaves at about c
+    // and lands out in front, so lead c by a margin that grows with how hard
+    // the crest is pitching.
+    float celerity = sqrt(9.81 * max(depth, 0.05));
+    float throwSpeed = celerity * (1.0 + 0.5 * strength);
+    float2 crestLine = float2(-dir.y, dir.x);
+    float2 world = _GridOrigin.xy + float2(id.xy) * _CellSize.xy;
+    for (uint k = 0u; k < count; k++)
+    {
+        uint seed = key + k * 7331u;
+        float along = (Rand(seed + 1u) - 0.5) * cellLength * 1.5;
+        float2 origin = world + crestLine * along;
+        Splash p;
+        p.position = float3(origin.x, eta + 0.05 + 0.25 * Rand(seed + 2u), origin.y);
+        // Enough to rise about a third of the face it came off, so a tall
+        // wave throws its sheet high and a small one barely lifts it.
+        float lift = sqrt(2.0 * 9.81 * 0.35 * faceHeight) * (0.6 + 0.6 * Rand(seed + 3u));
+        float2 spread = float2(Rand(seed + 4u) - 0.5, Rand(seed + 5u) - 0.5) * 0.6;
+        p.velocity = float3(dir.x * throwSpeed + spread.x, lift, dir.y * throwSpeed + spread.y);
+        float distY = max(0.05, p.position.y - troughEta);
+        float fallTime = clamp(sqrt(2.0 * distY / 9.81) + 0.15, 0.25, 0.75);
+        float lingerTime = 0.20 + 0.10 * Rand(seed + 6u);
+        float initialLife = fallTime + lingerTime;
+        p.life = initialLife;
+        // Crest particles share the lip pipeline (seed >= 2.0) so they start pure pink
+        p.seed = 2.0 + initialLife;
+        Spawn(p);
+    }
+}
+
+// The lip as a curtain: every drawn column throws sparks off the plateau
+// edge at the speed that lands them in the trough, so the sheet they form
+// in the air is the overturning lip.
+[numthreads(64, 1, 1)]
+void EmitLip(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _LipCount) return;
+    LipEmitter e = _LipColumns[id.x];
+    if (e.curl <= 0.0) return;
+
+    uint key = (id.x + 1u) * 65537u + _Frame * 104729u;
+    uint count = SpawnCount(_LipRate * e.curl * _DeltaTime, key, 12u);
+    if (count == 0u) return;
+
+    float2 dir = float2(e.dirX, e.dirZ);
+    dir = dot(dir, dir) > 1e-6 ? normalize(dir) : float2(0.0, 1.0);
+    float2 sideDir = float2(-dir.y, dir.x);
+
+    float faceHeight = max(0.3, e.eta - e.troughEta);
+    float fallTime = sqrt(2.0 * faceHeight / 9.81);
+    float b = clamp(faceHeight * 0.85, 0.25, 4.2);
+    float a = clamp(e.faceLength * 1.75, b * 1.6, b * 6.0);
+    float centreForward = 0.92;
+
+    float2 centreXZ = float2(e.x, e.crestZ) + dir * (a * centreForward);
+    float centreY = e.troughEta + b;
+
+    float speed = a / max(fallTime, 0.2);
+    float3 pivot = float3(e.x, e.eta, e.crestZ);
+    float curlScale = saturate(e.curl);
+
+    for (uint k = 0u; k < count; k++)
+    {
+        uint seed = key + k * 7331u + 99u;
+        float along = (Rand(seed + 1u) - 0.5) * _CellSize.x;
+
+        // Emit from the shredding / plunging zone of the lip (t in [0.70, 0.95])
+        // exactly matching where the solid mesh dissolves!
+        float t = 0.70 + 0.25 * Rand(seed + 2u);
+        float theta = (200.0 - t * 260.0) * (3.1415926535 / 180.0);
+        float cosTheta = cos(theta);
+        float sinTheta = sin(theta);
+
+        float2 posXZ = centreXZ + dir * (a * cosTheta) + sideDir * along;
+        float posY = centreY + b * sinTheta;
+        float3 full = float3(posXZ.x, posY, posXZ.y);
+
+        Splash p;
+        // Interpolate about the crest pivot matching BarrelLipBuilder
+        p.position = pivot + (full - pivot) * curlScale;
+
+        // Curving downward and forward trajectory matching the curling lip sheet
+        float lift = -abs(cosTheta) * speed * 0.5 + (Rand(seed + 3u) - 0.5) * 0.4;
+        float2 spread = float2(Rand(seed + 4u) - 0.5, Rand(seed + 5u) - 0.5) * 0.4;
+        p.velocity = float3(dir.x * (speed * 0.92) + spread.x, lift, dir.y * (speed * 0.92) + spread.y);
+
+        // Physics flight time to trough + linger as white impact foam
+        float distY = max(0.05, p.position.y - e.troughEta);
+        float vyDown = max(0.0, -p.velocity.y);
+        float flightTime = (vyDown + sqrt(vyDown * vyDown + 2.0 * 9.81 * distY)) / 9.81;
+        flightTime = clamp(flightTime, 0.2, 0.7);
+        float lingerTime = 0.22 + 0.10 * Rand(seed + 6u);
+        float initialLife = flightTime + lingerTime;
+
+        p.life = initialLife;
+        // seed >= 2.0 flags lip/crest; seed - 2.0 encodes initialLife
+        p.seed = 2.0 + initialLife;
+        Spawn(p);
+    }
+}
+
+[numthreads(64, 1, 1)]
+void Update(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _Capacity) return;
+    Splash p = _Particles[id.x];
+    if (p.life <= 0.0) return;
+    p.velocity.y -= 9.81 * _DeltaTime;
+    p.velocity *= max(0.0, 1.0 - 0.5 * _DeltaTime);
+    p.position += p.velocity * _DeltaTime;
+    p.life -= _DeltaTime;
+    float2 cellF = (p.position.xz - _GridOrigin.xy) / _CellSize.xy;
+    if (any(cellF < 0.0) || any(cellF > float2(_GridSize - int2(1, 1))))
+    {
+        p.life = 0.0;
+    }
+    else
+    {
+        int2 cell = clamp(int2(round(cellF)), int2(0, 0), _GridSize - int2(1, 1));
+        float eta = _Hydrodynamics[cell].w;
+        // Impact on water surface: linger on the surface as frothing impact foam
+        if (p.position.y < eta)
+        {
+            p.position.y = eta + 0.02;
+            p.velocity.y = 0.0;
+            p.velocity.xz *= max(0.0, 1.0 - 6.0 * _DeltaTime);
+        }
+        if (p.position.y < eta - 0.4) p.life = 0.0;
+    }
+    _Particles[id.x] = p;
+}

@@ -14,9 +14,19 @@ namespace GnarShredder.WaveLab
         // 60×120 m at the same ~0.31 m cell the solver was tuned on. The
         // normalized bathymetry stretches with the domain, so the beach slope
         // halves — a longer shoaling runway and a longer peel to actually ride.
-        [SerializeField] private int gridWidth = 192;
-        [SerializeField] private int gridHeight = 384;
-        [SerializeField] private Vector2 domainSize = new Vector2(60f, 120f);
+        /// <summary>Width of the absorbing band along each side wall of the reef zone.</summary>
+        public const float SideAbsorberMetres = 7.5f;
+
+        [SerializeField] private int gridWidth = 384;
+        [SerializeField] private int gridHeight = 480;
+        /// <summary>Grid on phones and tablets. Ian's iPad Air ran 384x480 at
+        /// 18 fps with the sim at 0.6x real time (GPU 41 ms a frame, 6.3 ms a
+        /// substep against 1.4 on the Mac Studio); 320x400 ran 30 fps in real
+        /// time, and 288x360 and 256x320 were no faster because per-dispatch
+        /// overhead floors a substep near 3 ms (measured 2026-09-05).</summary>
+        [SerializeField] private int mobileGridWidth = 320;
+        [SerializeField] private int mobileGridHeight = 400;
+        [SerializeField] private Vector2 domainSize = new Vector2(120f, 150f);
         [SerializeField] private float fixedDeltaTime = 1f / 60f;
 
         [Header("Wave controls")]
@@ -33,6 +43,14 @@ namespace GnarShredder.WaveLab
         [SerializeField] private float tide;
         [SerializeField] private float groupInterval = 12f;
         [SerializeField] private float speed = 1f;
+        /// <summary>Neon wireframe look: the wave reads by its shape, not its
+        /// shading. WAVELAB_NEON=0/1 overrides at launch.</summary>
+        [SerializeField] private bool neonGrid = true;
+        private static readonly int NeonProperty = Shader.PropertyToID("_WaveLabNeon");
+        private static readonly Color NeonBackground = new Color(0.01f, 0.015f, 0.04f, 1f);
+        private Color _daylightBackground;
+        private Color _daylightFog;
+        private bool _daylightCaptured;
 
         [Header("Surfer")]
         // On by default: the rideable wave is the milestone's whole point, and
@@ -43,6 +61,7 @@ namespace GnarShredder.WaveLab
         private WaterQueryService _query;
         private CrestSheetSystem _crestSheets;
         private CrestSheetRenderer _crestRenderer;
+        private SplashParticleRenderer _splashRenderer;
         private BarrelLipRenderer _barrelRenderer;
         private GaugePoleRig _gaugePoles;
         private GameObject _surferObject;
@@ -54,6 +73,27 @@ namespace GnarShredder.WaveLab
             System.Environment.GetEnvironmentVariable("WAVELAB_WATCH") == "ride";
         private static readonly bool GaugeWatchEnabled =
             System.Environment.GetEnvironmentVariable("WAVELAB_WATCH") == "gauge";
+        /// <summary>WAVELAB_WATCH=perf: once a second, where the frame goes
+        /// on a device — solver loop, GPU drain inside it, post-tick CPU work,
+        /// and Unity's main/render/GPU frame timings.</summary>
+        private static readonly bool PerfWatchEnabled =
+            System.Environment.GetEnvironmentVariable("WAVELAB_WATCH") == "perf";
+        /// <summary>WAVELAB_SINGLE_DRAW: leave the water to the camera-bound
+        /// DrawMesh only, to measure what the scene MeshRenderer's second pass costs.</summary>
+        private static readonly bool SingleDrawRequested =
+            !string.IsNullOrEmpty(System.Environment.GetEnvironmentVariable("WAVELAB_SINGLE_DRAW"));
+        private int _perfFrames;
+        private float _perfFrameMilliseconds;
+        private float _perfSolverMilliseconds;
+        private float _perfReadbackMilliseconds;
+        private float _perfPostMilliseconds;
+        private int _perfTicks;
+        private int _perfTimingSamples;
+        private double _perfGpuMilliseconds;
+        private double _perfMainThreadMilliseconds;
+        private double _perfRenderThreadMilliseconds;
+        private float _perfLastLogTime;
+        private readonly FrameTiming[] _frameTimings = new FrameTiming[1];
         private StickRider _rider;
         private WaterSurfaceRenderer _renderer;
         private Material _runtimeMaterial;
@@ -99,6 +139,8 @@ namespace GnarShredder.WaveLab
 
         public bool SurferEnabled => surferEnabled;
 
+        public bool NeonGrid => neonGrid;
+
         public SurfboardBody Surfer { get; private set; }
 
         /// <summary>The rider riding <see cref="Surfer"/>, so the HUD can read
@@ -118,7 +160,20 @@ namespace GnarShredder.WaveLab
             Diagnostics = GetComponent<WaveDiagnostics>() ?? gameObject.AddComponent<WaveDiagnostics>();
             CameraRig = FindFirstObjectByType<WaveLabCamera>();
             CameraRig?.SetSurfaceSampler(SampleSurfaceHeight);
+            var neonOverride = System.Environment.GetEnvironmentVariable("WAVELAB_NEON");
+            if (neonOverride == "0" || neonOverride == "1")
+            {
+                neonGrid = neonOverride == "1";
+            }
+            ApplyNeon();
             WaveLabFrameCapture.AttachIfRequested(gameObject);
+            if (Application.isMobilePlatform)
+            {
+                // Unity's mobile default is 30 fps. The public clock is 60 Hz,
+                // so at 30 every frame owes two ticks before it starts.
+                Application.targetFrameRate = 60;
+            }
+
             InitializeSimulation();
         }
 
@@ -131,6 +186,7 @@ namespace GnarShredder.WaveLab
 
             var frameStart = Time.realtimeSinceStartup;
             var tickCount = 0;
+            var readbackMilliseconds = 0f;
             if (_stepRequested)
             {
                 tickCount = 1;
@@ -147,16 +203,20 @@ namespace GnarShredder.WaveLab
                         IsPaused = true;
                         break;
                     }
+
+                    readbackMilliseconds += _solver.LastReadbackMilliseconds;
                 }
             }
 
-            Metrics.Record(_solver, _clock, (Time.realtimeSinceStartup - frameStart) * 1000f);
-            _query?.Refresh(_solver.Tick * fixedDeltaTime);
+            var solverEnd = Time.realtimeSinceStartup;
+            Metrics.Record(_solver, _clock, (solverEnd - frameStart) * 1000f, tickCount, Time.unscaledDeltaTime * 1000f);
+            var simNow = _solver.Tick * fixedDeltaTime;
+            _query?.Refresh(simNow);
             if (tickCount > 0 && _crestSheets != null && _query != null && _query.Cache.HasData)
             {
                 CrestSheetDriver.EmitFromCache(_crestSheets, _query.Cache, Grid);
                 _crestSheets.Step(tickCount * fixedDeltaTime);
-                _barrelRenderer?.UpdateFromCache(_query.Cache, tickCount * fixedDeltaTime);
+                _barrelRenderer?.UpdateFromCache(_query.Cache, tickCount * fixedDeltaTime, simNow - _query.Cache.SimTime);
                 if (CameraRig != null && _barrelRenderer != null)
                 {
                     CameraRig.SetCrestTarget(
@@ -169,6 +229,16 @@ namespace GnarShredder.WaveLab
 
             var viewCamera = CameraRig == null ? null : CameraRig.Camera;
             _renderer?.Render(_solver.Snapshot, viewCamera, _barrelRenderer?.FaceColumns);
+            _splashRenderer?.Render(_solver.Snapshot, viewCamera, tickCount * fixedDeltaTime, _barrelRenderer);
+            if (PerfWatchEnabled)
+            {
+                RecordPerfWatch(
+                    Time.unscaledDeltaTime * 1000f,
+                    (solverEnd - frameStart) * 1000f,
+                    readbackMilliseconds,
+                    (Time.realtimeSinceStartup - solverEnd) * 1000f,
+                    tickCount);
+            }
             // Mesh view: crest droplets deliberately not drawn — the sheets still
             // step (their state couples back into the bore) but nothing may
             // obscure the wave geometry itself.
@@ -193,6 +263,144 @@ namespace GnarShredder.WaveLab
             }
 
             return float.NegativeInfinity;
+        }
+
+        /// <summary>WAVELAB_SEGMENTS overrides the dispersion block count so
+        /// the partitioned line solve can be timed against the whole-line
+        /// solve on a device without a rebuild.</summary>
+        private static int DispersionSegmentsFromEnvironment()
+        {
+            var value = System.Environment.GetEnvironmentVariable("WAVELAB_SEGMENTS");
+            return int.TryParse(value, out var segments)
+                ? Mathf.Clamp(segments, 1, GpuNearshoreSolver.MaxDispersionSegments)
+                : GpuNearshoreSolver.DefaultDispersionSegments;
+        }
+
+        /// <summary>Desktop grid, or the mobile grid on phones and tablets;
+        /// WAVELAB_GRID=WxH overrides either so device frame times can be
+        /// measured at candidate resolutions without a rebuild.</summary>
+        private void ResolveGrid(out int width, out int height, out Vector2 domain)
+        {
+            var mobile = Application.isMobilePlatform;
+            width = Mathf.Max(8, mobile ? mobileGridWidth : gridWidth);
+            height = Mathf.Max(8, mobile ? mobileGridHeight : gridHeight);
+            domain = new Vector2(Mathf.Max(4f, domainSize.x), Mathf.Max(4f, domainSize.y));
+            if (TryParsePair("WAVELAB_GRID", out var w, out var h))
+            {
+                width = Mathf.Max(8, Mathf.RoundToInt(w));
+                height = Mathf.Max(8, Mathf.RoundToInt(h));
+            }
+
+            // WAVELAB_DOMAIN=WxH in metres, for A/B against the 60x120 pool.
+            if (TryParsePair("WAVELAB_DOMAIN", out var dw, out var dh))
+            {
+                domain = new Vector2(Mathf.Max(4f, dw), Mathf.Max(4f, dh));
+            }
+        }
+
+        private static bool TryParsePair(string variable, out float first, out float second)
+        {
+            first = 0f;
+            second = 0f;
+            var value = System.Environment.GetEnvironmentVariable(variable);
+            if (string.IsNullOrEmpty(value))
+            {
+                return false;
+            }
+
+            var parts = value.Split('x');
+            return parts.Length == 2
+                && float.TryParse(parts[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out first)
+                && float.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out second);
+        }
+
+        private static bool _presetOverrideApplied;
+
+        /// <summary>WAVELAB_PRESET=Reef|RightPoint|LeftPoint|BeachBreak picks the
+        /// boot preset once; the menu buttons still work afterwards.</summary>
+        private void ApplyPresetOverride()
+        {
+            if (_presetOverrideApplied)
+            {
+                return;
+            }
+
+            _presetOverrideApplied = true;
+            var value = System.Environment.GetEnvironmentVariable("WAVELAB_PRESET");
+            if (!string.IsNullOrEmpty(value) && Enum.TryParse(value, true, out BathymetryPresetKind kind))
+            {
+                preset = kind;
+            }
+        }
+
+        /// <summary>WAVELAB_DISPERSION_B overrides the Madsen-Sorensen B (0 is
+        /// Peregrine, what the Sep 1-2 builds ran).</summary>
+        private static float DispersionEnhancementFromEnvironment()
+        {
+            var value = System.Environment.GetEnvironmentVariable("WAVELAB_DISPERSION_B");
+            return float.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var b)
+                ? Mathf.Clamp(b, 0f, 0.5f)
+                : GpuNearshoreSolver.DefaultDispersionEnhancement;
+        }
+
+        private static float FloatFromEnvironment(string variable, float fallback, float minimum, float maximum)
+        {
+            var value = System.Environment.GetEnvironmentVariable(variable);
+            return float.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsed)
+                ? Mathf.Clamp(parsed, minimum, maximum)
+                : fallback;
+        }
+
+        private static readonly bool FirstOrderRequested =
+            System.Environment.GetEnvironmentVariable("WAVELAB_FIRST_ORDER") == "1";
+        private static readonly bool SideAbsorbersDisabled =
+            System.Environment.GetEnvironmentVariable("WAVELAB_SIDE_ABSORBER") == "0";
+
+        private void RecordPerfWatch(float frameMilliseconds, float solverMilliseconds, float readbackMilliseconds, float postMilliseconds, int ticks)
+        {
+            _perfFrames++;
+            _perfFrameMilliseconds += frameMilliseconds;
+            _perfSolverMilliseconds += solverMilliseconds;
+            _perfReadbackMilliseconds += readbackMilliseconds;
+            _perfPostMilliseconds += postMilliseconds;
+            _perfTicks += ticks;
+            FrameTimingManager.CaptureFrameTimings();
+            if (FrameTimingManager.GetLatestTimings(1, _frameTimings) > 0)
+            {
+                _perfTimingSamples++;
+                _perfGpuMilliseconds += _frameTimings[0].gpuFrameTime;
+                _perfMainThreadMilliseconds += _frameTimings[0].cpuMainThreadFrameTime;
+                _perfRenderThreadMilliseconds += _frameTimings[0].cpuRenderThreadFrameTime;
+            }
+
+            if (Time.realtimeSinceStartup - _perfLastLogTime < 1f)
+            {
+                return;
+            }
+
+            var frames = Mathf.Max(1, _perfFrames);
+            var samples = Mathf.Max(1, _perfTimingSamples);
+            Debug.Log(
+                $"WaveLab perf frames={_perfFrames} frame={_perfFrameMilliseconds / frames:F1}ms " +
+                $"solver={_perfSolverMilliseconds / frames:F1} readback={_perfReadbackMilliseconds / frames:F1} " +
+                $"post={_perfPostMilliseconds / frames:F1} ticks/frame={_perfTicks / (float)frames:F2} " +
+                $"substeps={_solver.LastSubstepCount} gpu={_perfGpuMilliseconds / samples:F1} " +
+                $"main={_perfMainThreadMilliseconds / samples:F1} render={_perfRenderThreadMilliseconds / samples:F1} " +
+                $"timingSamples={_perfTimingSamples} segments={_solver.DispersionSegments} singleDraw={SingleDrawRequested} " +
+                $"grid={Grid.Width}x{Grid.Height} screen={Screen.width}x{Screen.height} " +
+                $"preset={preset} firstOrder={_solver.FirstOrder} B={_solver.DispersionEnhancement:F3} side={_solver.SideSpongeCells} " +
+                $"theta={_solver.LimiterTheta:F2} filter={_solver.FilterStrength:F2}");
+            _perfFrames = 0;
+            _perfFrameMilliseconds = 0f;
+            _perfSolverMilliseconds = 0f;
+            _perfReadbackMilliseconds = 0f;
+            _perfPostMilliseconds = 0f;
+            _perfTicks = 0;
+            _perfTimingSamples = 0;
+            _perfGpuMilliseconds = 0d;
+            _perfMainThreadMilliseconds = 0d;
+            _perfRenderThreadMilliseconds = 0d;
+            _perfLastLogTime = Time.realtimeSinceStartup;
         }
 
         /// <summary>
@@ -468,6 +676,36 @@ namespace GnarShredder.WaveLab
             CameraRig?.SetView(view);
         }
 
+        public void SetNeonGrid(bool value)
+        {
+            neonGrid = value;
+            ApplyNeon();
+        }
+
+        /// <summary>The water shader reads the global; the camera and fog
+        /// follow so the sky goes dark with the water.</summary>
+        private void ApplyNeon()
+        {
+            Shader.SetGlobalFloat(NeonProperty, neonGrid ? 1f : 0f);
+            // The lip mesh carries the throwing barrel profile in both daylight and neon grid modes.
+            _barrelRenderer?.SetMeshVisible(true);
+            var camera = CameraRig == null ? null : CameraRig.Camera;
+            if (camera == null)
+            {
+                return;
+            }
+
+            if (!_daylightCaptured)
+            {
+                _daylightBackground = camera.backgroundColor;
+                _daylightFog = RenderSettings.fogColor;
+                _daylightCaptured = true;
+            }
+
+            camera.backgroundColor = neonGrid ? NeonBackground : _daylightBackground;
+            RenderSettings.fogColor = neonGrid ? NeonBackground : _daylightFog;
+        }
+
         public void SetSurferEnabled(bool value)
         {
             if (surferEnabled == value)
@@ -496,10 +734,9 @@ namespace GnarShredder.WaveLab
         private void InitializeSimulation()
         {
             DisposeSimulation();
-            Grid = new WaveGridDescriptor(
-                Mathf.Max(8, gridWidth),
-                Mathf.Max(8, gridHeight),
-                new Vector2(Mathf.Max(4f, domainSize.x), Mathf.Max(4f, domainSize.y)));
+            ApplyPresetOverride();
+            ResolveGrid(out var width, out var height, out var domain);
+            Grid = new WaveGridDescriptor(width, height, domain);
 
             var settings = new WaveSimulationSettings(
                 swellHeight,
@@ -537,6 +774,16 @@ namespace GnarShredder.WaveLab
                 return;
             }
 
+            // Side absorbers from where each wall shoals: 7.5 m was the
+            // narrowest band that left the walls quiet (surface variance at
+            // the wall 0.02 of mid-pool; 3.75 m left 0.1-0.5), 2026-09-04.
+            var sideSpongeCells = SideAbsorbersDisabled ? 0 : Mathf.Clamp(
+                Mathf.RoundToInt(SideAbsorberMetres / Grid.CellSize.x),
+                0,
+                (Grid.Width - 1) / 2);
+            var sideSpongeStartRows = GpuNearshoreSolver.SideShoalingRows(
+                generated,
+                Mathf.Max(BathymetryGenerator.MinimumDepth, BathymetryGenerator.OffshoreDepth + tide));
             _solver = new GpuNearshoreSolver(
                 Grid,
                 generated,
@@ -545,7 +792,14 @@ namespace GnarShredder.WaveLab
                 solverShader,
                 fixedDeltaTime,
                 resolvedBreakerShader,
-                BreakerParameters.Default);
+                BreakerParameters.Default,
+                sideSpongeCells: sideSpongeCells,
+                sideSpongeStartRows: sideSpongeStartRows,
+                dispersionEnhancement: DispersionEnhancementFromEnvironment(),
+                dispersionSegments: DispersionSegmentsFromEnvironment(),
+                firstOrder: FirstOrderRequested,
+                limiterTheta: FloatFromEnvironment("WAVELAB_LIMITER_THETA", GpuNearshoreSolver.DefaultLimiterTheta, 1f, 2f),
+                filterStrength: FloatFromEnvironment("WAVELAB_FILTER", 0f, 0f, 1f));
             _clock = new SimulationClock(fixedDeltaTime);
 
             var shader = waterSurfaceMaterial == null
@@ -563,12 +817,15 @@ namespace GnarShredder.WaveLab
                 filter.sharedMesh = _renderer.Mesh;
                 var surfaceRenderer = _surfaceObject.AddComponent<MeshRenderer>();
                 surfaceRenderer.sharedMaterial = _runtimeMaterial;
+                surfaceRenderer.enabled = !SingleDrawRequested;
             }
 
             _query = new WaterQueryService(Grid, _solver.Snapshot);
             _crestSheets = new CrestSheetSystem();
             _crestRenderer = new CrestSheetRenderer(Grid);
+            _splashRenderer = new SplashParticleRenderer(Grid);
             _barrelRenderer = new BarrelLipRenderer(Grid, transform);
+            _barrelRenderer.SetMeshVisible(true);
             if (Application.isPlaying && _gaugePoles == null)
             {
                 _gaugePoles = GaugePoleRig.Build(transform, Grid);
@@ -657,6 +914,8 @@ namespace GnarShredder.WaveLab
             _query = null;
             _barrelRenderer?.Dispose();
             _barrelRenderer = null;
+            _splashRenderer?.Dispose();
+            _splashRenderer = null;
             _crestRenderer?.Dispose();
             _crestRenderer = null;
             _crestSheets?.Dispose();

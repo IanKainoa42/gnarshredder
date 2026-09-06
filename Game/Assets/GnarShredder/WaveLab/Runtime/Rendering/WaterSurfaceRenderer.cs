@@ -5,7 +5,9 @@ namespace GnarShredder.WaveLab
 {
     public sealed class WaterSurfaceRenderer : IDisposable
     {
-        public const int GridResolution = 256;
+        // 512 across the 120 x 150 m pool keeps the render cell (0.23 x 0.29 m)
+        // under the 0.3125 m solver cell, as 256 did for the 60 x 120 m pool.
+        public const int GridResolution = 512;
 
         private readonly Mesh _mesh;
         private readonly Material _material;
