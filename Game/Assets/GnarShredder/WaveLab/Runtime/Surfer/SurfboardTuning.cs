@@ -88,7 +88,7 @@ namespace GnarShredder.WaveLab
             // Terminal paddle speed = PaddleThrust / ForwardDrag ≈ 1.9 m/s, a strong
             // surfer's sprint paddle, reached in ~1.6 s (tau = mass/ForwardDrag).
             PaddleThrust = 85f,
-            SteerTorque = 60f,
+            SteerTorque = 115f,
             RightingTorque = 150f,
             PlaningLift = 6f,
             // Sprint terminal speed ≈ 1.8 × 1.9 ≈ 3.4 m/s — a burst, not a cruise.
@@ -99,13 +99,13 @@ namespace GnarShredder.WaveLab
             SitDrag = 90f,
             // At 4 m/s these roughly double both grip and steer authority.
             CarveGrip = 40f,
-            CarveSteer = 14f,
+            CarveSteer = 28f,
             MaxLongitudinalShift = 0.35f,
             MaxLateralShift = 0.15f,
-            WeightShiftRate = 6f,
+            WeightShiftRate = 12f,
             PlaningDragRelief = 0.55f,
-            RailCarveForce = 12f,
-            TailPivotBoost = 2.2f,
+            RailCarveForce = 32f,
+            TailPivotBoost = 3.5f,
             TailDrag = 65f,
             WaveNormalAlignment = 0.85f
         };

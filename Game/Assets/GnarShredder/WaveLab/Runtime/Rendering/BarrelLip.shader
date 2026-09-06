@@ -39,6 +39,9 @@ Shader "GnarShredder/WaveLab/BarrelLip"
             float4 _FoamColor;
             // Global, set by WaveLabController.SetNeonGrid.
             float _WaveLabNeon;
+            float4 _GridOrigin;
+            float4 _GridExtent;
+            float4 _GridSize;
 
             struct Attributes
             {
@@ -109,11 +112,25 @@ Shader "GnarShredder/WaveLab/BarrelLip"
                 float3 surfaceColor = lerp(internalLuminance, skyReflection, fresnel * (facing < 0.0 ? 0.35 : 1.0)) + specGlint;
 
                 // 4. The lip aerates as it falls: from the top of the throw to
-                // the plunge it turns from glass into whitewater.
-                float plunge = smoothstep(0.55, 0.95, input.uv.y);
+                // the plunge it turns from pink glass into glowing whitewater.
+                float plunge = smoothstep(0.70, 0.95, input.uv.y);
                 surfaceColor = lerp(surfaceColor, _FoamColor.rgb * (NdotL * 0.5 + 0.5), plunge * 0.85);
 
-                // 5. Subtle Streamline Contours along the curl
+                // 5. Procedural shredding: as the lip plunges past the apex (uv.y > 0.60),
+                // the solid sheet tears into jagged spray fingers and droplets, dissolving
+                // completely into the particle curtain before landing on the flat trough.
+                if (input.uv.y > 0.70)
+                {
+                    float shredProgress = saturate((input.uv.y - 0.70) / 0.25);
+                    float2 noiseCoord = input.positionWS.xz * 6.0 + float2(0.0, input.uv.y * 12.0);
+                    float n1 = sin(noiseCoord.x * 2.5 + noiseCoord.y * 1.8);
+                    float n2 = cos(noiseCoord.x * 3.8 - noiseCoord.y * 2.2);
+                    float noise = frac(sin(dot(floor(noiseCoord * 1.5), float2(12.9898, 78.233))) * 43758.5453);
+                    float shredPattern = saturate((n1 * 0.5 + n2 * 0.5) * 0.45 + 0.3 + 0.25 * noise);
+                    clip(shredPattern - shredProgress);
+                }
+
+                // 6. Subtle Streamline Contours along the curl
                 if (_StreamlineStrength > 0.001)
                 {
                     float row = input.uv.y * 12.0;
@@ -123,16 +140,34 @@ Shader "GnarShredder/WaveLab/BarrelLip"
                     surfaceColor = lerp(surfaceColor, surfaceColor * 0.75, streamline * _StreamlineStrength);
                 }
 
-                // Neon: the lip is a glowing magenta sheet ruled with its
-                // streamlines, white where it plunges, to match the water grid.
+                // Neon: seamless extension of the water surface grid.
+                // Uses the exact world-to-cell projection as WaterSurface.shader
+                // so grid lines ride continuously up the wave face into the lip.
                 if (_WaveLabNeon > 0.5)
                 {
-                    float neonRow = input.uv.y * 12.0;
-                    float neonDistance = abs(frac(neonRow + 0.5) - 0.5);
-                    float neonAA = max(fwidth(neonRow), 1e-4);
-                    float neonLine = 1.0 - smoothstep(neonAA * 0.5, neonAA * 1.6, neonDistance);
-                    float3 lipColor = lerp(float3(1.0, 0.15, 0.85), float3(1.0, 1.0, 1.0), plunge);
-                    surfaceColor = lerp(lipColor * 0.25, lipColor * 1.2, neonLine);
+                    float2 simUV = (input.positionWS.xz - _GridOrigin.xy) / max(_GridExtent.xy, 1e-4);
+                    float2 cell = simUV * (_GridSize.xy - 1.0) * 0.25;
+                    float2 distanceToLine = abs(frac(cell + 0.5) - 0.5);
+                    float2 aa = max(fwidth(cell), 1e-4);
+                    float2 lineFactor = 1.0 - smoothstep(aa * 0.5, aa * 1.6, distanceToLine);
+                    float wire = max(lineFactor.x, lineFactor.y);
+                    float fade = saturate(1.4 - (aa.x + aa.y) * 1.2);
+                    float height = saturate(input.positionWS.y * 0.6 + 0.35);
+                    float3 cyan = float3(0.05, 0.95, 1.0);
+                    float3 magenta = float3(1.0, 0.15, 0.85);
+                    float3 lineColor = lerp(cyan, magenta, height);
+                    // Aerate toward soft seafoam, not blazing white glare
+                    lineColor = lerp(lineColor, float3(0.65, 0.70, 0.75), plunge * 0.55);
+
+                    // Heavy water slab body: directional lighting sculpts the curved barrel,
+                    // casting deep shadow in the hollow interior (facing < 0) and catching light on top.
+                    // Gives the lip palpable mass and volumetric weight instead of an empty wire cage.
+                    float lightShade = facing < 0.0 ? 0.35 : (NdotL * 0.40 + 0.60);
+                    float3 background = float3(0.015, 0.025, 0.055);
+                    float3 waterBody = background + lineColor * (facing < 0.0 ? 0.06 : 0.18) * lightShade;
+
+                    // Clean, crisp grid lines without over-bright 1.2 multiplier
+                    surfaceColor = lerp(waterBody, lineColor * 0.85, wire * fade);
                 }
 
                 return half4(surfaceColor, 1.0);

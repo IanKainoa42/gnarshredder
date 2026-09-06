@@ -75,11 +75,11 @@ namespace GnarShredder.WaveLab
         public float EmitRate { get; set; } = 10f;
 
         /// <summary>Particles per second from one lip column at full curl.</summary>
-        public float LipRate { get; set; } = 220f;
+        public float LipRate { get; set; } = 65f;
 
         /// <summary>Particles per second from one crest cell at full strength.
         /// Override with WAVELAB_CREST_RATE.</summary>
-        public float CrestRate { get; set; } = 14f;
+        public float CrestRate { get; set; } = 6f;
 
         /// <summary>Froude number a crest reaches before it throws anything.
         /// Deliberately under the classifier's onset so the curl starts while

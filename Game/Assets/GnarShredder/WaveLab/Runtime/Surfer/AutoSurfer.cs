@@ -52,7 +52,7 @@ namespace GnarShredder.WaveLab
             _board.SetSteer(steer);
 
             var trimY = Phase == SurferPhase.Paddling ? 0.75f : (Phase == SurferPhase.Riding ? 0.35f : 0f);
-            _board.SetWeightShift(new Vector2(steer * 0.6f, trimY));
+            _board.SetWeightShift(new Vector2(steer * 0.85f, trimY));
         }
     }
 }

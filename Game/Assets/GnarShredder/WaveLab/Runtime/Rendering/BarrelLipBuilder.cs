@@ -64,20 +64,20 @@ namespace GnarShredder.WaveLab
         /// <summary>Tube centre sits this many horizontal semi-axes ahead of
         /// the plateau edge. With the 200° root that buries the root ~0.2 a
         /// behind the edge.</summary>
-        public const float CentreForward = 0.75f;
+        public const float CentreForward = 0.92f;
 
         public const float MinCurl = 0.08f;
         public const float MinRadius = 0.25f;
-        public const float MaxRadius = 1.8f;
+        public const float MaxRadius = 4.2f;
 
         /// <summary>Horizontal semi-axis as a fraction of the measured face
-        /// length: the lip lands about half way to the trough.</summary>
-        public const float ThrowFraction = 0.45f;
+        /// length: heavy Pipeline-style throw projects well forward into the trough.</summary>
+        public const float ThrowFraction = 1.75f;
 
         /// <summary>Bounds on the horizontal semi-axis relative to the vertical
-        /// one: never rounder than 1.2:1, never flatter than 2.4:1.</summary>
-        public const float MinAspect = 1.2f;
-        public const float MaxAspect = 2.4f;
+        /// one: never rounder than 1.6:1, heaving out to 6.0:1 for cavernous barrels.</summary>
+        public const float MinAspect = 1.6f;
+        public const float MaxAspect = 6.0f;
 
         /// <summary>Crest z jumps beyond this between neighbor columns split the strip.
         /// Kept tight: bridging bigger offsets builds shear walls running down the
@@ -135,9 +135,9 @@ namespace GnarShredder.WaveLab
         public const float RunTaperEnd = 9f;
 
         /// <summary>Vertical semi-axis as a fraction of the face height: the
-        /// tube stands 1.2 faces tall off the trough, so the lip jacks a fifth
-        /// of a face above the crest before it pitches.</summary>
-        public const float RadiusPerFace = 0.6f;
+        /// tube stands tall off the trough, so the lip jacks well above
+        /// the crest before it pitches.</summary>
+        public const float RadiusPerFace = 0.85f;
 
         /// <summary>Solver crests are flat-topped: eta holds near the peak for
         /// meters shoreward before the face drops. The lip must hang from the

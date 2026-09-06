@@ -238,6 +238,13 @@ namespace GnarShredder.WaveLab
             BarrelLipBuilder.WriteFaceColumns(_smoothedTwice, _facePixels);
             _faceColumns.SetPixels(_facePixels);
             _faceColumns.Apply(false, false);
+
+            if (_material != null)
+            {
+                _material.SetVector("_GridOrigin", new Vector4(_grid.Origin.x, _grid.Origin.y, 0f, 0f));
+                _material.SetVector("_GridExtent", new Vector4(_grid.Size.x, _grid.Size.y, 0f, 0f));
+                _material.SetVector("_GridSize", new Vector4(_grid.Width, _grid.Height, 0f, 0f));
+            }
         }
 
         public void Dispose()

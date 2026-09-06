@@ -206,10 +206,13 @@ void EmitCrest(uint3 id : SV_DispatchThreadID)
         float lift = sqrt(2.0 * 9.81 * 0.35 * faceHeight) * (0.6 + 0.6 * Rand(seed + 3u));
         float2 spread = float2(Rand(seed + 4u) - 0.5, Rand(seed + 5u) - 0.5) * 0.6;
         p.velocity = float3(dir.x * throwSpeed + spread.x, lift, dir.y * throwSpeed + spread.y);
-        // Long enough to arc over the face and land ahead of it; the update
-        // kernel kills it the moment it drops back through the surface.
-        p.life = 1.0 + 0.8 * Rand(seed + 6u);
-        p.seed = 1.0 + Rand(seed + 7u);
+        float distY = max(0.05, p.position.y - troughEta);
+        float fallTime = clamp(sqrt(2.0 * distY / 9.81) + 0.15, 0.25, 0.75);
+        float lingerTime = 0.20 + 0.10 * Rand(seed + 6u);
+        float initialLife = fallTime + lingerTime;
+        p.life = initialLife;
+        // Crest particles share the lip pipeline (seed >= 2.0) so they start pure pink
+        p.seed = 2.0 + initialLife;
         Spawn(p);
     }
 }
@@ -225,26 +228,62 @@ void EmitLip(uint3 id : SV_DispatchThreadID)
     if (e.curl <= 0.0) return;
 
     uint key = (id.x + 1u) * 65537u + _Frame * 104729u;
-    uint count = SpawnCount(_LipRate * e.curl * _DeltaTime, key, 8u);
+    uint count = SpawnCount(_LipRate * e.curl * _DeltaTime, key, 12u);
     if (count == 0u) return;
 
     float2 dir = float2(e.dirX, e.dirZ);
     dir = dot(dir, dir) > 1e-6 ? normalize(dir) : float2(0.0, 1.0);
+    float2 sideDir = float2(-dir.y, dir.x);
+
     float faceHeight = max(0.3, e.eta - e.troughEta);
     float fallTime = sqrt(2.0 * faceHeight / 9.81);
-    float throwDistance = clamp(e.faceLength * 0.45, 0.5, 4.0);
-    float speed = throwDistance / max(fallTime, 0.15);
+    float b = clamp(faceHeight * 0.85, 0.25, 4.2);
+    float a = clamp(e.faceLength * 1.75, b * 1.6, b * 6.0);
+    float centreForward = 0.92;
+
+    float2 centreXZ = float2(e.x, e.crestZ) + dir * (a * centreForward);
+    float centreY = e.troughEta + b;
+
+    float speed = a / max(fallTime, 0.2);
+    float3 pivot = float3(e.x, e.eta, e.crestZ);
+    float curlScale = saturate(e.curl);
+
     for (uint k = 0u; k < count; k++)
     {
         uint seed = key + k * 7331u + 99u;
         float along = (Rand(seed + 1u) - 0.5) * _CellSize.x;
+
+        // Emit from the shredding / plunging zone of the lip (t in [0.70, 0.95])
+        // exactly matching where the solid mesh dissolves!
+        float t = 0.70 + 0.25 * Rand(seed + 2u);
+        float theta = (200.0 - t * 260.0) * (3.1415926535 / 180.0);
+        float cosTheta = cos(theta);
+        float sinTheta = sin(theta);
+
+        float2 posXZ = centreXZ + dir * (a * cosTheta) + sideDir * along;
+        float posY = centreY + b * sinTheta;
+        float3 full = float3(posXZ.x, posY, posXZ.y);
+
         Splash p;
-        p.position = float3(e.x + along, e.eta + 0.05 + 0.2 * Rand(seed + 2u), e.crestZ);
-        float lift = 0.3 + 1.2 * Rand(seed + 3u);
+        // Interpolate about the crest pivot matching BarrelLipBuilder
+        p.position = pivot + (full - pivot) * curlScale;
+
+        // Curving downward and forward trajectory matching the curling lip sheet
+        float lift = -abs(cosTheta) * speed * 0.5 + (Rand(seed + 3u) - 0.5) * 0.4;
         float2 spread = float2(Rand(seed + 4u) - 0.5, Rand(seed + 5u) - 0.5) * 0.4;
-        p.velocity = float3(dir.x * speed + spread.x, lift, dir.y * speed + spread.y);
-        p.life = 0.5 + 0.5 * Rand(seed + 6u);
-        p.seed = 1.0 + Rand(seed + 7u);
+        p.velocity = float3(dir.x * (speed * 0.92) + spread.x, lift, dir.y * (speed * 0.92) + spread.y);
+
+        // Physics flight time to trough + linger as white impact foam
+        float distY = max(0.05, p.position.y - e.troughEta);
+        float vyDown = max(0.0, -p.velocity.y);
+        float flightTime = (vyDown + sqrt(vyDown * vyDown + 2.0 * 9.81 * distY)) / 9.81;
+        flightTime = clamp(flightTime, 0.2, 0.7);
+        float lingerTime = 0.22 + 0.10 * Rand(seed + 6u);
+        float initialLife = flightTime + lingerTime;
+
+        p.life = initialLife;
+        // seed >= 2.0 flags lip/crest; seed - 2.0 encodes initialLife
+        p.seed = 2.0 + initialLife;
         Spawn(p);
     }
 }
@@ -268,8 +307,14 @@ void Update(uint3 id : SV_DispatchThreadID)
     {
         int2 cell = clamp(int2(round(cellF)), int2(0, 0), _GridSize - int2(1, 1));
         float eta = _Hydrodynamics[cell].w;
-        // Back into the water: gone.
-        if (p.position.y < eta - 0.05) p.life = 0.0;
+        // Impact on water surface: linger on the surface as frothing impact foam
+        if (p.position.y < eta)
+        {
+            p.position.y = eta + 0.02;
+            p.velocity.y = 0.0;
+            p.velocity.xz *= max(0.0, 1.0 - 6.0 * _DeltaTime);
+        }
+        if (p.position.y < eta - 0.4) p.life = 0.0;
     }
     _Particles[id.x] = p;
 }

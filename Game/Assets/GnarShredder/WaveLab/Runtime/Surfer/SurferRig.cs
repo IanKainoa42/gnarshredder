@@ -46,17 +46,19 @@ namespace GnarShredder.WaveLab
                 new Vector3(spawnX, 0.1f, spawnZ),
                 Quaternion.LookRotation(Vector3.forward, Vector3.up));
 
-            var deck = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            deck.name = "Board Visual";
-            Object.Destroy(deck.GetComponent<Collider>());
+            var deck = new GameObject("Board Visual");
             deck.transform.SetParent(root.transform, false);
             deck.transform.localPosition = new Vector3(0f, DeckCentreHeight, 0f);
-            deck.transform.localScale = new Vector3(DeckWidth, DeckThickness, DeckLength);
+            var meshFilter = deck.AddComponent<MeshFilter>();
+            var boardMesh = SurfboardMeshBuilder.BuildBoardMesh();
+            meshFilter.sharedMesh = boardMesh;
+            var meshRenderer = deck.AddComponent<MeshRenderer>();
             var deckMaterial = StickRider.CreateMaterial(new Color(0.95f, 0.78f, 0.12f));
-            deck.GetComponent<MeshRenderer>().sharedMaterial = deckMaterial;
+            meshRenderer.sharedMaterial = deckMaterial;
 
             var body = root.AddComponent<SurfboardBody>();
             body.AttachOwnedMaterial(deckMaterial);
+            body.AttachOwnedMesh(boardMesh);
             body.Bind(query);
 
             var riderRoot = new GameObject("Rider");

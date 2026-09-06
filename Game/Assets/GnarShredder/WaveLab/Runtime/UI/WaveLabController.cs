@@ -687,8 +687,8 @@ namespace GnarShredder.WaveLab
         private void ApplyNeon()
         {
             Shader.SetGlobalFloat(NeonProperty, neonGrid ? 1f : 0f);
-            // On the grid the lip is a curtain of sparks, not a mesh.
-            _barrelRenderer?.SetMeshVisible(!neonGrid);
+            // The lip mesh carries the throwing barrel profile in both daylight and neon grid modes.
+            _barrelRenderer?.SetMeshVisible(true);
             var camera = CameraRig == null ? null : CameraRig.Camera;
             if (camera == null)
             {
@@ -825,7 +825,7 @@ namespace GnarShredder.WaveLab
             _crestRenderer = new CrestSheetRenderer(Grid);
             _splashRenderer = new SplashParticleRenderer(Grid);
             _barrelRenderer = new BarrelLipRenderer(Grid, transform);
-            _barrelRenderer.SetMeshVisible(!neonGrid);
+            _barrelRenderer.SetMeshVisible(true);
             if (Application.isPlaying && _gaugePoles == null)
             {
                 _gaugePoles = GaugePoleRig.Build(transform, Grid);

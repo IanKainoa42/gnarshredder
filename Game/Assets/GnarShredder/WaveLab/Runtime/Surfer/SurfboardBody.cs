@@ -24,6 +24,7 @@ namespace GnarShredder.WaveLab
         private Rigidbody _body;
         private WaterQueryService _query;
         private Material _ownedMaterial;
+        private Mesh _ownedMesh;
         private float _steer;
         private float _paddle;
         private Vector2 _targetWeightShift;
@@ -73,12 +74,22 @@ namespace GnarShredder.WaveLab
             _ownedMaterial = material;
         }
 
+        public void AttachOwnedMesh(Mesh mesh)
+        {
+            _ownedMesh = mesh;
+        }
+
         public void OnDestroy()
         {
             if (_ownedMaterial != null)
             {
                 Destroy(_ownedMaterial);
                 _ownedMaterial = null;
+            }
+            if (_ownedMesh != null)
+            {
+                Destroy(_ownedMesh);
+                _ownedMesh = null;
             }
         }
 
@@ -133,8 +144,8 @@ namespace GnarShredder.WaveLab
 
             _body.mass = 70f;
             _body.linearDamping = 0.05f;
-            _body.angularDamping = 4f;
-            _body.maxAngularVelocity = 4f;
+            _body.angularDamping = 2.2f;
+            _body.maxAngularVelocity = 7.5f;
             // Rider weight sits low so inverted floating is never a stable state.
             _body.centerOfMass = new Vector3(0f, -0.25f, 0f);
             _body.interpolation = RigidbodyInterpolation.Interpolate;
@@ -212,7 +223,7 @@ namespace GnarShredder.WaveLab
 
                     // Roll into turn combines steering input and lateral rail weight shift
                     var rollInput = Mathf.Clamp(_steer + _currentWeightShift.x, -1f, 1f);
-                    _body.AddTorque(forward * (-rollInput * steerAuthority * 0.4f));
+                    _body.AddTorque(forward * (-rollInput * steerAuthority * 0.55f));
                 }
             }
 

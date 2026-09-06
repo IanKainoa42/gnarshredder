@@ -10,7 +10,7 @@ namespace GnarShredder.WaveLab
     /// </summary>
     public sealed class StickRider : MonoBehaviour
     {
-        private const float BlendRate = 8f;
+        private const float BlendRate = 14f;
 
         /// <summary>How long the board has to run with the wave before a
         /// pop-up is accepted. Short on purpose — this is a sanity check that
@@ -331,9 +331,33 @@ namespace GnarShredder.WaveLab
                 // Longitudinal weight shift: lean forward into glide or back onto tail
                 pelvisPosition.z += shift.y * 0.16f;
                 pelvisPosition.y += shift.y > 0f ? -shift.y * 0.04f : 0f;
-                // Lateral weight shift: bank hips and lean torso into the carve
-                pelvisPosition.x += shift.x * 0.10f;
-                pelvisEuler.z += -shift.x * 14f;
+                // Lateral weight shift: bank hips and twist torso into the carve
+                pelvisPosition.x += shift.x * 0.16f;
+                pelvisEuler.z += -shift.x * 24f;
+                pelvisEuler.y += -shift.x * 18f;
+
+                if (StandsOnTheBoard(pose))
+                {
+                    // Athletic crouch into carves: lower hips and flex knees
+                    var carveAmount = Mathf.Abs(shift.x);
+                    pelvisPosition.y -= carveAmount * 0.07f;
+                    thighEuler.x -= carveAmount * 14f;
+                    shinEuler.x += carveAmount * 18f;
+
+                    // Counterbalance arms: inside arm reaches toward water/face, outside arm swings across
+                    var lateral = shift.x;
+                    armLeftEuler.x += lateral * 22f;
+                    armLeftEuler.z += -lateral * 26f;
+                    armLeftEuler.y += lateral * 16f;
+
+                    armRightEuler.x += -lateral * 22f;
+                    armRightEuler.z += -lateral * 26f;
+                    armRightEuler.y += lateral * 16f;
+
+                    // Pumping longitudinal drive: reach arms forward in trim, flare on stall
+                    armLeftEuler.x += shift.y * 14f;
+                    armRightEuler.x += shift.y * 14f;
+                }
             }
 
             // Feet last: the pose's pelvis height and the weight shift are both
