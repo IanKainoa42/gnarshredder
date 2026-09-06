@@ -61,6 +61,35 @@ Shader "GnarShredder/WaveLab/WaterSurface"
             float _SSSPower;
             float _Glossiness;
             float _WireframeOpacity;
+            // Global, set by WaveLabController.SetNeonGrid: 1 swaps the
+            // photoreal shading for the neon wireframe below.
+            float _WaveLabNeon;
+
+            // Neon wireframe: near-black water with glowing grid lines every
+            // four solver cells riding the displaced surface, so the wave
+            // reads by its shape alone. Lines run cyan in the troughs through
+            // magenta at the crests and go white where the roller runs; a
+            // faint fill keeps the face legible between lines.
+            float3 NeonGrid(float2 uv, float eta, float roller, float foamGate)
+            {
+                float2 cell = uv * (_GridSize.xy - 1.0) * 0.25;
+                float2 distanceToLine = abs(frac(cell + 0.5) - 0.5);
+                float2 aa = max(fwidth(cell), 1e-4);
+                float2 lineFactor = 1.0 - smoothstep(aa * 0.5, aa * 1.6, distanceToLine);
+                float wire = max(lineFactor.x, lineFactor.y);
+                // Lines thinner than a pixel alias into mush: fade them out.
+                float fade = saturate(1.4 - (aa.x + aa.y) * 1.2);
+                float height = saturate(eta * 0.6 + 0.35);
+                float3 cyan = float3(0.05, 0.95, 1.0);
+                float3 magenta = float3(1.0, 0.15, 0.85);
+                float3 lineColor = lerp(cyan, magenta, height);
+                float foam = smoothstep(0.004, 0.06, roller);
+                foam = max(foam, 0.5 * saturate(eta * 2.0) * foamGate);
+                lineColor = lerp(lineColor, float3(1.0, 1.0, 1.0), foam * 0.6);
+                float3 background = float3(0.01, 0.02, 0.06);
+                float3 fill = background + lineColor * (0.05 + 0.08 * height) + float3(0.06, 0.06, 0.08) * foam;
+                return lerp(fill, lineColor * (1.0 + 0.5 * foam), wire * fade);
+            }
 
             struct Attributes
             {
@@ -155,8 +184,10 @@ Shader "GnarShredder/WaveLab/WaterSurface"
                     (frontHeight - backHeight) / max(cellWorld.y * 2.0, 0.001));
 
                 // The remapped face is already steep; chop on top of it would
-                // fold the wall.
-                float chop = (4.0 + 8.0 * lip * crestMask) * (1.0 - remapWeight);
+                // fold the wall. No extra boost at breaking crests: the lip
+                // mesh carries the throw, and the boost stepped cell to cell
+                // along the crest with the breaker mask.
+                float chop = 4.0 * (1.0 - remapWeight);
 
                 // Fold guard against triangle inversion. A breaking shock front
                 // can land inside a single grid cell, spiking the raw height
@@ -173,7 +204,18 @@ Shader "GnarShredder/WaveLab/WaterSurface"
                 float foldDamping = foldLimit / (foldLimit + chop * curvature);
                 chop *= foldDamping;
                 etaGrad *= foldDamping;
-                world.xz += etaGrad * chop * saturate(abs(hydro.w) * 2.0);
+                // Slope-proportional chop pulls vertices uphill toward the
+                // crest. The face of a breaking wave is ten times steeper than
+                // the swell, so there it moved vertices four to twelve metres
+                // while the plateau beside them stayed put, shearing the mesh
+                // into flat wedges off both sides of the peak — the
+                // "triangles" on iPad. A particle never travels further than
+                // the wave is tall: cap the offset at half the local elevation,
+                // which varies smoothly along the crest where the slope does not.
+                float2 chopOffset = etaGrad * chop * saturate(abs(hydro.w) * 2.0);
+                float maxChopOffset = 0.5 * abs(hydro.w);
+                chopOffset *= min(1.0, maxChopOffset / max(length(chopOffset), 1e-4));
+                world.xz += chopOffset;
 
                 // Hard slope cap for shading only. The curvature damping above
                 // reacts to the shock's own second derivative, which is noisy
@@ -275,6 +317,11 @@ Shader "GnarShredder/WaveLab/WaterSurface"
                     float wire = max(lineFactor.x, lineFactor.y);
                     float fade = saturate(1.2 - (aa.x + aa.y) * 0.8);
                     finalColor = lerp(finalColor, finalColor * 0.35, wire * fade * _WireframeOpacity);
+                }
+
+                if (_WaveLabNeon > 0.5)
+                {
+                    finalColor = NeonGrid(input.uv, eta, roller, breakerFoamGate);
                 }
 
                 return half4(finalColor, 1.0);

@@ -41,6 +41,11 @@ namespace GnarShredder.WaveLab
 
         public int Version { get; private set; }
 
+        /// <summary>Simulation time the stored field was read at; NaN until
+        /// the first store, or when the caller gave no time. Consumers that
+        /// draw the present from this field lead by its age.</summary>
+        public float SimTime => _previousSimTime;
+
         // Raw field access for systems that scan the whole grid (crest tracing);
         // per-cell Sample() calls would be needlessly heavy there. Read-only.
         public IReadOnlyList<Vector4> Hydrodynamics => _hydrodynamics;

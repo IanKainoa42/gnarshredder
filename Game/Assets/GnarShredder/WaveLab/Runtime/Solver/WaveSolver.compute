@@ -5,13 +5,17 @@
 #pragma kernel Update
 #pragma kernel AverageStages
 #pragma kernel DispersionInitialize
-#pragma kernel DispersionForwardZ
-#pragma kernel DispersionBackwardZ
-#pragma kernel DispersionForwardX
-#pragma kernel DispersionBackwardX
+#pragma kernel DispersionBlockForwardZ
+#pragma kernel DispersionBlockBackwardZ
+#pragma kernel DispersionCombineZ
+#pragma kernel DispersionBlockForwardX
+#pragma kernel DispersionBlockBackwardX
+#pragma kernel DispersionCombineX
 #pragma kernel DispersionResidual
 #pragma kernel ApplyDispersion
 #pragma kernel Sponge
+#pragma kernel FilterX
+#pragma kernel FilterZ
 #pragma kernel FaultReduce
 
 #define THREADS_X 8
@@ -19,8 +23,11 @@
 #define GRAVITY 9.80665
 // Generalised-minmod limiter parameter: 1 is minmod, 2 is monotonized
 // central. 1.3 (Basilisk's default) keeps fronts monotone without smearing
-// the crests that the classifier measures.
-#define LIMITER_THETA 1.3
+// the crests that the classifier measures. See GpuNearshoreSolver.LimiterTheta.
+float _LimiterTheta;
+// Fourth-order Shapiro filter strength applied to eta and momentum after each
+// substep, 0 off, 1 removes the two-cell wave outright. See FilterLine.
+float _FilterStrength;
 
 RWTexture2D<float4> _StateRead;
 RWTexture2D<float4> _StateWrite;
@@ -32,6 +39,7 @@ RWTexture2D<float4> _AccelerationRhs;
 RWTexture2D<float4> _AccelerationRead;
 RWTexture2D<float4> _AccelerationWrite;
 RWTexture2D<float4> _AccelerationSweep;
+RWTexture2D<float4> _AccelerationSweep2;
 RWTexture2D<float4> _AccelerationBase;
 float _AccelerationBaseScale;
 RWTexture2D<float4> _BreakerState;
@@ -51,7 +59,18 @@ float _BoundaryTangentialScale;
 float _BoundaryDepthOverCelerity;
 int _BoundaryEnabled;
 int _SpongeCells;
+// 1 drops the limited slopes everywhere: the first-order scheme, for A/B
+// against builds that shipped it (diagnostics only).
+int _FirstOrder;
 float _SpongeStrength;
+int _SideSpongeCells;
+// Madsen-Sorensen enhancement B (see GpuNearshoreSolver.DispersionEnhancement).
+float _DispersionEnhancement;
+// Blocks per grid line in the partitioned line solve (see BlockForward).
+int _DispersionSegments;
+#define MAX_SEGMENTS 16
+// First absorbed row at the -x and +x walls (see GpuNearshoreSolver).
+int2 _SideSpongeStartRows;
 
 float4 SanitizeState(float4 state)
 {
@@ -123,7 +142,7 @@ float LimitedSlope(float previous, float centre, float following)
     }
 
     float central = 0.5 * (backward + forward);
-    float magnitude = min(abs(central), LIMITER_THETA * min(abs(backward), abs(forward)));
+    float magnitude = min(abs(central), _LimiterTheta * min(abs(backward), abs(forward)));
     return sign(central) * magnitude;
 }
 
@@ -147,7 +166,7 @@ void ReconstructLine(int2 cell, int2 step, out FaceState minus, out FaceState pl
     float2 velocityBefore = CellVelocity(before);
     float2 velocityAfter = CellVelocity(after);
 
-    bool firstOrder = centre.x <= _DryDepth || before.x <= _DryDepth || after.x <= _DryDepth;
+    bool firstOrder = _FirstOrder != 0 || centre.x <= _DryDepth || before.x <= _DryDepth || after.x <= _DryDepth;
     float slopeEta = firstOrder ? 0.0 : LimitedSlope(before.w, centre.w, after.w);
     float slopeH = firstOrder ? 0.0 : LimitedSlope(before.x, centre.x, after.x);
     float slopeU = firstOrder ? 0.0 : LimitedSlope(velocityBefore.x, velocity.x, velocityAfter.x);
@@ -448,28 +467,129 @@ bool PaddleRow(int2 cell)
     return _BoundaryEnabled != 0 && cell.y == 0;
 }
 
+// Surface of a neighbour for the dispersion stencils: a dry cell carries
+// -stillDepth, not a surface, so it reads as the wet cell it borders.
+float WetSurface(int2 cell, float fallback)
+{
+    float4 state = _StateRead[cell];
+    return state.x <= _DryDepth ? fallback : state.w;
+}
+
+// B d^2 at a neighbour, switched by the breaker mask of the cell whose forcing
+// is being built. The mask is that cell's decision to be a shallow-water shock:
+// letting each neighbour bring its own mask put a step of B d^2 lap(eta), the
+// crest curvature of a breaking wave, into the forcing surface across every
+// mask edge, and the breaking cell has no operator to filter it. A 2.2 m
+// swell on the 3 m shelf blew up within 30 s that way; B = 0 or no breaker
+// system ran clean (2026-09-04).
+float DispersionEnhancement(int2 cell, float maskFactor)
+{
+    float depth = _Bathymetry[cell];
+    return _DispersionEnhancement * min(depth * depth, 60.0) * maskFactor;
+}
+
+float BreakerMaskFactor(int2 cell)
+{
+    return 1.0 - saturate(_BreakerState[cell].x);
+}
+
+// eta - B d^2 laplacian(eta), five-point, neighbours clamped at the edges.
+// A dry cell reads as the fallback, like WetSurface.
+float ForcingSurface(int2 cell, float fallback, float maskFactor)
+{
+    float4 state = _StateRead[cell];
+    float eta = state.x <= _DryDepth ? fallback : state.w;
+    float enhancement = state.x <= _DryDepth ? 0.0 : DispersionEnhancement(cell, maskFactor);
+    float laplacian = 0.0;
+    if (enhancement > 0.0)
+    {
+        int2 left = int2(max(cell.x - 1, 0), cell.y);
+        int2 right = int2(min(cell.x + 1, _GridSize.x - 1), cell.y);
+        int2 lower = int2(cell.x, max(cell.y - 1, 0));
+        int2 upper = int2(cell.x, min(cell.y + 1, _GridSize.y - 1));
+        float zPart = (WetSurface(lower, eta) + WetSurface(upper, eta) - 2.0 * eta) * rcp(_CellSize.y * _CellSize.y);
+        if (PaddleRow(cell))
+        {
+            // The paddle row is no mirror: the incident wave has a gradient
+            // there, and the mirror difference would put B d^2 eta'/dz, three
+            // wave amplitudes, into the surface that forces row 1. The next
+            // row's second difference is off by B d^2 k^3 dz a, a millimetre.
+            int2 upper2 = int2(cell.x, min(cell.y + 2, _GridSize.y - 1));
+            zPart = (eta - 2.0 * WetSurface(upper, eta) + WetSurface(upper2, eta)) * rcp(_CellSize.y * _CellSize.y);
+        }
+        laplacian =
+            (WetSurface(left, eta) + WetSurface(right, eta) - 2.0 * eta) * rcp(_CellSize.x * _CellSize.x) +
+            zPart;
+    }
+    // eta - B d^2 lap(eta): its Fourier factor is 1 + B d^2 k^2, so the
+    // forcing grows with k and the operator's 1 + (B + 1/3) d^2 k^2 can
+    // never drive the restoring force below B / (B + 1/3). The opposite
+    // sign flips the force negative past k^2 = 1 / (B d^2).
+    return eta - enhancement * laplacian;
+}
+
+bool WetCell(int2 cell)
+{
+    return _StateRead[cell].x > _DryDepth;
+}
+
 [numthreads(THREADS_X, THREADS_Y, 1)]
 void DispersionInitialize(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= (uint)_GridSize.x || id.y >= (uint)_GridSize.y) return;
     int2 cell = int2(id.xy);
-    int leftX = max(cell.x - 1, 0);
-    int rightX = min(cell.x + 1, _GridSize.x - 1);
-    int lowerZ = max(cell.y - 1, 0);
-    int upperZ = min(cell.y + 1, _GridSize.y - 1);
+    int2 left = int2(max(cell.x - 1, 0), cell.y);
+    int2 right = int2(min(cell.x + 1, _GridSize.x - 1), cell.y);
+    int2 lower = int2(cell.x, max(cell.y - 1, 0));
+    int2 upper = int2(cell.x, min(cell.y + 1, _GridSize.y - 1));
     // The surface the hyperbolic stage pushed with, not the one it produced.
     // The correction replaces that stage's hydrostatic acceleration with the
     // filtered one; taking the gradient from the updated surface instead
     // leaves a residual -dt^2 g d d2q/dx2 on short waves (anti-diffusion of
     // momentum), which first-order fluxes damped and second-order ones do
     // not: with it, waves grew 7x on a flat flume section.
-    float etaLeft = _StateRead[int2(leftX, cell.y)].w;
-    float etaRight = _StateRead[int2(rightX, cell.y)].w;
-    float etaLower = _StateRead[int2(cell.x, lowerZ)].w;
-    float etaUpper = _StateRead[int2(cell.x, upperZ)].w;
-    float gradientX = (etaRight - etaLeft) / max((rightX - leftX) * _CellSize.x, _CellSize.x);
-    float gradientZ = (etaUpper - etaLower) / max((upperZ - lowerZ) * _CellSize.y, _CellSize.y);
-    float4 rhs = float4(-GRAVITY * gradientX, -GRAVITY * gradientZ, 0.0, 0.0);
+    // The forcing surface is eta - B d^2 laplacian(eta): Madsen-Sorensen's
+    // enhancement. With B = 0 (Peregrine) the restoring force of a wave at
+    // kd > 2 falls towards zero and short oblique modes on a flat 7 m basin
+    // grew from round-off by e every 15 s (2026-09-04); with B = 1/15 the
+    // force never drops below B/(B + 1/3) = 20% of hydrostatic and the
+    // celerity tracks Airy to kd ~ 3.
+    float eta = _StateRead[cell].w;
+    float etaLeft = WetSurface(left, eta);
+    float etaRight = WetSurface(right, eta);
+    float etaLower = WetSurface(lower, eta);
+    float etaUpper = WetSurface(upper, eta);
+    float maskFactor = BreakerMaskFactor(cell);
+    float phiLeft = ForcingSurface(left, eta, maskFactor);
+    float phiRight = ForcingSurface(right, eta, maskFactor);
+    float phiLower = ForcingSurface(lower, eta, maskFactor);
+    float phiUpper = ForcingSurface(upper, eta, maskFactor);
+    // A missing or dry neighbour is the cell's mirror image, as in the flux
+    // kernels, so the gradient always spans two cells. A one-cell span at
+    // the walls doubled the hydrostatic gradient the correction takes out
+    // and left every wall cell pushed the wrong way by half of it.
+    float inverseSpanX = rcp(2.0 * _CellSize.x);
+    float inverseSpanZ = rcp(2.0 * _CellSize.y);
+    // xy: the operator's right-hand side. zw: the hydrostatic acceleration
+    // the hyperbolic stage applied, which ApplyDispersion replaces. They
+    // differ by the enhancement; subtracting xy there would leave
+    // -g B d^2 grad(lap eta) in the momentum, anti-restoring past
+    // k^2 = 0.2 / (B d^2).
+    float2 plain = float2(
+        -GRAVITY * (etaRight - etaLeft) * inverseSpanX,
+        -GRAVITY * (etaUpper - etaLower) * inverseSpanZ);
+    float2 enhanced = float2(
+        -GRAVITY * (phiRight - phiLeft) * inverseSpanX,
+        -GRAVITY * (phiUpper - phiLower) * inverseSpanZ);
+    // A cell against a mirror (wall or dry neighbour) takes the plain
+    // gradient. Across a mirror the enhanced forcing is a third difference
+    // scaled by B d^2 / dx^2, thirty times the hydrostatic gradient on this
+    // grid, and any wall-normal structure the mirror does not share fed
+    // back into it: a wall-trapped oblique mode, 5 m long, grew by e every
+    // 1.2 s until the basin was 10 m of crossing chop (2026-09-04).
+    bool mirrorX = left.x == cell.x || right.x == cell.x || !WetCell(left) || !WetCell(right);
+    bool mirrorZ = lower.y == cell.y || upper.y == cell.y || !WetCell(lower) || !WetCell(upper);
+    float4 rhs = float4(mirrorX ? plain.x : enhanced.x, mirrorZ ? plain.y : enhanced.y, plain);
     if (PaddleRow(cell))
     {
         // The paddle row's acceleration is the incident wave's, prescribed:
@@ -478,7 +598,8 @@ void DispersionInitialize(uint3 id : SV_DispatchThreadID)
         // deep, and that mis-forced the first three rows into radiating a
         // train 8% taller than the paddle drove.
         float acceleration = _BoundarySamples[cell.x].z;
-        rhs = float4(acceleration * _BoundaryTangentialScale, acceleration, 0.0, 0.0);
+        float2 prescribed = float2(acceleration * _BoundaryTangentialScale, acceleration);
+        rhs = float4(prescribed, prescribed);
     }
 
     _AccelerationRhs[cell] = rhs;
@@ -490,81 +611,266 @@ void DispersionInitialize(uint3 id : SV_DispatchThreadID)
 // hundreds of sweeps and a handful of them leaves the swell effectively
 // non-dispersive - it shocks into a sawtooth long before the take-off zone.
 // Instead the operator is factorised, (1 - alpha d_zz)(1 - alpha d_xx), each
-// factor solved exactly along its grid lines (Thomas algorithm, one thread per
-// line), then the factorisation error is removed with a defect correction.
-// Forward and backward sweeps are separate dispatches so no thread ever reads
-// a texel it has just written. Boundaries clamp the missing neighbour to the
-// cell itself, matching the flux kernels.
+// factor solved exactly along its grid lines (partitioned Thomas algorithm,
+// see BlockForward), then the factorisation error is removed with a defect
+// correction. The passes are separate dispatches so no thread ever reads a
+// texel another thread is writing. Boundaries clamp the missing neighbour to
+// the cell itself, matching the flux kernels.
 float DispersionAlpha(int2 cell)
 {
     float depth = _Bathymetry[cell];
     float breakerMask = saturate(_BreakerState[cell].x);
-    return min(depth * depth / 3.0, 20.0) * (1.0 - breakerMask);
+    // Depth capped at sqrt(60) = 7.7 m: alpha/dx^2 past that only costs
+    // conditioning in the line solves.
+    return (1.0 / 3.0 + _DispersionEnhancement) * min(depth * depth, 60.0) * (1.0 - breakerMask);
 }
 
-// Forward Thomas sweep along one line: writes (d.xy, c.z) per cell.
-void ForwardSweep(int2 first, int2 step, int count, float inverseSpacingSquared)
+// A wall mirrors the acceleration: the tangential component evenly, the
+// wall-normal component oddly (it vanishes on the wall face). The even end for
+// both left a boundary layer sqrt(alpha), 4.4 m at 7 m depth, where the
+// normal acceleration was wrong, and a wall-trapped oblique mode grew in it
+// whenever the field had alongshore structure: 3.5 m holes 5 m off the reef
+// pool's deep walls by 240 s, none with absorbing walls (2026-09-04).
+// The mirror image of (a.x, a.y) across a wall on the line's axis.
+float2 WallMirrorSign(bool alongX)
 {
-    float previousC = 0.0;
-    float2 previousD = 0.0;
-    for (int n = 0; n < count; n++)
+    return alongX ? float2(-1.0, 1.0) : float2(1.0, -1.0);
+}
+
+// The line solve is partitioned so a line is not one thread's serial
+// walk: 48 sweeps a tick over 480 cells, one thread each, were three
+// quarters of the iPad's 19 ms tick (2026-09-04). Each line splits into
+// _DispersionSegments blocks separated by single interface cells. A block
+// thread eliminates its cells for three right-hand sides (the source and a
+// unit value in each neighbouring interface), so its solution is
+// x = xp + xl y_left + xu y_right for the two interface values; the
+// interface equations then close into a tridiagonal in the interface values
+// alone, small enough for every block thread to solve redundantly. The
+// method is exact (a Schur complement of an M-matrix), so it changes
+// nothing but round-off. Block s spans [BlockStart, BlockStart + BlockSize)
+// and interface s is the cell after it.
+int BlockStart(int count, int segment)
+{
+    int interior = count - (_DispersionSegments - 1);
+    int base = interior / _DispersionSegments;
+    int remainder = interior % _DispersionSegments;
+    return segment * base + min(segment, remainder) + segment;
+}
+
+int BlockSize(int count, int segment)
+{
+    int interior = count - (_DispersionSegments - 1);
+    return interior / _DispersionSegments + (segment < interior % _DispersionSegments ? 1 : 0);
+}
+
+// Row n of the line's tridiagonal, one system per component since the
+// wall mirror differs. A prescribed row decouples: its equation reads a = rhs.
+// -coupling * a[-1] with a[-1] = mirrorSign * a[0] folds into the diagonal.
+void LineRow(int2 cell, int n, int count, float inverseSpacingSquared, float2 mirrorSign,
+    out float lower, out float2 diagonal, out float upper)
+{
+    float coupling = PaddleRow(cell) ? 0.0 : DispersionAlpha(cell) * inverseSpacingSquared;
+    lower = n > 0 ? -coupling : 0.0;
+    upper = n < count - 1 ? -coupling : 0.0;
+    diagonal = 1.0 + 2.0 * coupling;
+    if (n == 0 || n == count - 1) diagonal -= mirrorSign * coupling;
+}
+
+// Forward elimination over one block for the three right-hand sides.
+// Writes (dp, c) to _AccelerationSweep and (dl, du) to _AccelerationSweep2,
+// and stashes the right interface's source where the combine pass can read
+// it once _AccelerationRead may have been overwritten (the correction pass
+// solves scratch into scratch).
+void BlockForward(int2 first, int2 step, int count, float inverseSpacingSquared, bool alongX, int segment)
+{
+    float2 mirrorSign = WallMirrorSign(alongX);
+    int start = BlockStart(count, segment);
+    int size = BlockSize(count, segment);
+    float2 previousC = 0.0;
+    float2 previousP = 0.0;
+    float2 previousL = 0.0;
+    float2 previousU = 0.0;
+    for (int k = 0; k < size; k++)
     {
+        int n = start + k;
         int2 cell = first + step * n;
-        // A prescribed row decouples: its equation reads a = rhs.
-        float coupling = PaddleRow(cell) ? 0.0 : DispersionAlpha(cell) * inverseSpacingSquared;
-        float lower = n > 0 ? -coupling : 0.0;
-        float upper = n < count - 1 ? -coupling : 0.0;
-        float diagonal = 1.0 + 2.0 * coupling;
-        if (n == 0 || n == count - 1) diagonal -= coupling;
-        float denominator = diagonal - lower * previousC;
-        float c = upper / denominator;
-        float2 d = (_AccelerationRead[cell].xy - lower * previousD) / denominator;
-        _AccelerationSweep[cell] = float4(d, c, 0.0);
+        float lower;
+        float2 diagonal;
+        float upper;
+        LineRow(cell, n, count, inverseSpacingSquared, mirrorSign, lower, diagonal, upper);
+        // The interface terms move to the right-hand side as unit responses.
+        float2 sourceP = _AccelerationRead[cell].xy;
+        float2 sourceL = k == 0 ? -lower : 0.0;
+        float2 sourceU = k == size - 1 ? -upper : 0.0;
+        float blockLower = k > 0 ? lower : 0.0;
+        float blockUpper = k < size - 1 ? upper : 0.0;
+        float2 denominator = diagonal - blockLower * previousC;
+        float2 c = blockUpper / denominator;
+        float2 dP = (sourceP - blockLower * previousP) / denominator;
+        float2 dL = (sourceL - blockLower * previousL) / denominator;
+        float2 dU = (sourceU - blockLower * previousU) / denominator;
+        _AccelerationSweep[cell] = float4(dP, c);
+        _AccelerationSweep2[cell] = float4(dL, dU);
         previousC = c;
-        previousD = d;
+        previousP = dP;
+        previousL = dL;
+        previousU = dU;
+    }
+    if (segment < _DispersionSegments - 1)
+    {
+        int2 interfaceCell = first + step * (start + size);
+        _AccelerationSweep[interfaceCell] = float4(_AccelerationRead[interfaceCell].xy, 0.0, 0.0);
     }
 }
 
-// Backward substitution; optionally adds a base field (defect correction).
-void BackwardSweep(int2 last, int2 step, int count)
+// Back substitution over one block, in place: (xp, xl) to _AccelerationSweep,
+// xu to _AccelerationSweep2.
+void BlockBackward(int2 first, int2 step, int count, int segment)
 {
-    float2 solution = 0.0;
-    for (int n = 0; n < count; n++)
+    int start = BlockStart(count, segment);
+    int size = BlockSize(count, segment);
+    float2 xP = 0.0;
+    float2 xL = 0.0;
+    float2 xU = 0.0;
+    for (int k = size - 1; k >= 0; k--)
     {
-        int2 cell = last - step * n;
+        int2 cell = first + step * (start + k);
         float4 sweep = _AccelerationSweep[cell];
-        solution = sweep.xy - sweep.z * solution;
+        float4 sweep2 = _AccelerationSweep2[cell];
+        xP = sweep.xy - sweep.zw * xP;
+        xL = sweep2.xy - sweep.zw * xL;
+        xU = sweep2.zw - sweep.zw * xU;
+        _AccelerationSweep[cell] = float4(xP, xL);
+        _AccelerationSweep2[cell] = float4(xU, 0.0, 0.0);
+    }
+}
+
+// Interface s couples the last cell of block s and the first of block s + 1:
+//   lower (xp_s + xl_s y_{s-1} + xu_s y_s) + diagonal y_s
+//     + upper (xp_{s+1} + xl_{s+1} y_s + xu_{s+1} y_{s+1}) = rhs,
+// tridiagonal in y. Every block thread of the line solves it (segments - 1
+// unknowns, fewer reads than a serial dispatch would cost in latency), then
+// writes its right interface and its own cells, plus the base field.
+void BlockCombine(int2 first, int2 step, int count, float inverseSpacingSquared, bool alongX, int segment)
+{
+    float2 mirrorSign = WallMirrorSign(alongX);
+    int segments = _DispersionSegments;
+    float2 reducedC[MAX_SEGMENTS];
+    float2 reducedD[MAX_SEGMENTS];
+    float2 previousC = 0.0;
+    float2 previousD = 0.0;
+    for (int s = 0; s < segments - 1; s++)
+    {
+        int leftEnd = BlockStart(count, s) + BlockSize(count, s) - 1;
+        int n = leftEnd + 1;
+        int2 cell = first + step * n;
+        float lower;
+        float2 diagonal;
+        float upper;
+        LineRow(cell, n, count, inverseSpacingSquared, mirrorSign, lower, diagonal, upper);
+        int2 leftCell = first + step * leftEnd;
+        int2 rightCell = first + step * (n + 1);
+        float4 leftResponse = _AccelerationSweep[leftCell];
+        float2 leftXu = _AccelerationSweep2[leftCell].xy;
+        float4 rightResponse = _AccelerationSweep[rightCell];
+        float2 rightXu = _AccelerationSweep2[rightCell].xy;
+        float2 rhs = _AccelerationSweep[cell].xy - lower * leftResponse.xy - upper * rightResponse.xy;
+        // xl of the first block and xu of the last are identically zero, so
+        // the reduced system's ends need no special case.
+        float2 a = lower * leftResponse.zw;
+        float2 b = diagonal + lower * leftXu + upper * rightResponse.zw;
+        float2 c = upper * rightXu;
+        float2 denominator = b - a * previousC;
+        previousC = c / denominator;
+        previousD = (rhs - a * previousD) / denominator;
+        reducedC[s] = previousC;
+        reducedD[s] = previousD;
+    }
+
+    float2 y = 0.0;
+    float2 yLeft = 0.0;
+    float2 yRight = 0.0;
+    for (int back = segments - 2; back >= 0; back--)
+    {
+        y = reducedD[back] - reducedC[back] * y;
+        if (back == segment) yRight = y;
+        if (back == segment - 1) yLeft = y;
+    }
+
+    int start = BlockStart(count, segment);
+    int size = BlockSize(count, segment);
+    if (segment < segments - 1)
+    {
+        int2 interfaceCell = first + step * (start + size);
+        float2 base = _AccelerationBaseScale * _AccelerationBase[interfaceCell].xy;
+        _AccelerationWrite[interfaceCell] = float4(yRight + base, 0.0, 0.0);
+    }
+    for (int k = 0; k < size; k++)
+    {
+        int2 cell = first + step * (start + k);
+        float4 response = _AccelerationSweep[cell];
+        float2 xu = _AccelerationSweep2[cell].xy;
+        float2 solution = response.xy + response.zw * yLeft + xu * yRight;
         float2 base = _AccelerationBaseScale * _AccelerationBase[cell].xy;
         _AccelerationWrite[cell] = float4(solution + base, 0.0, 0.0);
     }
 }
 
-[numthreads(64, 1, 1)]
-void DispersionForwardZ(uint3 id : SV_DispatchThreadID)
+// Thread layout: consecutive threads take consecutive lines of the same
+// block, so a warp reads neighbouring texels as the serial sweeps did.
+bool LineThread(uint thread, int lines, out int lineIndex, out int segment)
 {
-    if ((int)id.x >= _GridSize.x) return;
-    ForwardSweep(int2(id.x, 0), int2(0, 1), _GridSize.y, rcp(_CellSize.y * _CellSize.y));
+    lineIndex = (int)thread % lines;
+    segment = (int)thread / lines;
+    return (int)thread < lines * _DispersionSegments;
 }
 
 [numthreads(64, 1, 1)]
-void DispersionBackwardZ(uint3 id : SV_DispatchThreadID)
+void DispersionBlockForwardZ(uint3 id : SV_DispatchThreadID)
 {
-    if ((int)id.x >= _GridSize.x) return;
-    BackwardSweep(int2(id.x, _GridSize.y - 1), int2(0, 1), _GridSize.y);
+    int lineIndex, segment;
+    if (!LineThread(id.x, _GridSize.x, lineIndex, segment)) return;
+    BlockForward(int2(lineIndex, 0), int2(0, 1), _GridSize.y, rcp(_CellSize.y * _CellSize.y), false, segment);
 }
 
 [numthreads(64, 1, 1)]
-void DispersionForwardX(uint3 id : SV_DispatchThreadID)
+void DispersionBlockBackwardZ(uint3 id : SV_DispatchThreadID)
 {
-    if ((int)id.x >= _GridSize.y) return;
-    ForwardSweep(int2(0, id.x), int2(1, 0), _GridSize.x, rcp(_CellSize.x * _CellSize.x));
+    int lineIndex, segment;
+    if (!LineThread(id.x, _GridSize.x, lineIndex, segment)) return;
+    BlockBackward(int2(lineIndex, 0), int2(0, 1), _GridSize.y, segment);
 }
 
 [numthreads(64, 1, 1)]
-void DispersionBackwardX(uint3 id : SV_DispatchThreadID)
+void DispersionCombineZ(uint3 id : SV_DispatchThreadID)
 {
-    if ((int)id.x >= _GridSize.y) return;
-    BackwardSweep(int2(_GridSize.x - 1, id.x), int2(1, 0), _GridSize.x);
+    int lineIndex, segment;
+    if (!LineThread(id.x, _GridSize.x, lineIndex, segment)) return;
+    BlockCombine(int2(lineIndex, 0), int2(0, 1), _GridSize.y, rcp(_CellSize.y * _CellSize.y), false, segment);
+}
+
+[numthreads(64, 1, 1)]
+void DispersionBlockForwardX(uint3 id : SV_DispatchThreadID)
+{
+    int lineIndex, segment;
+    if (!LineThread(id.x, _GridSize.y, lineIndex, segment)) return;
+    BlockForward(int2(0, lineIndex), int2(1, 0), _GridSize.x, rcp(_CellSize.x * _CellSize.x), true, segment);
+}
+
+[numthreads(64, 1, 1)]
+void DispersionBlockBackwardX(uint3 id : SV_DispatchThreadID)
+{
+    int lineIndex, segment;
+    if (!LineThread(id.x, _GridSize.y, lineIndex, segment)) return;
+    BlockBackward(int2(0, lineIndex), int2(1, 0), _GridSize.x, segment);
+}
+
+[numthreads(64, 1, 1)]
+void DispersionCombineX(uint3 id : SV_DispatchThreadID)
+{
+    int lineIndex, segment;
+    if (!LineThread(id.x, _GridSize.y, lineIndex, segment)) return;
+    BlockCombine(int2(0, lineIndex), int2(1, 0), _GridSize.x, rcp(_CellSize.x * _CellSize.x), true, segment);
 }
 
 // Residual of the full operator for the current solution in _AccelerationBase:
@@ -582,9 +888,16 @@ void DispersionResidual(uint3 id : SV_DispatchThreadID)
     float inverseDxSquared = rcp(_CellSize.x * _CellSize.x);
     float inverseDzSquared = rcp(_CellSize.y * _CellSize.y);
     float2 centre = _AccelerationBase[cell].xy;
+    // Same wall mirror as the sweeps: normal component odd, tangential even.
+    float2 mirrorX = centre * WallMirrorSign(true);
+    float2 mirrorZ = centre * WallMirrorSign(false);
+    float2 leftValue = left.x == cell.x ? mirrorX : _AccelerationBase[left].xy;
+    float2 rightValue = right.x == cell.x ? mirrorX : _AccelerationBase[right].xy;
+    float2 lowerValue = lower.y == cell.y ? mirrorZ : _AccelerationBase[lower].xy;
+    float2 upperValue = upper.y == cell.y ? mirrorZ : _AccelerationBase[upper].xy;
     float2 laplacian =
-        (_AccelerationBase[left].xy + _AccelerationBase[right].xy - 2.0 * centre) * inverseDxSquared +
-        (_AccelerationBase[lower].xy + _AccelerationBase[upper].xy - 2.0 * centre) * inverseDzSquared;
+        (leftValue + rightValue - 2.0 * centre) * inverseDxSquared +
+        (lowerValue + upperValue - 2.0 * centre) * inverseDzSquared;
     float2 residual = _AccelerationRhs[cell].xy - (centre - alpha * laplacian);
     if (PaddleRow(cell)) residual = 0.0;
     _AccelerationWrite[cell] = float4(residual, 0.0, 0.0);
@@ -598,10 +911,78 @@ void ApplyDispersion(uint3 id : SV_DispatchThreadID)
     float4 state = _StateWrite[cell];
     float depth = _StateRead[cell].x;
     if (state.x <= _DryDepth || depth <= _DryDepth) return;
-    float2 correction = _AccelerationRead[cell].xy - _AccelerationRhs[cell].xy;
+    float2 correction = _AccelerationRead[cell].xy - _AccelerationRhs[cell].zw;
     correction = clamp(correction, -2.0 * GRAVITY, 2.0 * GRAVITY);
     state.yz += _DeltaTime * depth * correction;
     _StateWrite[cell] = state;
+}
+
+float SpongeRamp(float normalized)
+{
+    return 0.5 - 0.5 * cos(3.14159265359 * saturate(normalized));
+}
+
+// Fourth-order Shapiro filter along one axis, in flux form so mass and
+// momentum are conserved exactly: the face flux (q[i+2] - 3 q[i+1] + 3 q[i]
+// - q[i-1]) is zero at walls, at the paddle row and wherever a dry cell sits
+// inside its four-cell stencil, and both cells sharing a face compute the
+// same value. Response 1 - s sin^4(k dx / 2): the two-cell wave loses s per
+// pass, the four-cell wave s/4, an eight-cell wave s/47, and the swell
+// (100+ cells) nothing measurable. Filters eta, not depth, so bathymetry
+// steps are not mistaken for waves.
+bool FilterCellUsable(int2 cell)
+{
+    return cell.x >= 0 && cell.y >= 0 && cell.x < _GridSize.x && cell.y < _GridSize.y
+        && !PaddleRow(cell) && _StateRead[cell].x > _DryDepth;
+}
+
+float3 FilterQuantity(int2 cell)
+{
+    float4 state = _StateRead[cell];
+    return float3(state.w, state.y, state.z);
+}
+
+// Flux through the face between cell and cell + step.
+float3 FilterFaceFlux(int2 cell, int2 step)
+{
+    int2 m1 = cell - step;
+    int2 p1 = cell + step;
+    int2 p2 = cell + 2 * step;
+    if (!FilterCellUsable(m1) || !FilterCellUsable(cell) || !FilterCellUsable(p1) || !FilterCellUsable(p2))
+    {
+        return float3(0.0, 0.0, 0.0);
+    }
+    return FilterQuantity(p2) - 3.0 * FilterQuantity(p1) + 3.0 * FilterQuantity(cell) - FilterQuantity(m1);
+}
+
+void FilterLine(int2 cell, int2 step)
+{
+    float4 centre = _StateRead[cell];
+    float stillDepth = _Bathymetry[cell];
+    if (!FilterCellUsable(cell))
+    {
+        _StateWrite[cell] = centre;
+        return;
+    }
+    float3 divergence = FilterFaceFlux(cell, step) - FilterFaceFlux(cell - step, step);
+    float3 q = float3(centre.w, centre.y, centre.z) - (_FilterStrength / 16.0) * divergence;
+    float h = max(stillDepth + q.x, 0.0);
+    float4 next = h < _DryDepth ? float4(0.0, 0.0, 0.0, -stillDepth) : float4(h, q.y, q.z, h - stillDepth);
+    _StateWrite[cell] = next;
+}
+
+[numthreads(THREADS_X, THREADS_Y, 1)]
+void FilterX(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_GridSize.x || id.y >= (uint)_GridSize.y) return;
+    FilterLine(int2(id.xy), int2(1, 0));
+}
+
+[numthreads(THREADS_X, THREADS_Y, 1)]
+void FilterZ(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_GridSize.x || id.y >= (uint)_GridSize.y) return;
+    FilterLine(int2(id.xy), int2(0, 1));
 }
 
 [numthreads(THREADS_X, THREADS_Y, 1)]
@@ -610,9 +991,31 @@ void Sponge(uint3 id : SV_DispatchThreadID)
     if (id.x >= (uint)_GridSize.x || id.y >= (uint)_GridSize.y) return;
     int shoreStart = max(_GridSize.y - _SpongeCells, 1);
     int row = (int)id.y;
-    if (row < shoreStart) return;
-    float normalized = (row - shoreStart + 1.0) / max((float)_SpongeCells, 1.0);
-    float weight = 0.5 - 0.5 * cos(3.14159265359 * saturate(normalized));
+    float weight = 0.0;
+    if (row >= shoreStart)
+    {
+        weight = SpongeRamp((row - shoreStart + 1.0) / max((float)_SpongeCells, 1.0));
+    }
+    // Side absorbers. The side walls reflect, and everything a peeling ledge
+    // sends alongshore would otherwise bounce between them for ever. Each
+    // band starts where its own wall's water begins to shoal: a band along
+    // the deep run absorbs the plane incident wave at the wall and the
+    // deficit diffracts inward (0.25 a at the walls against 0.65 a mid-pool
+    // by the ledge, 2026-09-04).
+    if (_SideSpongeCells > 0)
+    {
+        int x = (int)id.x;
+        int rightDistance = _GridSize.x - 1 - x;
+        if (row >= _SideSpongeStartRows.x && x < _SideSpongeCells)
+        {
+            weight = max(weight, SpongeRamp((_SideSpongeCells - x) / (float)_SideSpongeCells));
+        }
+        if (row >= _SideSpongeStartRows.y && rightDistance < _SideSpongeCells)
+        {
+            weight = max(weight, SpongeRamp((_SideSpongeCells - rightDistance) / (float)_SideSpongeCells));
+        }
+    }
+    if (weight <= 0.0) return;
     float decay = exp(-_SpongeStrength * weight * _DeltaTime);
     int2 cell = int2(id.xy);
     float4 state = _StateWrite[cell];

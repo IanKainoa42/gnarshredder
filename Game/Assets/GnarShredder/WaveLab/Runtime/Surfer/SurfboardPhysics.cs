@@ -45,10 +45,56 @@ namespace GnarShredder.WaveLab
             return force;
         }
 
+        /// <summary>
+        /// Calculates the dynamic local center-of-mass resulting from rider weight shift.
+        /// Positive Y in weightShift shifts weight forward (nose/glide); negative Y shifts back (tail/pivot/stall).
+        /// X shifts weight laterally onto the left (-1) or right (+1) rail.
+        /// </summary>
+        public static Vector3 ComputeCenterOfMass(Vector2 weightShift, in SurfboardTuning tuning, float baseY = -0.25f)
+        {
+            var clampedX = Mathf.Clamp(weightShift.x, -1f, 1f);
+            var clampedZ = Mathf.Clamp(weightShift.y, -1f, 1f);
+            return new Vector3(
+                clampedX * tuning.MaxLateralShift,
+                baseY,
+                clampedZ * tuning.MaxLongitudinalShift);
+        }
+
+        /// <summary>
+        /// Torque righting the board. Rather than fighting the wave face by righting toward world-up,
+        /// this blends between the local water surface normal and world-up. On a wave face, this naturally
+        /// aligns the board with the descending slope for the entry glide and prevents nose-high stall.
+        /// </summary>
+        public static Vector3 ComputeRightingTorque(
+            Vector3 boardUp,
+            in WaveSample sample,
+            in SurfboardTuning tuning)
+        {
+            var surfaceNormal = (sample.IsValid && sample.SurfaceNormal.sqrMagnitude > 1e-4f)
+                ? sample.SurfaceNormal.normalized
+                : Vector3.up;
+
+            var targetNormal = Vector3.Lerp(Vector3.up, surfaceNormal, tuning.WaveNormalAlignment).normalized;
+            return Vector3.Cross(boardUp, targetNormal) * tuning.RightingTorque;
+        }
+
         public static Vector3 HydrodynamicForce(
             in WaveSample sample,
             Vector3 bodyVelocity,
             Vector3 boardForward,
+            float submergedFraction,
+            in SurfboardTuning tuning)
+        {
+            return HydrodynamicForce(
+                sample, bodyVelocity, boardForward, Vector3.up, Vector2.zero, submergedFraction, tuning);
+        }
+
+        public static Vector3 HydrodynamicForce(
+            in WaveSample sample,
+            Vector3 bodyVelocity,
+            Vector3 boardForward,
+            Vector3 boardUp,
+            Vector2 weightShift,
             float submergedFraction,
             in SurfboardTuning tuning)
         {
@@ -65,10 +111,41 @@ namespace GnarShredder.WaveLab
             forward = forward.sqrMagnitude > 1e-6f ? forward.normalized : Vector3.forward;
             var along = Vector3.Dot(relative, forward) * forward;
             var lateral = relative - along;
-            // Rail grip stiffens with along-board speed: at trim the board locks
-            // onto its line and steering carves it instead of skidding it.
+
             var speedAlong = Mathf.Abs(Vector3.Dot(bodyVelocity, forward));
-            var force = along * tuning.ForwardDrag + lateral * (tuning.LateralGrip + tuning.CarveGrip * speedAlong);
+
+            // Planing drag relief: as speed builds toward trim speed (~3.5 m/s),
+            // dynamic planing lifts the hull, reducing wetted area and freeing up glide.
+            var planing = Mathf.Clamp01(speedAlong / 3.5f);
+            var forwardDragCoeff = tuning.ForwardDrag * (1f - tuning.PlaningDragRelief * planing);
+
+            // Longitudinal weight shift modifies along-axis resistance:
+            // Leaning forward (weightShift.y > 0) trims the nose down into the wave trough,
+            // streamlining the glide. Leaning back (weightShift.y < 0) sinks the tail,
+            // inducing deliberate rocker/tail braking.
+            if (weightShift.y > 0f)
+            {
+                forwardDragCoeff *= (1f - 0.25f * Mathf.Clamp01(weightShift.y));
+            }
+            else if (weightShift.y < 0f)
+            {
+                forwardDragCoeff += Mathf.Clamp01(-weightShift.y) * tuning.TailDrag;
+            }
+
+            var force = along * forwardDragCoeff + lateral * (tuning.LateralGrip + tuning.CarveGrip * speedAlong);
+
+            // Rail hydrodynamic carving: when the board is rolled/banked, water flowing
+            // across the immersed curved rail generates centripetal carving force in the
+            // direction of the bank.
+            var surfaceNormal = sample.SurfaceNormal.sqrMagnitude > 1e-4f ? sample.SurfaceNormal.normalized : Vector3.up;
+            var boardRight = Vector3.Cross(boardUp, forward);
+            boardRight = boardRight.sqrMagnitude > 1e-6f ? boardRight.normalized : Vector3.right;
+            var rollTilt = -Vector3.Dot(boardRight, surfaceNormal);
+            if (Mathf.Abs(rollTilt) > 0.02f && speedAlong > 0.5f)
+            {
+                var railPush = boardRight * (rollTilt * tuning.RailCarveForce * speedAlong * speedAlong);
+                force += railPush;
+            }
 
             if (IsBrokenWater(sample.BreakerPhase))
             {

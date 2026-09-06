@@ -69,27 +69,37 @@ namespace GnarShredder.WaveLab
         /// <summary>Offshore depth of every preset; the wave maker is tuned to it.</summary>
         public const float OffshoreDepth = 7f;
 
-        /// <summary>Reef flat depth: bores run over it into the beach.</summary>
-        public const float ReefShelfDepth = 1.5f;
+        /// <summary>Reef flat depth. The 2.2 m swell shoals to ~2.7 m at the
+        /// ledge; on 3 m that is H/d 0.9, so the bore decays and the wave
+        /// re-forms across the flat. The 1.5 m shelf this replaces (H/d 1.5)
+        /// kept the whole flat in whitewater: measured 2026-09-03 with the
+        /// ledge slope held, bore covered 18% of the shelf against 1.7%
+        /// here, while the ledge still plunged (1959 → 1138 breaking cells
+        /// per sample).</summary>
+        public const float ReefShelfDepth = 3f;
 
-        /// <summary>Normalized z where the ledge starts on the shallow (-x) side.</summary>
-        public const float ReefLedgeStart = 0.40f;
+        /// <summary>Normalized z where the ledge starts on the shallow (-x)
+        /// side: 48 m into the 150 m pool. The reef constants are normalized,
+        /// so they were rescaled when the pool grew from 60 x 120 m to
+        /// 120 x 150 m (2026-09-04) to keep every metre the same.</summary>
+        public const float ReefLedgeStart = 0.32f;
 
-        /// <summary>Normalized length of the ledge: 5.5 m over 24 m of a 120 m
-        /// pool is a 1:4.4 mean slope. With a 2.2 m, 6.5 s swell that is an
-        /// Iribarren number near 1.3 — squarely plunging, where the 1:10 beach
+        /// <summary>Normalized length of the ledge: 4 m over 18 m of a 150 m
+        /// pool is a 1:4.5 mean slope. With a 2.2 m, 6.5 s swell that is an
+        /// Iribarren number near 1.2 — squarely plunging, where the 1:10 beach
         /// of the point presets sits at 0.5 on the spilling boundary.</summary>
-        public const float ReefLedgeLength = 0.20f;
+        public const float ReefLedgeLength = 0.12f;
 
         /// <summary>How far shoreward the ledge slides across the pool, -x to
         /// +x. The break point walks along the ledge at roughly the wave
-        /// celerity times width/shift — about 8 m/s here — so the barrel
-        /// peels rather than closing out.</summary>
-        public const float ReefPeelShift = 0.26f;
+        /// celerity times width/shift — 62 m over the 120 m width, about
+        /// 1.9 c or 8 m/s — so the barrel peels rather than closing out. The
+        /// 60 m pool used 31 m for the same ratio; the ride is twice as long.</summary>
+        public const float ReefPeelShift = 0.415f;
 
-        /// <summary>Normalized z where the shelf climbs to the shore. Fixed
-        /// across x so every column still dries at the beach.</summary>
-        public const float ReefBeachStart = 0.86f;
+        /// <summary>Normalized z where the shelf climbs to the shore (132 m).
+        /// Fixed across x so every column still dries at the beach.</summary>
+        public const float ReefBeachStart = 0.88f;
 
         private static float ReefDepth(float x, float z)
         {

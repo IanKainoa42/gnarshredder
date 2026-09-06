@@ -4,7 +4,11 @@ namespace GnarShredder.WaveLab
 {
     public sealed class SimulationClock
     {
-        public const int MaximumCatchUpTicks = 8;
+        /// <summary>Ticks one frame may run. A device that cannot finish a
+        /// tick inside a display frame must run slower than real time, not
+        /// pile up work: at eight, an iPad that missed one frame ran every
+        /// frame at the cap, 200 ms each (2026-09-03).</summary>
+        public const int MaximumCatchUpTicks = 2;
 
         private readonly double _fixedDeltaTime;
         private double _accumulator;
@@ -54,6 +58,13 @@ namespace GnarShredder.WaveLab
             if (_accumulator < tolerance)
             {
                 _accumulator = 0d;
+            }
+            else if (_accumulator > _fixedDeltaTime)
+            {
+                // Time beyond one more tick is dropped rather than owed, so a
+                // hitch costs one heavy frame and a slow device settles at
+                // one or two ticks per frame instead of always at the cap.
+                _accumulator = _fixedDeltaTime;
             }
 
             Tick += emittedTicks;

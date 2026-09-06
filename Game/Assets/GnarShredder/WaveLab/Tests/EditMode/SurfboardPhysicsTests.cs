@@ -129,6 +129,75 @@ namespace GnarShredder.WaveLab.Tests
             Assert.That(force.magnitude, Is.LessThan(1e-4f));
         }
 
+        [Test]
+        public void ComputeCenterOfMassDisplacesWithWeightShift()
+        {
+            var neutral = SurfboardPhysics.ComputeCenterOfMass(Vector2.zero, Tuning);
+            Assert.That(neutral.x, Is.EqualTo(0f));
+            Assert.That(neutral.z, Is.EqualTo(0f));
+            Assert.That(neutral.y, Is.EqualTo(-0.25f));
+
+            var forwardGlide = SurfboardPhysics.ComputeCenterOfMass(new Vector2(0f, 1f), Tuning);
+            Assert.That(forwardGlide.z, Is.GreaterThan(0.2f), "forward weight shift must move CoM toward nose");
+
+            var tailBrake = SurfboardPhysics.ComputeCenterOfMass(new Vector2(0f, -1f), Tuning);
+            Assert.That(tailBrake.z, Is.LessThan(-0.2f), "backward weight shift must move CoM toward tail");
+
+            var rightRail = SurfboardPhysics.ComputeCenterOfMass(new Vector2(1f, 0f), Tuning);
+            Assert.That(rightRail.x, Is.GreaterThan(0.1f), "right weight shift must move CoM toward right rail");
+        }
+
+        [Test]
+        public void RightingTorqueAlignsTowardWaveSurfaceNormal()
+        {
+            // Wave face sloping with normal tilted towards +Z (e.g. 20 degrees)
+            var waveNormal = new Vector3(0f, 0.94f, 0.34f).normalized;
+            var sample = new WaveSample(
+                true, 1.0f, waveNormal, Vector2.zero, 0f, Vector3.zero, 2f,
+                Vector3.up, BreakerPhase.None, Vector2.up, 0f, false, Vector3.zero);
+
+            // Board currently vertical (transform.up = Vector3.up)
+            var torque = SurfboardPhysics.ComputeRightingTorque(Vector3.up, sample, Tuning);
+
+            // Cross(Vector3.up, targetNormal) with targetNormal.z > 0 produces positive torque around +X,
+            // which pitches the nose down (rotating from +Y towards +Z) to match the wave face!
+            Assert.That(torque.x, Is.GreaterThan(0f), "board up-vector must be torqued down the wave slope");
+        }
+
+        [Test]
+        public void PlaningDragReliefAndGlideTrimming()
+        {
+            var sample = MakeSample(surfaceHeight: 0f);
+            var neutralGlide = SurfboardPhysics.HydrodynamicForce(
+                sample, new Vector3(0f, 0f, 3.5f), Vector3.forward, Vector3.up, Vector2.zero, 1f, Tuning);
+            var forwardTrimGlide = SurfboardPhysics.HydrodynamicForce(
+                sample, new Vector3(0f, 0f, 3.5f), Vector3.forward, Vector3.up, new Vector2(0f, 1f), 1f, Tuning);
+            var tailBrake = SurfboardPhysics.HydrodynamicForce(
+                sample, new Vector3(0f, 0f, 3.5f), Vector3.forward, Vector3.up, new Vector2(0f, -1f), 1f, Tuning);
+
+            // In HydrodynamicForce, along drag opposes relative motion. For forward motion (bodyVelocity.z = 3.5),
+            // relative.z is -3.5, so along.z is negative (opposing motion).
+            // A lower drag magnitude means less resistance.
+            Assert.That(Mathf.Abs(forwardTrimGlide.z), Is.LessThan(Mathf.Abs(neutralGlide.z)),
+                "forward weight trim must reduce along-axis drag for maximum entry glide");
+            Assert.That(Mathf.Abs(tailBrake.z), Is.GreaterThan(Mathf.Abs(neutralGlide.z)),
+                "tail weight must increase braking drag");
+        }
+
+        [Test]
+        public void BankedBoardGeneratesCentripetalRailCarveForce()
+        {
+            var sample = MakeSample(surfaceHeight: 0f);
+            // Board banked 25 degrees to the right (right rail down, boardUp tilted to +X)
+            var boardUp = Quaternion.Euler(0f, 0f, -25f) * Vector3.up;
+
+            var carveForce = SurfboardPhysics.HydrodynamicForce(
+                sample, new Vector3(0f, 0f, 3.5f), Vector3.forward, boardUp, new Vector2(1f, 0f), 1f, Tuning);
+
+            Assert.That(carveForce.x, Is.GreaterThan(0f),
+                "right-banked rail must generate centripetal hydrodynamic force to the right (+X)");
+        }
+
         private static WaveSample MakeSample(float surfaceHeight)
         {
             return new WaveSample(

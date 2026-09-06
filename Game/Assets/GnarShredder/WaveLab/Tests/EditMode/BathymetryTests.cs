@@ -57,8 +57,8 @@ namespace GnarShredder.WaveLab.Tests
             // Mean ledge slope steeper than 1:6 in the production pool — the
             // plunging Iribarren band for a 2 m, 6.5 s swell; the point beach
             // is 1:10 there and spills. (Depth is normalized to the domain, so
-            // the slope only means anything on the real 60 x 120 m grid.)
-            var pool = new WaveGridDescriptor(192, 384, new Vector2(60f, 120f));
+            // the slope only means anything on the real 120 x 150 m grid.)
+            var pool = new WaveGridDescriptor(384, 480, new Vector2(120f, 150f));
             var poolReef = BathymetryGenerator.Generate(BathymetryPresetKind.Reef, pool);
             var poolStart = Mathf.RoundToInt((pool.Height - 1) * BathymetryGenerator.ReefLedgeStart);
             var poolEnd = Mathf.RoundToInt((pool.Height - 1) * (BathymetryGenerator.ReefLedgeStart + BathymetryGenerator.ReefLedgeLength));
@@ -97,6 +97,24 @@ namespace GnarShredder.WaveLab.Tests
             {
                 Assert.That(depth, Is.GreaterThanOrEqualTo(0.02f));
             }
+        }
+
+        [Test]
+        public void SideShoalingRowsFollowEachWallsOwnLedge()
+        {
+            var grid = new WaveGridDescriptor(384, 480, new Vector2(120f, 150f));
+            var reef = BathymetryGenerator.Generate(BathymetryPresetKind.Reef, grid);
+            var rows = GpuNearshoreSolver.SideShoalingRows(reef, BathymetryGenerator.OffshoreDepth);
+
+            // The ledge peels toward +x, so the -x wall shoals first.
+            Assert.That(rows.x, Is.GreaterThanOrEqualTo(Mathf.RoundToInt(BathymetryGenerator.ReefLedgeStart * (grid.Height - 1))));
+            Assert.That(rows.x, Is.LessThan(Mathf.RoundToInt(BathymetryGenerator.ReefLedgeStart * (grid.Height - 1)) + 12));
+            Assert.That(rows.y - rows.x, Is.EqualTo(Mathf.RoundToInt(BathymetryGenerator.ReefPeelShift * (grid.Height - 1))).Within(6));
+
+            var flat = new float[grid.CellCount];
+            System.Array.Fill(flat, BathymetryGenerator.OffshoreDepth);
+            var flatRows = GpuNearshoreSolver.SideShoalingRows(new BathymetryField(grid, flat), BathymetryGenerator.OffshoreDepth);
+            Assert.That(flatRows, Is.EqualTo(new Vector2Int(grid.Height - 1, grid.Height - 1)));
         }
 
         [Test]

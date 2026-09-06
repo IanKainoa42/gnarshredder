@@ -26,6 +26,8 @@ namespace GnarShredder.WaveLab
         private Material _ownedMaterial;
         private float _steer;
         private float _paddle;
+        private Vector2 _targetWeightShift;
+        private Vector2 _currentWeightShift;
         private bool _sitting;
         private bool _sprint;
         private bool _standing;
@@ -41,6 +43,8 @@ namespace GnarShredder.WaveLab
         public float Steer => _steer;
 
         public float Paddle => _paddle;
+
+        public Vector2 WeightShift => _currentWeightShift;
 
         /// <summary>Sprinting is a hard dig, not a multiplier on an existing
         /// stroke — it implies full effort on its own. Without this, sprint
@@ -86,6 +90,13 @@ namespace GnarShredder.WaveLab
         public void SetPaddle(float value)
         {
             _paddle = Mathf.Clamp01(value);
+        }
+
+        public void SetWeightShift(Vector2 value)
+        {
+            _targetWeightShift = new Vector2(
+                Mathf.Clamp(value.x, -1f, 1f),
+                Mathf.Clamp(value.y, -1f, 1f));
         }
 
         public void SetSitting(bool value)
@@ -137,6 +148,14 @@ namespace GnarShredder.WaveLab
                 return;
             }
 
+            _currentWeightShift = Vector2.MoveTowards(
+                _currentWeightShift,
+                _targetWeightShift,
+                tuning.WeightShiftRate * Time.fixedDeltaTime);
+
+            _body.centerOfMass = SurfboardPhysics.ComputeCenterOfMass(
+                _currentWeightShift, tuning, baseY: -0.25f);
+
             var submergedTotal = 0f;
             for (var index = 0; index < ProbeOffsets.Length; index++)
             {
@@ -153,14 +172,21 @@ namespace GnarShredder.WaveLab
             CenterSample = center;
 
             var hydro = SurfboardPhysics.HydrodynamicForce(
-                center, _body.linearVelocity, transform.forward, SubmergedFraction, tuning);
+                center,
+                _body.linearVelocity,
+                transform.forward,
+                transform.up,
+                _currentWeightShift,
+                SubmergedFraction,
+                tuning);
             _body.AddForce(hydro);
             _body.AddForce(SurfboardPhysics.PlaningLift(center, _body.linearVelocity, SubmergedFraction, tuning));
 
             if (SubmergedFraction > 0f)
             {
-                // Zero when upright, strongest at 90°+; makes capsize self-correcting.
-                _body.AddTorque(Vector3.Cross(transform.up, Vector3.up) * tuning.RightingTorque);
+                // Align to wave surface normal rather than sky to let the board naturally glide into the wave face.
+                var righting = SurfboardPhysics.ComputeRightingTorque(transform.up, center, tuning);
+                _body.AddTorque(righting);
 
                 var forward = new Vector3(transform.forward.x, 0f, transform.forward.z);
                 forward = forward.sqrMagnitude > 1e-6f ? forward.normalized : Vector3.forward;
@@ -177,12 +203,16 @@ namespace GnarShredder.WaveLab
                 {
                     var thrust = tuning.PaddleThrust * (_sprint ? tuning.SprintThrust : 1f);
                     _body.AddForce(forward * (PaddleEffort * thrust));
-                    // Rail pressure grows with speed: the same steer input digs a
-                    // harder, more banked carve the faster the board moves.
-                    var steerAuthority = tuning.SteerTorque +
-                                         tuning.CarveSteer * Mathf.Abs(Vector3.Dot(_body.linearVelocity, forward));
+
+                    // Weight shifted back onto the tail frees the nose and dramatically boosts pivot authority
+                    var tailPivotBoost = 1f + Mathf.Max(0f, -_currentWeightShift.y) * (tuning.TailPivotBoost - 1f);
+                    var steerAuthority = (tuning.SteerTorque +
+                                         tuning.CarveSteer * Mathf.Abs(Vector3.Dot(_body.linearVelocity, forward))) * tailPivotBoost;
                     _body.AddTorque(Vector3.up * (_steer * steerAuthority));
-                    _body.AddTorque(forward * (-_steer * steerAuthority * 0.35f));
+
+                    // Roll into turn combines steering input and lateral rail weight shift
+                    var rollInput = Mathf.Clamp(_steer + _currentWeightShift.x, -1f, 1f);
+                    _body.AddTorque(forward * (-rollInput * steerAuthority * 0.4f));
                 }
             }
 

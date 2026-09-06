@@ -113,18 +113,54 @@ namespace GnarShredder.WaveLab.Tests
         public void FaceColumnsPackOnlyDrawnColumns()
         {
             var columns = new LipColumn[Grid.Width];
-            columns[2] = FullCurlColumn(crestZ: 1.5f, radius: 0.5f);
-            columns[3] = FullCurlColumn(crestZ: 1.5f, radius: 0.5f);
-            columns[3].Curl = BarrelLipBuilder.MinCurl * 0.5f;
+            for (var x = 0; x < Grid.Width; x++)
+            {
+                columns[x] = FullCurlColumn(crestZ: 1.5f, radius: 0.5f);
+            }
+
+            columns[7].Curl = BarrelLipBuilder.MinCurl * 0.5f;
             var pixels = new Color[Grid.Width];
             BarrelLipBuilder.WriteFaceColumns(columns, pixels);
 
-            Assert.That(pixels[2].r, Is.EqualTo(1.5f), "crest z");
-            Assert.That(pixels[2].g, Is.EqualTo(3f), "face length");
-            Assert.That(pixels[2].b, Is.EqualTo(1f), "strength");
-            Assert.That(pixels[2].a, Is.EqualTo(0f), "trough eta");
-            Assert.That(pixels[3].b, Is.EqualTo(0f), "a curl below MinCurl draws nothing and remaps nothing");
-            Assert.That(pixels[0].b, Is.EqualTo(0f));
+            Assert.That(pixels[3].r, Is.EqualTo(1.5f), "crest z");
+            Assert.That(pixels[3].g, Is.EqualTo(3f), "face length");
+            Assert.That(pixels[3].b, Is.EqualTo(1f), "strength");
+            Assert.That(pixels[3].a, Is.EqualTo(0f), "trough eta");
+            Assert.That(pixels[7].b, Is.EqualTo(0f), "a curl below MinCurl draws nothing and remaps nothing");
+        }
+
+        [Test]
+        public void FaceRemapFeathersToNothingAtStripEnds()
+        {
+            // Bilinear sampling blends a lip pixel with a clear neighbour into a
+            // phantom face at half strength, so the strip's last columns must
+            // carry no strength: 0, 1/3, 2/3, then full.
+            var columns = new LipColumn[Grid.Width];
+            for (var x = 0; x < Grid.Width; x++)
+            {
+                columns[x] = FullCurlColumn(crestZ: 0.5f, radius: 0.5f);
+            }
+
+            var pixels = new Color[Grid.Width];
+            BarrelLipBuilder.WriteFaceColumns(columns, pixels);
+            Assert.That(pixels[0].b, Is.EqualTo(0f), "strip end");
+            Assert.That(pixels[1].b, Is.EqualTo(1f / 3f).Within(1e-4f));
+            Assert.That(pixels[2].b, Is.EqualTo(2f / 3f).Within(1e-4f));
+            Assert.That(pixels[3].b, Is.EqualTo(1f).Within(1e-4f));
+            Assert.That(pixels[4].b, Is.EqualTo(1f).Within(1e-4f));
+            Assert.That(pixels[7].b, Is.EqualTo(0f), "strip end");
+
+            // A jump to a different crest is a strip end too: the blend across
+            // it would otherwise remap vertices toward a face midway between.
+            for (var x = 4; x < Grid.Width; x++)
+            {
+                columns[x].CrestZ = 5.5f;
+            }
+
+            BarrelLipBuilder.WriteFaceColumns(columns, pixels);
+            Assert.That(pixels[3].b, Is.EqualTo(0f), "last column before the jump");
+            Assert.That(pixels[4].b, Is.EqualTo(0f), "first column after the jump");
+            Assert.That(pixels[2].b, Is.EqualTo(1f / 3f).Within(1e-4f));
         }
 
         [Test]
@@ -147,9 +183,10 @@ namespace GnarShredder.WaveLab.Tests
             var (hydro, breakers, rollers) = MakeBreakingRow(crestZ: 8, firstX: 2, lastX: 5, eta: 0.3f);
             var columns = new LipColumn[Grid.Width];
             BarrelLipBuilder.ExtractColumns(Grid, hydro, DeepBathymetry(), breakers, rollers, columns);
-            Assert.That(columns[3].HasLip, Is.True);
-            Assert.That(columns[3].Curl, Is.LessThan(BarrelLipBuilder.MinCurl),
-                "a knee-high face must not throw a lip");
+            // Not even a hidden lip column: a sub-threshold column would seed
+            // the renderer's smoothed state and the camera's crest target.
+            Assert.That(columns[3].HasLip, Is.False, "a knee-high face must not throw a lip");
+            Assert.That(columns[3].Curl, Is.EqualTo(0f));
         }
 
         [Test]
@@ -197,20 +234,32 @@ namespace GnarShredder.WaveLab.Tests
         }
 
         [Test]
-        public void HalfCurlStopsShortOfThePlunge()
+        public void PartialCurlScalesTheTubeAboutThePlateauEdge()
         {
             var columns = new LipColumn[Grid.Width];
             for (var x = 2; x <= 5; x++)
             {
                 columns[x] = FullCurlColumn(crestZ: 0.5f, radius: 0.5f);
+            }
+
+            var (full, _, _, _) = Build(columns);
+            for (var x = 2; x <= 5; x++)
+            {
                 columns[x].Curl = 0.4f;
             }
 
-            var (vertices, _, _, _) = Build(columns);
+            var (partial, _, _, _) = Build(columns);
+            // Crest z 0.5, eta 0.5: every vertex sits 40% of the way from the
+            // plateau edge to its full-throw position — the whole profile is
+            // still thrown, just smaller, so strip ends taper to a point at the
+            // crest instead of un-throwing into a flat wedge along it.
             var rows = BarrelLipBuilder.ProfileSteps + 1;
-            var lipEnd = vertices[rows - 1];
-            // 40% of the sweep from 200° is 96°: still near the top of the tube.
-            Assert.That(lipEnd.y, Is.GreaterThan(0.8f), "a forming lip is still up at the crest");
+            for (var i = 0; i < full.Count; i++)
+            {
+                var pivot = new Vector3(Grid.CellToWorld(2 + i / rows, 0).x, 0.5f, 0.5f);
+                var expected = pivot + (full[i] - pivot) * 0.4f;
+                Assert.That(Vector3.Distance(partial[i], expected), Is.LessThan(1e-4f), $"vertex {i}");
+            }
         }
 
         [Test]

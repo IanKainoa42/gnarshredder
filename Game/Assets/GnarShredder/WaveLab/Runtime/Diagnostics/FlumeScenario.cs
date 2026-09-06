@@ -32,8 +32,13 @@ namespace GnarShredder.WaveLab
         /// deep water, ahead of the solver's sponge rows.</summary>
         public const float TailMetres = 40f;
 
-        /// <summary>Shoreward rows the solver damps (its sponge).</summary>
-        public const int SpongeRows = 16;
+        /// <summary>Shoreward rows the solver damps — pass it to the solver
+        /// as its sponge length. 60 m, about one wavelength of the scaled
+        /// trains: the app's 16-cell (5 m) sponge kills momentum faster than
+        /// mass can leave, so a profile that stays wet to the far wall
+        /// (Beji–Battjes) piles water there — 4 a measured against 1.0 a with
+        /// 192 rows, 2026-09-03.</summary>
+        public const int SpongeRows = 192;
 
         /// <summary>Row counts are padded to this so every scenario dispatches
         /// whole thread groups.</summary>

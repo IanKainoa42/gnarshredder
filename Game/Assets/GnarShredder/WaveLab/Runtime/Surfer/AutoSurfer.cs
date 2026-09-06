@@ -48,7 +48,11 @@ namespace GnarShredder.WaveLab
             forward = forward.sqrMagnitude > 1e-6f ? forward.normalized : Vector3.forward;
             var target = new Vector3(decision.TargetHeading.x, 0f, decision.TargetHeading.y);
             var angle = Vector3.SignedAngle(forward, target, Vector3.up);
-            _board.SetSteer(Mathf.Clamp(angle / SteerResponseDegrees, -1f, 1f));
+            var steer = Mathf.Clamp(angle / SteerResponseDegrees, -1f, 1f);
+            _board.SetSteer(steer);
+
+            var trimY = Phase == SurferPhase.Paddling ? 0.75f : (Phase == SurferPhase.Riding ? 0.35f : 0f);
+            _board.SetWeightShift(new Vector2(steer * 0.6f, trimY));
         }
     }
 }

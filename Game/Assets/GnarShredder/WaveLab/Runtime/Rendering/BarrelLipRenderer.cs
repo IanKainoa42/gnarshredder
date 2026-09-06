@@ -15,6 +15,13 @@ namespace GnarShredder.WaveLab
         private const float GrowRate = 6f;
         private const float DecayRate = 3f;
 
+        /// <summary>A target crest further than this from the column's current
+        /// one is a different breaker (the ledge lip taking a column the beach
+        /// shorebreak held), not the same crest advancing: a crest moves well
+        /// under a metre per update. Lerping across the gap slid the tube
+        /// across the pool from the old crest to the new one.</summary>
+        private const float NewCrestJump = 4f;
+
         private readonly WaveGridDescriptor _grid;
         private readonly LipColumn[] _target;
         private readonly LipColumn[] _current;
@@ -30,6 +37,7 @@ namespace GnarShredder.WaveLab
         private Texture2D _faceColumns;
         private Material _material;
         private GameObject _object;
+        private MeshRenderer _meshRenderer;
 
         public BarrelLipRenderer(WaveGridDescriptor grid, Transform parent)
         {
@@ -80,6 +88,7 @@ namespace GnarShredder.WaveLab
             var renderer = _object.AddComponent<MeshRenderer>();
             renderer.sharedMaterial = _material;
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            _meshRenderer = renderer;
         }
 
         public bool IsReady => _mesh != null;
@@ -87,6 +96,25 @@ namespace GnarShredder.WaveLab
         /// <summary>Per-column face description for the water surface's face
         /// remap; null when the lip cannot render.</summary>
         public Texture FaceColumns => _faceColumns;
+
+        /// <summary>The columns the mesh was built from this frame — smoothed
+        /// and led to the present, one per grid column. Read-only.</summary>
+        public IReadOnlyList<LipColumn> Columns => _smoothedTwice;
+
+        /// <summary>The curl actually drawn in column x: zero where no strip is
+        /// drawn, feathered to zero over the last columns of a strip.</summary>
+        public float DrawnCurl(int x) => _facePixels[x].b;
+
+        /// <summary>Show or hide the lip mesh. The face-column texture keeps
+        /// updating either way, so the water still stands its face up under a
+        /// lip that something else is drawing.</summary>
+        public void SetMeshVisible(bool visible)
+        {
+            if (_meshRenderer != null)
+            {
+                _meshRenderer.enabled = visible;
+            }
+        }
 
         public int VertexCount => _mesh == null ? 0 : _mesh.vertexCount;
 
@@ -102,7 +130,11 @@ namespace GnarShredder.WaveLab
 
         public Vector2 StrongestLipDirection { get; private set; }
 
-        public void UpdateFromCache(WaveFieldCache cache, float deltaTime)
+        /// <param name="cacheAge">Simulation seconds between the field in the
+        /// cache and the field on screen. The cache is an async readback, four
+        /// requests deep, so it lands several frames stale; the lip roots on
+        /// where the crest is now, not where it was then.</param>
+        public void UpdateFromCache(WaveFieldCache cache, float deltaTime, float cacheAge = 0f)
         {
             if (_mesh == null || cache == null || !cache.HasData)
             {
@@ -112,6 +144,23 @@ namespace GnarShredder.WaveLab
             BarrelLipBuilder.ExtractColumns(_grid, cache.Hydrodynamics, cache.Bathymetry, cache.Breakers, cache.Rollers, _target);
             BridgeSingleGaps(_target);
 
+            // The readback shows a crest that has since moved on. Lead every
+            // column by its crest's shallow-water speed over the cache's age,
+            // so the lip sits on the crest the water shader is drawing now —
+            // behind it by a metre or two was the "lip shifted behind the
+            // wave" look.
+            var lead = float.IsNaN(cacheAge) ? 0f : Mathf.Clamp(cacheAge, 0f, MaxCacheLead);
+            if (lead > 0f)
+            {
+                for (var x = 0; x < _target.Length; x++)
+                {
+                    if (_target[x].HasLip)
+                    {
+                        _target[x].CrestZ += _target[x].Direction.y * CrestSpeed(cache, x, _target[x]) * lead;
+                    }
+                }
+            }
+
             var grow = 1f - Mathf.Exp(-GrowRate * Mathf.Max(1e-4f, deltaTime));
             var decay = 1f - Mathf.Exp(-DecayRate * Mathf.Max(1e-4f, deltaTime));
             for (var x = 0; x < _current.Length; x++)
@@ -120,13 +169,18 @@ namespace GnarShredder.WaveLab
                 var current = _current[x];
                 if (target.HasLip)
                 {
-                    if (!current.HasLip)
+                    if (!current.HasLip || Mathf.Abs(target.CrestZ - current.CrestZ) > NewCrestJump)
                     {
-                        // New crest column: snap geometry, ramp the curl in from zero.
+                        // New crest column (or another breaker took the column):
+                        // snap geometry, ramp the curl in from zero.
                         current = target;
                         current.Curl = 0f;
                     }
 
+                    // Carry the column with the crest before easing onto the
+                    // target: a plain low-pass trails a moving crest by its
+                    // speed over the grow time, a metre on the shelf.
+                    current.CrestZ += current.Direction.y * CrestSpeed(cache, x, current) * deltaTime;
                     current.CrestZ = Mathf.Lerp(current.CrestZ, target.CrestZ, grow);
                     current.Eta = Mathf.Lerp(current.Eta, target.Eta, grow);
                     current.Radius = Mathf.Lerp(current.Radius, target.Radius, grow);
@@ -219,6 +273,22 @@ namespace GnarShredder.WaveLab
                 UnityEngine.Object.Destroy(_material);
                 _material = null;
             }
+        }
+
+        /// <summary>Ceiling on the readback lead. A cache older than this is a
+        /// stall, not a lag, and leading by it would run the lip up the beach.</summary>
+        private const float MaxCacheLead = 0.5f;
+
+        private const float Gravity = 9.81f;
+
+        /// <summary>Shallow-water crest speed at the column's crest, √(g·(d+η))
+        /// over the still depth there — what a breaking crest or a bore
+        /// travels at, near enough to lead a lip by.</summary>
+        private float CrestSpeed(WaveFieldCache cache, int x, in LipColumn column)
+        {
+            var cell = _grid.WorldToCell(new Vector2(_grid.CellToWorld(x, 0).x, column.CrestZ));
+            var still = cache.Bathymetry[cell.y * _grid.Width + cell.x];
+            return Mathf.Sqrt(Gravity * Mathf.Max(0.05f, still + column.Eta));
         }
 
         // A single column dropping out of the classifier for a frame shreds the

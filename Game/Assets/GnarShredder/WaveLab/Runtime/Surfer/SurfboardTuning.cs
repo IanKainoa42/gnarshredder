@@ -51,6 +51,30 @@ namespace GnarShredder.WaveLab
         [Tooltip("Extra steer torque per m/s of along-board speed (N·m·s/m) — rail pressure grows with speed.")]
         public float CarveSteer;
 
+        [Tooltip("Max longitudinal displacement of rider center of mass along the board (m). Positive = nose/glide, negative = tail/pivot.")]
+        public float MaxLongitudinalShift;
+
+        [Tooltip("Max lateral displacement of rider center of mass across the board (m).")]
+        public float MaxLateralShift;
+
+        [Tooltip("Rate at which rider weight shifts between stances (1/s).")]
+        public float WeightShiftRate;
+
+        [Tooltip("Fractional reduction of along-board drag at full planing speed (0 to 1). Frees up the board to glide effortlessly once picked up by a wave.")]
+        public float PlaningDragRelief;
+
+        [Tooltip("Centripetal carve force per unit bank angle and speed squared (N·s²/m²). Provides true rail hydrodynamics.")]
+        public float RailCarveForce;
+
+        [Tooltip("Extra yaw torque multiplier when weight is shifted fully back onto the tail.")]
+        public float TailPivotBoost;
+
+        [Tooltip("Extra braking drag when weight is shifted fully back onto the tail (N·s/m).")]
+        public float TailDrag;
+
+        [Tooltip("How strongly the board rights itself to the local wave surface normal vs world up (0 = world up, 1 = wave normal).")]
+        public float WaveNormalAlignment;
+
         public static SurfboardTuning Default => new SurfboardTuning
         {
             // Equilibrium sink = ProbeSubmersionRange * weight / (probes * strength)
@@ -75,7 +99,15 @@ namespace GnarShredder.WaveLab
             SitDrag = 90f,
             // At 4 m/s these roughly double both grip and steer authority.
             CarveGrip = 40f,
-            CarveSteer = 14f
+            CarveSteer = 14f,
+            MaxLongitudinalShift = 0.35f,
+            MaxLateralShift = 0.15f,
+            WeightShiftRate = 6f,
+            PlaningDragRelief = 0.55f,
+            RailCarveForce = 12f,
+            TailPivotBoost = 2.2f,
+            TailDrag = 65f,
+            WaveNormalAlignment = 0.85f
         };
     }
 }

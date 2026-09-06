@@ -37,6 +37,8 @@ Shader "GnarShredder/WaveLab/BarrelLip"
             float _Glossiness;
             float _StreamlineStrength;
             float4 _FoamColor;
+            // Global, set by WaveLabController.SetNeonGrid.
+            float _WaveLabNeon;
 
             struct Attributes
             {
@@ -119,6 +121,18 @@ Shader "GnarShredder/WaveLab/BarrelLip"
                     float aa = max(fwidth(row), 1e-4);
                     float streamline = 1.0 - smoothstep(aa * 0.6, aa * 1.8, distanceToLine);
                     surfaceColor = lerp(surfaceColor, surfaceColor * 0.75, streamline * _StreamlineStrength);
+                }
+
+                // Neon: the lip is a glowing magenta sheet ruled with its
+                // streamlines, white where it plunges, to match the water grid.
+                if (_WaveLabNeon > 0.5)
+                {
+                    float neonRow = input.uv.y * 12.0;
+                    float neonDistance = abs(frac(neonRow + 0.5) - 0.5);
+                    float neonAA = max(fwidth(neonRow), 1e-4);
+                    float neonLine = 1.0 - smoothstep(neonAA * 0.5, neonAA * 1.6, neonDistance);
+                    float3 lipColor = lerp(float3(1.0, 0.15, 0.85), float3(1.0, 1.0, 1.0), plunge);
+                    surfaceColor = lerp(lipColor * 0.25, lipColor * 1.2, neonLine);
                 }
 
                 return half4(surfaceColor, 1.0);

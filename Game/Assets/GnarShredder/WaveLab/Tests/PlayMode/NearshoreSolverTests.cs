@@ -116,6 +116,69 @@ namespace GnarShredder.WaveLab.Tests
         }
 
         [UnityTest]
+        public IEnumerator PartitionedLineSolveMatchesTheWholeLineSolve()
+        {
+            // The partitioned dispersion solve is a direct method: the
+            // default block count must give the whole-line Thomas solution up
+            // to round-off, on an oblique train so both sweep axes carry
+            // signal and on a grid whose lines do not split evenly (64 and
+            // 128 cells into sixteen blocks, some only three cells long).
+            const int width = 64;
+            const int height = 128;
+            const int ticks = 600;
+            var settings = new WaveSimulationSettings(0.5f, 6.5f, 20f, 0f, 60f).Validated();
+            var wholeLine = CreateFlat(width, height, 5f, new WaveMaker(settings, 5f, 17), settings, sideSpongeCells: 12, dispersionSegments: 1);
+            var partitioned = CreateFlat(width, height, 5f, new WaveMaker(settings, 5f, 17), settings, sideSpongeCells: 12, dispersionSegments: GpuNearshoreSolver.DefaultDispersionSegments);
+            try
+            {
+                for (var tick = 0; tick < ticks; tick++)
+                {
+                    Assert.That(wholeLine.Solver.Step(), Is.True, wholeLine.Solver.Fault.ToString());
+                    Assert.That(partitioned.Solver.Step(), Is.True, partitioned.Solver.Fault.ToString());
+                }
+
+                var reference = AsyncGPUReadback.Request(wholeLine.Solver.Snapshot.Hydrodynamics);
+                var candidate = AsyncGPUReadback.Request(partitioned.Solver.Snapshot.Hydrodynamics);
+                yield return new WaitUntil(() => reference.done && candidate.done);
+                Assert.That(reference.hasError, Is.False);
+                Assert.That(candidate.hasError, Is.False);
+
+                var referenceData = reference.GetData<Vector4>();
+                var candidateData = candidate.GetData<Vector4>();
+                var largestSurfaceDifference = 0f;
+                var largestMomentumDifference = 0f;
+                for (var index = 0; index < referenceData.Length; index++)
+                {
+                    var a = referenceData[index];
+                    var b = candidateData[index];
+                    largestSurfaceDifference = Mathf.Max(largestSurfaceDifference, Mathf.Abs(a.w - b.w));
+                    largestMomentumDifference = Mathf.Max(
+                        largestMomentumDifference,
+                        new Vector2(a.y - b.y, a.z - b.z).magnitude);
+                }
+
+                Assert.That(MeasureWaveHeight(reference), Is.GreaterThan(0.3f), "the train never arrived");
+                Assert.That(largestSurfaceDifference, Is.LessThan(1e-3f), "surface elevation differs beyond round-off");
+                Assert.That(largestMomentumDifference, Is.LessThan(1e-3f), "momentum differs beyond round-off");
+            }
+            finally
+            {
+                wholeLine.Dispose();
+                partitioned.Dispose();
+            }
+        }
+
+        [Test]
+        public void ShortLinesTakeFewerBlocksSoEveryBlockKeepsTwoCells()
+        {
+            Assert.That(GpuNearshoreSolver.SegmentsForLine(480, 8), Is.EqualTo(8));
+            Assert.That(GpuNearshoreSolver.SegmentsForLine(384, 16), Is.EqualTo(16));
+            Assert.That(GpuNearshoreSolver.SegmentsForLine(16, 8), Is.EqualTo(5));
+            Assert.That(GpuNearshoreSolver.SegmentsForLine(4, 8), Is.EqualTo(1));
+            Assert.That(GpuNearshoreSolver.SegmentsForLine(1, 8), Is.EqualTo(1));
+        }
+
+        [UnityTest]
         public IEnumerator CellsBelowWetDryThresholdCarryNoWaterOrMomentum()
         {
             var fixture = CreateFlat(16, 32, 0.005f, null);
@@ -282,6 +345,140 @@ namespace GnarShredder.WaveLab.Tests
             Assert.That(Mathf.Abs(predicted - exactPhaseSpeed) / exactPhaseSpeed, Is.LessThan(0.05f));
         }
 
+        [UnityTest]
+        public IEnumerator LongSpongeAbsorbsARegularTrainWithoutPilingUpAtTheFarWall()
+        {
+            // 5 m of water, 8 s period: a 56 m wave. The default 16-cell
+            // sponge damps momentum faster than mass can leave, so a train
+            // that reaches a wet far wall piles up there (4 a measured on the
+            // app's 46 m wave). About two wavelengths of sponge let it leave.
+            const float waveHeight = 0.5f;
+            const int width = 16;
+            const int height = 256;
+            var settings = new WaveSimulationSettings(waveHeight, 8f, 0f, 0f, 60f).Validated();
+            var maker = new WaveMaker(settings, 5f, 17, continuous: true);
+            var fixture = CreateFlat(width, height, 5f, maker, settings, spongeCells: 128);
+            try
+            {
+                var farMaximum = 0f;
+                for (var tick = 0; tick < 3600; tick++)
+                {
+                    Assert.That(fixture.Solver.Step(), Is.True, fixture.Solver.Fault.ToString());
+                    if (tick < 2700 || tick % 10 != 9)
+                    {
+                        continue;
+                    }
+
+                    var request = AsyncGPUReadback.Request(fixture.Solver.Snapshot.Hydrodynamics);
+                    request.WaitForCompletion();
+                    Assert.That(request.hasError, Is.False);
+                    var data = request.GetData<Vector4>();
+                    for (var row = 64; row < height; row++)
+                    {
+                        farMaximum = Mathf.Max(farMaximum, Mathf.Abs(data[row * width + width / 2].w));
+                    }
+
+                    if (tick % 300 == 299)
+                    {
+                        yield return null;
+                    }
+                }
+
+                Assert.That(
+                    farMaximum,
+                    Is.LessThan(1.5f * 0.5f * waveHeight),
+                    $"|eta| past the paddle's near field reached {farMaximum:F2} m for a {waveHeight} m train");
+            }
+            finally
+            {
+                fixture.Dispose();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator SideAbsorbersStopAnObliqueTrainStandingAgainstTheWall()
+        {
+            // A 20 degree train in a 63 m wide, 7 m deep basin reaches the
+            // +x wall and, with nothing to absorb it, stands against it:
+            // the surface variance in the six columns at the wall runs
+            // well above mid-pool. Side absorbers over twelve columns leave
+            // the wall quiet.
+            const int width = 64;
+            const int height = 128;
+            const int ticks = 3000;
+            var settings = new WaveSimulationSettings(0.5f, 6.5f, 20f, 0f, 60f).Validated();
+            var ratios = new float[2];
+            for (var variant = 0; variant < 2; variant++)
+            {
+                var maker = new WaveMaker(settings, 7f, 17, continuous: true);
+                var fixture = CreateFlat(width, height, 7f, maker, settings, sideSpongeCells: variant == 0 ? 0 : 12);
+                try
+                {
+                    double wall = 0, interior = 0;
+                    int wallCount = 0, interiorCount = 0;
+                    for (var tick = 0; tick < ticks; tick++)
+                    {
+                        Assert.That(fixture.Solver.Step(), Is.True, fixture.Solver.Fault.ToString());
+                        if (tick < ticks - 900 || tick % 10 != 9)
+                        {
+                            continue;
+                        }
+
+                        var request = AsyncGPUReadback.Request(fixture.Solver.Snapshot.Hydrodynamics);
+                        request.WaitForCompletion();
+                        Assert.That(request.hasError, Is.False);
+                        var data = request.GetData<Vector4>();
+                        for (var row = 32; row < 96; row++)
+                        {
+                            for (var column = 0; column < width; column++)
+                            {
+                                var eta = data[row * width + column].w;
+                                if (column >= width - 6)
+                                {
+                                    wall += eta * eta;
+                                    wallCount++;
+                                }
+                                else if (column >= 20 && column < 44)
+                                {
+                                    interior += eta * eta;
+                                    interiorCount++;
+                                }
+                            }
+                        }
+
+                        if (tick % 300 == 299)
+                        {
+                            yield return null;
+                        }
+                    }
+
+                    ratios[variant] = (float)((wall / wallCount) / (interior / interiorCount));
+                }
+                finally
+                {
+                    fixture.Dispose();
+                }
+            }
+
+            Assert.That(ratios[0], Is.GreaterThan(1.2f), $"reflective wall variance ratio {ratios[0]:F2}");
+            Assert.That(ratios[1], Is.LessThan(0.3f), $"absorbed wall variance ratio {ratios[1]:F2}");
+        }
+
+        [Test]
+        public void SideSpongeRisesFromTheBandsInnerEdgeToEachWall()
+        {
+            Assert.That(GpuNearshoreSolver.SideSpongeWeightAtColumn(12, 64, 12), Is.EqualTo(0f));
+            Assert.That(GpuNearshoreSolver.SideSpongeWeightAtColumn(51, 64, 12), Is.EqualTo(0f));
+            Assert.That(GpuNearshoreSolver.SideSpongeWeightAtColumn(11, 64, 12), Is.GreaterThan(0f));
+            Assert.That(GpuNearshoreSolver.SideSpongeWeightAtColumn(52, 64, 12), Is.GreaterThan(0f));
+            Assert.That(
+                GpuNearshoreSolver.SideSpongeWeightAtColumn(4, 64, 12),
+                Is.GreaterThan(GpuNearshoreSolver.SideSpongeWeightAtColumn(8, 64, 12)));
+            Assert.That(GpuNearshoreSolver.SideSpongeWeightAtColumn(0, 64, 12), Is.EqualTo(1f).Within(1e-6f));
+            Assert.That(GpuNearshoreSolver.SideSpongeWeightAtColumn(63, 64, 12), Is.EqualTo(1f).Within(1e-6f));
+            Assert.That(GpuNearshoreSolver.SideSpongeWeightAtColumn(0, 64, 0), Is.EqualTo(0f));
+        }
+
         [Test]
         public void SpongeRisesSmoothlyOnlyAtShorewardEdge()
         {
@@ -298,7 +495,10 @@ namespace GnarShredder.WaveLab.Tests
             int height,
             float depth,
             WaveMaker waveMaker,
-            WaveSimulationSettings? settings = null)
+            WaveSimulationSettings? settings = null,
+            int spongeCells = GpuNearshoreSolver.DefaultSpongeCells,
+            int sideSpongeCells = 0,
+            int dispersionSegments = GpuNearshoreSolver.DefaultDispersionSegments)
         {
             var grid = new WaveGridDescriptor(width, height, new Vector2(width - 1, height - 1));
             var depths = new float[grid.CellCount];
@@ -318,7 +518,10 @@ namespace GnarShredder.WaveLab.Tests
                 validSettings,
                 waveMaker,
                 shader,
-                1f / 60f));
+                1f / 60f,
+                spongeCells: spongeCells,
+                sideSpongeCells: sideSpongeCells,
+                dispersionSegments: dispersionSegments));
         }
 
         private static void Measure(

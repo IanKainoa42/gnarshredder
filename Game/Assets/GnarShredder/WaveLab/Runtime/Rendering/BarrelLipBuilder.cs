@@ -21,8 +21,10 @@ namespace GnarShredder.WaveLab
         /// <summary>Vertical semi-axis of the tube.</summary>
         public float Radius;
 
-        /// <summary>0..1 progression of the throw: 0 a bump on the face, 1 a
-        /// lip landed on the trough.</summary>
+        /// <summary>0..1 strength of the lip. Every drawn column throws the
+        /// full profile; the curl scales the tube about the plateau edge, so a
+        /// strip shrinks to a point at its ends instead of un-throwing into a
+        /// flat wedge. Also the water shader's face-remap strength.</summary>
         public float Curl;
 
         /// <summary>Horizontal distance from <see cref="CrestZ"/> to the
@@ -204,18 +206,29 @@ namespace GnarShredder.WaveLab
                 var faceHeight = Mathf.Max(0f, eta - troughEta);
                 var run = RunSinceBreaking(grid, bathymetry, anchor, direction, eta);
                 var freshness = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(RunTaperStart, RunTaperEnd, run));
+                // Only a real face throws a lip: the curl ramps in over
+                // 0.3-0.9 m of face height, so knee-high crumblers stay bald
+                // instead of ringing the pool with flat collars. And only a
+                // fresh break throws one: past the run taper it is whitewater.
+                var strength = bestCurl * freshness *
+                               Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.3f, 0.9f, faceHeight));
+                if (strength < MinCurl)
+                {
+                    // Not a lip column at all. Reporting it as one with a
+                    // sub-threshold curl let old shelf bores seed the renderer's
+                    // smoothed state with their shoreward crest, so the next
+                    // fresh lip in the column slid in from the beach instead of
+                    // pitching out where it broke.
+                    continue;
+                }
+
                 columns[x] = new LipColumn
                 {
                     HasLip = true,
                     CrestZ = crestZ,
                     Eta = eta,
                     Radius = Mathf.Clamp(faceHeight * RadiusPerFace, MinRadius, MaxRadius),
-                    // Only a real face throws a lip: the curl ramps in over
-                    // 0.3-0.9 m of face height, so knee-high crumblers stay bald
-                    // instead of ringing the pool with flat collars. And only a
-                    // fresh break throws one: past the run taper it is whitewater.
-                    Curl = bestCurl * freshness *
-                           Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.3f, 0.9f, faceHeight)),
+                    Curl = strength,
                     FaceLength = faceLength,
                     TroughEta = troughEta,
                     Direction = direction
@@ -280,11 +293,49 @@ namespace GnarShredder.WaveLab
             for (var x = 0; x < columns.Length; x++)
             {
                 var column = columns[x];
-                var strength = column.HasLip && column.Curl >= MinCurl ? column.Curl : 0f;
+                var strength = IsDrawn(columns, x) ? column.Curl * FaceFeather(columns, x) : 0f;
                 pixels[x] = strength > 0f
                     ? new Color(column.CrestZ, column.FaceLength, strength, column.TroughEta)
                     : Color.clear;
             }
+        }
+
+        /// <summary>Columns over which the face-remap strength fades to zero at
+        /// each end of a strip (and at a jump to a different crest).</summary>
+        public const int FaceFeatherColumns = 3;
+
+        /// <summary>
+        /// The water shader samples the column texture bilinearly, so between a
+        /// lip pixel and a clear one it reads a crest z and face length blended
+        /// toward zero — a phantom face metres from the real one, at half
+        /// strength. The vertices that phantom grabbed sheared into flat wedges
+        /// running along the crest off every strip end. Fading the strength out
+        /// over the last columns of the strip leaves that blend no weight.
+        /// </summary>
+        private static float FaceFeather(LipColumn[] columns, int x)
+        {
+            var run = FaceFeatherColumns;
+            for (var step = 1; step <= FaceFeatherColumns; step++)
+            {
+                if (!SameCrest(columns, x - step + 1, x - step) || !SameCrest(columns, x + step - 1, x + step))
+                {
+                    run = step - 1;
+                    break;
+                }
+            }
+
+            return run / (float)FaceFeatherColumns;
+        }
+
+        private static bool IsDrawn(LipColumn[] columns, int x)
+        {
+            return x >= 0 && x < columns.Length && columns[x].HasLip && columns[x].Curl >= MinCurl;
+        }
+
+        private static bool SameCrest(LipColumn[] columns, int a, int b)
+        {
+            return IsDrawn(columns, a) && IsDrawn(columns, b) &&
+                   Mathf.Abs(columns[a].CrestZ - columns[b].CrestZ) <= MaxNeighborZGap;
         }
 
         private static void EmitStrip(
@@ -310,17 +361,27 @@ namespace GnarShredder.WaveLab
                 var forward = new Vector3(column.Direction.x, 0f, column.Direction.y);
                 var a = HorizontalRadius(column);
                 var b = column.Radius;
+                var worldX = grid.CellToWorld(x, 0).x;
                 // Tube centre: ahead of the plateau edge, bottom resting on the trough.
-                var centre = new Vector3(grid.CellToWorld(x, 0).x, column.TroughEta + b, column.CrestZ)
+                var centre = new Vector3(worldX, column.TroughEta + b, column.CrestZ)
                              + forward * (a * CentreForward);
+                // The curl scales the whole profile about the plateau edge —
+                // the point where the tube leaves the water. Scaling the sweep
+                // angle instead left partially-curled columns as short arcs
+                // while their neighbours reached the trough, and the surface
+                // joining them was a flat wedge several metres long along the
+                // crest: the "triangles off the peak", one at each strip end.
+                var pivot = new Vector3(worldX, column.Eta, column.CrestZ);
+                var scale = Mathf.Clamp01(column.Curl);
                 var along = (x - first) / (float)Mathf.Max(1, last - first);
                 for (var row = 0; row < rows; row++)
                 {
                     var t = row / (float)ProfileSteps;
-                    var theta = RootAngle - t * MaxSweep * column.Curl;
+                    var theta = RootAngle - t * MaxSweep;
                     var cos = Mathf.Cos(theta);
                     var sin = Mathf.Sin(theta);
-                    vertices.Add(centre + forward * (a * cos) + Vector3.up * (b * sin));
+                    var full = centre + forward * (a * cos) + Vector3.up * (b * sin);
+                    vertices.Add(pivot + (full - pivot) * scale);
                     // Outward ellipse normal: (cos/a, sin/b) up to scale.
                     normals.Add((forward * (cos / a) + Vector3.up * (sin / b)).normalized);
                     uvs.Add(new Vector2(along, t));

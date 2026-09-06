@@ -16,7 +16,9 @@ namespace GnarShredder.WaveLab
                 : 0f;
             // Point breaks peel from the shallow side toward faceSign, so start up-current of the peel.
             var spawnX = -faceSign * grid.Size.x * 0.2f;
-            var spawnZ = grid.Origin.y + grid.Size.y * 0.63f;
+            // 0.55 of the 150 m pool is 82.5 m: about 3 m onto the shelf past the
+            // ledge at this x, where 0.63 of the 120 m pool used to put it.
+            var spawnZ = grid.Origin.y + grid.Size.y * 0.55f;
 
             var root = new GameObject("Surfer");
             root.transform.SetParent(parent, false);

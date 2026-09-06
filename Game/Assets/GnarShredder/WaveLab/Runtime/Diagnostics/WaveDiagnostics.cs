@@ -65,7 +65,7 @@ namespace GnarShredder.WaveLab
             GUI.Label(new Rect(rect.x + 12f, rect.y + 34f, rect.width - 24f, 20f),
                 $"Tick {metrics.PublicTick}  ·  substeps {metrics.SubstepCount}");
             GUI.Label(new Rect(rect.x + 12f, rect.y + 56f, rect.width - 24f, 20f),
-                $"Frame {metrics.FrameTimeMilliseconds:0.0} ms  ·  error {metrics.VolumeError:0.000}");
+                $"Solver {metrics.SmoothedFrameTimeMilliseconds:0.0} ms  ·  {metrics.TicksThisFrame} tick/frame  ·  frame {metrics.SmoothedDisplayMilliseconds:0.0} ms");
             GUI.Label(new Rect(rect.x + 12f, rect.y + 78f, rect.width - 24f, 20f),
                 $"Solver fault: {fault}");
             GUI.Label(new Rect(rect.x + 12f, rect.y + 100f, rect.width - 24f, 20f),

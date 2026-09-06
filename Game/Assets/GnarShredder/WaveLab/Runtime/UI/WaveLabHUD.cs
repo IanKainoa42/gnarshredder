@@ -57,7 +57,7 @@ namespace GnarShredder.WaveLab
             }
 
             var width = Mathf.Min(340f, Screen.width - 24f);
-            var height = Application.isMobilePlatform ? 386f : 266f;
+            var height = WaveLabPlatform.HasKeyboard ? 266f : 386f;
             // Opens opposite the main panel so it never covers the sliders.
             return Portrait
                 ? new Rect(12f, Mathf.Min(MainPanel().yMax + 12f, Screen.height - height - 12f), width, height)
@@ -189,7 +189,7 @@ namespace GnarShredder.WaveLab
             }
             if (GUI.Button(
                     new Rect(x + half + 8f, y, half, 48f),
-                    Localization.Get(Localization.Key.ButtonExperiments),
+                    Localization.Get(WaveLabPlatform.HasKeyboard ? Localization.Key.ButtonControls : Localization.Key.ButtonExperiments),
                     _buttonStyle))
             {
                 _experimentsOpen = !_experimentsOpen;
@@ -215,7 +215,7 @@ namespace GnarShredder.WaveLab
                     ? Localization.Key.SurfModeManual
                     : Localization.Key.SurfModeAuto;
                 var boardSpeed = controller.Surfer == null ? 0f : controller.Surfer.Speed;
-                var hintKey = Application.isMobilePlatform ? Localization.Key.SurfHintTouch : Localization.Key.SurfHint;
+                var hintKey = WaveLabPlatform.HasKeyboard ? Localization.Key.SurfHint : Localization.Key.SurfHintTouch;
                 // On mobile the bottom of the screen is the control band, so
                 // the hint sits above it rather than underneath the controls.
                 // The band depends on where the player dragged them, so it is
@@ -232,7 +232,7 @@ namespace GnarShredder.WaveLab
                 DrawStandCue(controller, hintY);
             }
 
-            DrawExperiments();
+            DrawExperiments(controller);
             DrawSurferMarker(controller);
         }
 
@@ -305,7 +305,7 @@ namespace GnarShredder.WaveLab
         // screen each and have nothing to place or resize. What is left is the
         // one thing a control scheme this unusual actually needs, which is an
         // explanation of itself.
-        private void DrawExperiments()
+        private void DrawExperiments(WaveLabController controller)
         {
             if (!_experimentsOpen)
             {
@@ -321,10 +321,18 @@ namespace GnarShredder.WaveLab
             GUI.Label(new Rect(x, y, inner, 24f), Localization.Get(Localization.Key.ExperimentsTitle), _labelStyle);
             y += 30f;
 
-            var body = Application.isMobilePlatform
-                ? Localization.Key.ExperimentsTouch
-                : Localization.Key.ExperimentsDesktop;
-            GUI.Label(new Rect(x, y, inner, panel.yMax - 116f - y), Localization.Get(body), _labelStyle);
+            var body = WaveLabPlatform.HasKeyboard
+                ? Localization.Key.ExperimentsDesktop
+                : Localization.Key.ExperimentsTouch;
+            GUI.Label(new Rect(x, y, inner, panel.yMax - 172f - y), Localization.Get(body), _labelStyle);
+
+            if (GUI.Button(
+                    new Rect(x, panel.yMax - 172f, inner, 48f),
+                    Localization.Get(controller.NeonGrid ? Localization.Key.ButtonNeonOn : Localization.Key.ButtonNeonOff),
+                    _buttonStyle))
+            {
+                controller.SetNeonGrid(!controller.NeonGrid);
+            }
 
             if (GUI.Button(
                     new Rect(x, panel.yMax - 116f, inner, 48f),

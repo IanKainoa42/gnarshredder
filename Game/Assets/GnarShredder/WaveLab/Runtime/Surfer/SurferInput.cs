@@ -52,6 +52,7 @@ namespace GnarShredder.WaveLab
 
         private float _steer;
         private float _paddle;
+        private Vector2 _weightShift;
         private bool _sprintOverride;
         private bool _sit;
         private bool _stand;
@@ -108,6 +109,7 @@ namespace GnarShredder.WaveLab
             {
                 _steer = 0f;
                 _paddle = 0f;
+                _weightShift = Vector2.zero;
                 _sprintOverride = false;
                 _sit = false;
                 _stand = false;
@@ -122,6 +124,7 @@ namespace GnarShredder.WaveLab
                 // that was live at the handover survives it.
                 if (_board != null)
                 {
+                    _board.SetWeightShift(Vector2.zero);
                     _board.SetSitting(false);
                     _board.SetSprint(false);
                     _board.SetStanding(false);
@@ -172,6 +175,33 @@ namespace GnarShredder.WaveLab
             var paddle = paddleKey ? 1f : 0f;
             var oarSit = false;
             var touched = false;
+            var oarWeight = Vector2.zero;
+
+            // Longitudinal weight shift on keyboard:
+            // W / Up leans forward into the glide.
+            // S / Down at speed leans back onto the tail for braking/tail-pivoting;
+            // when stopped or slow (< 1.2 m/s), S / Down sits down.
+            var boardSpeed = _board != null ? _board.Speed : 0f;
+            var keyboardSit = false;
+            var longitudinal = 0f;
+            if (paddleKey)
+            {
+                longitudinal = 1f;
+            }
+            else if (sitKey)
+            {
+                if (boardSpeed > 1.2f)
+                {
+                    longitudinal = -1f;
+                }
+                else
+                {
+                    keyboardSit = true;
+                    longitudinal = -0.3f;
+                }
+            }
+
+            var weightShift = new Vector2(steer, longitudinal);
 
             if (Application.isMobilePlatform)
             {
@@ -181,7 +211,7 @@ namespace GnarShredder.WaveLab
                 var now = Time.unscaledTime;
                 ReadTouch(now);
                 var oars = _oars.Step(
-                    now, Time.unscaledDeltaTime, _board != null ? _board.Speed : 0f);
+                    now, Time.unscaledDeltaTime, boardSpeed);
 
                 steer = Mathf.Clamp(steer + oars.Steer, -1f, 1f);
                 paddle = Mathf.Max(paddle, oars.Paddle);
@@ -189,12 +219,21 @@ namespace GnarShredder.WaveLab
                 oarSit = oars.Sit;
                 standKey |= oars.Stand;
                 touched = oars.Engaged;
+                oarWeight = oars.WeightShift;
+            }
+
+            if (touched)
+            {
+                weightShift = new Vector2(
+                    Mathf.Clamp(weightShift.x + oarWeight.x, -1f, 1f),
+                    Mathf.Clamp(weightShift.y + oarWeight.y, -1f, 1f));
             }
 
             _steer = steer;
             _paddle = paddle;
+            _weightShift = weightShift;
             _sprintOverride = sprint;
-            _sit = sitKey || oarSit;
+            _sit = keyboardSit || oarSit;
             _stand = standKey;
 
             if (Mode == SurferControlMode.Auto &&
@@ -215,6 +254,7 @@ namespace GnarShredder.WaveLab
 
             _board.SetSteer(_steer);
             _board.SetPaddle(assist.Paddle);
+            _board.SetWeightShift(_weightShift);
             // Sprint stays a modifier on a stroke rather than a throttle of its
             // own, on the cadence exactly as on Shift — asserted alone it would
             // self-propel the board across flat water and pop the rider up.

@@ -166,6 +166,17 @@ namespace GnarShredder.WaveLab
                 out var thighEuler,
                 out var shinEuler);
 
+            if (_board != null)
+            {
+                var shift = _board.WeightShift;
+                // Longitudinal weight shift: lean forward into glide or back onto tail
+                pelvisPosition.z += shift.y * 0.16f;
+                pelvisPosition.y += shift.y > 0f ? -shift.y * 0.04f : 0f;
+                // Lateral weight shift: bank hips and lean torso into the carve
+                pelvisPosition.x += shift.x * 0.10f;
+                pelvisEuler.z += -shift.x * 14f;
+            }
+
             _pelvis.localPosition = Vector3.Lerp(_pelvis.localPosition, pelvisPosition, blend);
             BlendJoint(_pelvis, pelvisEuler, blend);
             BlendJoint(_armLeft, armLeftEuler, blend);
