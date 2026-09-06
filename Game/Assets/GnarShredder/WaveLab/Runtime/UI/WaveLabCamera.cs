@@ -619,8 +619,7 @@ namespace GnarShredder.WaveLab
                 rider - front * RideAimBehind + Vector3.up * RideAimHeight);
         }
 
-        public static bool IsStanding(RiderPose pose) =>
-            pose == RiderPose.PopUp || pose == RiderPose.Riding || pose == RiderPose.Carving;
+        public static bool IsStanding(RiderPose pose) => StickRider.StandsOnTheBoard(pose);
 
         /// <summary>Which shot the follow camera is holding: 0 overhead, 1
         /// looking back at the wave, in between mid-swing.</summary>
@@ -639,7 +638,10 @@ namespace GnarShredder.WaveLab
         /// round to watch them ride with the wave behind them.</summary>
         private void ApplyPoseSwingView(float responsiveness)
         {
-            var standing = _rider != null && IsStanding(_rider.Pose);
+            // Wiped is checked separately and not folded into the pose: the
+            // rider keeps whatever pose they fell in while they tumble, so
+            // asking the pose alone would hold the riding shot on a rag doll.
+            var standing = _rider != null && !_rider.Wiped && IsStanding(_rider.Pose);
             if (Instant)
             {
                 _rideHold = standing ? RideHoldSeconds : 0f;

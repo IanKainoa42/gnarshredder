@@ -64,6 +64,7 @@ namespace GnarShredder.WaveLab
             riderRoot.transform.localPosition = new Vector3(0f, RiderRootHeight, 0f);
             var rider = riderRoot.AddComponent<StickRider>();
             rider.Bind(body);
+            rider.BindWater(query);
 
             var brain = root.AddComponent<AutoSurfer>();
             brain.Bind(body, query, faceSign);

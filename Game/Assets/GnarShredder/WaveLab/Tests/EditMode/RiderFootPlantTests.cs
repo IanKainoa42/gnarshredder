@@ -61,7 +61,7 @@ namespace GnarShredder.WaveLab.Tests
         [Test]
         public void SittingIsLeftToDangle()
         {
-            Assert.That(StickRider.StandsOnItsFeet(RiderPose.Sitting), Is.False,
+            Assert.That(StickRider.PlantsItsFeet(RiderPose.Sitting), Is.False,
                 "the straddle hangs a leg over each rail on purpose");
             StickRider.GetPoseTargets(RiderPose.Sitting, out var position, out var pelvis, out _, out _, out var thigh, out var shin);
             Assert.That(

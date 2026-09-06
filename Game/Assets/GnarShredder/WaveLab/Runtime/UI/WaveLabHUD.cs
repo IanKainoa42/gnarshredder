@@ -230,6 +230,7 @@ namespace GnarShredder.WaveLab
                     _labelStyle);
 
                 DrawStandCue(controller, hintY);
+                DrawBalance(controller, hintY);
             }
 
             DrawExperiments(controller);
@@ -277,6 +278,30 @@ namespace GnarShredder.WaveLab
                 new Rect(centreX - 220f * scale, centreY - half - 28f * scale, 440f * scale, 26f * scale),
                 $"SURFER {viewport.z:0.0} m · {shader}",
                 _labelStyle);
+            GUI.color = previous;
+        }
+
+        // Composure is the only thing between a bad line and swimming, and an
+        // invisible meter reads as the game deciding at random. The bar appears
+        // the moment it starts to drain and disappears once it is full again,
+        // so a clean ride costs no screen.
+        private void DrawBalance(WaveLabController controller, float hintY)
+        {
+            var rider = controller.Rider;
+            if (rider == null || rider.Balance >= 1f && !rider.Wiped)
+            {
+                return;
+            }
+
+            var scale = Screen.dpi > 1f ? Screen.dpi / 160f : 1f;
+            var height = Mathf.Max(6f, 6f * scale);
+            var bar = new Rect(12f, hintY - 26f - height, Mathf.Min(220f * scale, Screen.width - 24f), height);
+            var previous = GUI.color;
+            GUI.color = new Color(0f, 0f, 0f, 0.45f);
+            GUI.DrawTexture(bar, Texture2D.whiteTexture);
+            GUI.color = Color.Lerp(
+                new Color(1f, 0.18f, 0.12f, 0.95f), new Color(0.2f, 1f, 0.62f, 0.9f), rider.Balance);
+            GUI.DrawTexture(new Rect(bar.x, bar.y, bar.width * rider.Balance, bar.height), Texture2D.whiteTexture);
             GUI.color = previous;
         }
 

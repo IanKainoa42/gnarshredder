@@ -32,9 +32,31 @@ namespace GnarShredder.WaveLab
 
         public const float ShinLength = 0.4f;
 
+        /// <summary>How hard the water slows a tumbling body, per second.</summary>
+        private const float TumbleDrag = 1.8f;
+
+        /// <summary>Gravity on a body that is mostly in the water rather than
+        /// falling through air.</summary>
+        private const float TumbleGravity = 0.5f;
+
+        /// <summary>How deep the wash holds the rider's root below the surface.</summary>
+        private const float WashDepth = 0.35f;
+
         private SurfboardBody _board;
+        private WaterQueryService _water;
         private Material _material;
         private float _rideTimer;
+
+        // Where on the board the rider belongs. Captured once, restored exactly
+        // on remount — lerping back toward zero would quietly undo the foot
+        // plant the pose solve depends on.
+        private Transform _mount;
+        private Vector3 _mountPosition;
+        private Quaternion _mountRotation;
+
+        private float _wipeoutTimer;
+        private Vector3 _tumbleVelocity;
+        private Vector3 _tumbleSpin;
 
         private Transform _pelvis;
         private Transform _chest;
@@ -46,6 +68,20 @@ namespace GnarShredder.WaveLab
         private Transform _shinRight;
 
         public RiderPose Pose { get; private set; }
+
+        /// <summary>Composure left, 1 down to 0. At zero the rider comes off.
+        /// Read by the HUD so a near miss is visible rather than mysterious.</summary>
+        public float Balance { get; private set; } = 1f;
+
+        /// <summary>What the board is asking of the rider right now, in units of
+        /// what they can hold indefinitely. Above 1 the meter is draining.</summary>
+        public float Stress { get; private set; }
+
+        /// <summary>The rider is off the board and in the wash. Consumers must
+        /// read this rather than inferring it from <see cref="Pose"/> — a pose
+        /// frozen mid-tumble still reports as standing, and the camera would
+        /// hold the riding shot on somebody being rag-dolled.</summary>
+        public bool Wiped => _wipeoutTimer > 0f;
 
         /// <summary>Whether a pop-up would actually be accepted right now: the
         /// board is running with a wave and carrying enough speed for
@@ -60,13 +96,29 @@ namespace GnarShredder.WaveLab
             _board = board;
         }
 
+        /// <summary>The wash needs a surface to hold the body at, and the rider
+        /// leaves the board's hierarchy while it has them.</summary>
+        public void BindWater(WaterQueryService water)
+        {
+            _water = water;
+        }
+
         public void Awake()
         {
+            _mount = transform.parent;
+            _mountPosition = transform.localPosition;
+            _mountRotation = transform.localRotation;
             BuildFigure();
         }
 
         public void Update()
         {
+            if (_wipeoutTimer > 0f)
+            {
+                Tumble(Time.deltaTime);
+                return;
+            }
+
             if (_board != null)
             {
                 var velocity = _board.Body != null ? _board.Body.linearVelocity : Vector3.zero;
@@ -94,9 +146,7 @@ namespace GnarShredder.WaveLab
                 // and is what lets the solver switch to its ride-it-out
                 // threshold — merging them would let the button cheat past the
                 // wave check.
-                var alreadyStanding = Pose == RiderPose.PopUp ||
-                                      Pose == RiderPose.Riding ||
-                                      Pose == RiderPose.Carving;
+                var alreadyStanding = StandsOnTheBoard(Pose);
                 Pose = RiderPoseSolver.Select(
                     _board.Speed,
                     _board.Steer,
@@ -105,9 +155,101 @@ namespace GnarShredder.WaveLab
                     _board.PaddleEffort > 0.05f,
                     _board.Standing,
                     alreadyStanding);
+
+                Stress = StandsOnTheBoard(Pose)
+                    ? WipeoutSolver.Stress(
+                        _board.transform.up,
+                        _board.CenterSample.IsValid ? _board.CenterSample.SurfaceNormal : Vector3.up,
+                        _board.SubmergedFraction,
+                        _board.CenterSample.IsValid ? _board.CenterSample.RollerEnergy : 0f,
+                        _board.Steer,
+                        _board.Speed)
+                    : 0f;
+                Balance = WipeoutSolver.Step(Balance, Stress, Time.deltaTime);
+                if (Balance <= 0f && StandsOnTheBoard(Pose))
+                {
+                    BeginWipeout();
+                    return;
+                }
             }
 
             ApplyPose(Pose, 1f - Mathf.Exp(-BlendRate * Time.deltaTime));
+        }
+
+        /// <summary>Poses that have the rider's weight on their feet — the only
+        /// ones there is anything to fall off.</summary>
+        public static bool StandsOnTheBoard(RiderPose pose)
+        {
+            return pose == RiderPose.PopUp || pose == RiderPose.Riding || pose == RiderPose.Carving;
+        }
+
+        private void BeginWipeout()
+        {
+            _wipeoutTimer = WipeoutSolver.RecoverySeconds;
+
+            // The deck's normal is where the rider's weight is not: a board
+            // rolled onto its right rail throws them off to the left.
+            var lean = Vector3.ProjectOnPlane(_board.transform.up, Vector3.up);
+            var away = lean.sqrMagnitude > 1e-3f ? -lean.normalized : _board.transform.forward;
+            var velocity = _board.Body != null ? _board.Body.linearVelocity : Vector3.zero;
+            _tumbleVelocity = velocity + away * 1.6f + Vector3.up * 1.2f;
+            _tumbleSpin = Vector3.Cross(Vector3.up, away).normalized * 320f;
+
+            // The board is deliberately not touched: standing is the input
+            // layer's flag and writing it here would be overwritten next frame
+            // anyway. What actually costs the rider their feet is the ride
+            // timer, which Remount clears — they have to make the wave carry
+            // them again before they can stand.
+            transform.SetParent(_mount != null ? _mount.parent : null, worldPositionStays: true);
+        }
+
+        private void Tumble(float deltaTime)
+        {
+            if (_board == null || _mount == null)
+            {
+                // The board was despawned while the rider was detached from it,
+                // so nothing is going to collect this object but us.
+                Destroy(gameObject);
+                return;
+            }
+
+            _wipeoutTimer -= deltaTime;
+            _tumbleVelocity += Physics.gravity * (deltaTime * TumbleGravity);
+            _tumbleVelocity -= _tumbleVelocity * Mathf.Min(1f, TumbleDrag * deltaTime);
+
+            var position = transform.position + _tumbleVelocity * deltaTime;
+            if (_water != null &&
+                _water.TrySample(new Vector2(position.x, position.z), out var sample) && sample.IsValid)
+            {
+                var floor = sample.SurfaceHeight - WashDepth;
+                if (position.y < floor)
+                {
+                    position.y = floor;
+                    _tumbleVelocity.y = Mathf.Max(_tumbleVelocity.y, 0f);
+                }
+            }
+
+            transform.position = position;
+            transform.rotation = Quaternion.Euler(_tumbleSpin * deltaTime) * transform.rotation;
+            ApplyPose(RiderPose.Prone, 1f - Mathf.Exp(-BlendRate * 0.5f * deltaTime));
+
+            if (_wipeoutTimer <= 0f)
+            {
+                Remount();
+            }
+        }
+
+        private void Remount()
+        {
+            _wipeoutTimer = 0f;
+            Balance = 1f;
+            Stress = 0f;
+            Pose = RiderPose.Prone;
+            _rideTimer = 0f;
+            transform.SetParent(_mount, worldPositionStays: false);
+            transform.localPosition = _mountPosition;
+            transform.localRotation = _mountRotation;
+            ApplyPose(RiderPose.Prone, 1f);
         }
 
         public void OnDestroy()
@@ -225,7 +367,7 @@ namespace GnarShredder.WaveLab
         public static float GroundedPelvisHeight(
             RiderPose pose, float authoredHeight, float pelvisPitch, float thighPitch, float shinPitch)
         {
-            return StandsOnItsFeet(pose)
+            return PlantsItsFeet(pose)
                 ? Mathf.Max(authoredHeight, SurferRig.DeckTopAboveRider + FootDrop(pelvisPitch, thighPitch, shinPitch))
                 : authoredHeight;
         }
@@ -234,7 +376,7 @@ namespace GnarShredder.WaveLab
         /// exception on purpose: the legs straddle the rails and hang in the
         /// water, and its thigh yaw/roll break the pitch-only collapse
         /// <see cref="FootDrop"/> relies on.</summary>
-        public static bool StandsOnItsFeet(RiderPose pose) => pose != RiderPose.Sitting;
+        public static bool PlantsItsFeet(RiderPose pose) => pose != RiderPose.Sitting;
 
         private static void BlendJoint(Transform joint, Vector3 targetEuler, float blend)
         {
