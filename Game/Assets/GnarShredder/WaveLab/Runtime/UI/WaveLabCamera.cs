@@ -30,6 +30,18 @@ namespace GnarShredder.WaveLab
         private System.Func<Vector2, float> _surfaceSampler;
         private StickRider _rider;
 
+        /// <summary>Time left on the ride shot after the rider stops standing.
+        /// A ride that dips under the drop speed for a few frames must not
+        /// fling the shot back over their head and return.</summary>
+        private float _rideHold;
+
+        /// <summary>Time-filtered approach lift and rider height. Both of
+        /// their raw sources arrive in steps, and a step in either is a yank
+        /// in the shot.</summary>
+        private float _lift;
+        private float _riderHeight;
+        private bool _hasRiderHeight;
+
         /// <summary>0 is the paddling shot, 1 the riding shot; eased between
         /// them over <see cref="SwingSeconds"/> whenever the pose changes.</summary>
         private float _standBlend;
@@ -155,6 +167,9 @@ namespace GnarShredder.WaveLab
             followTarget = target;
             _rider = target == null ? null : target.GetComponentInChildren<StickRider>();
             _standBlend = 0f;
+            _rideHold = 0f;
+            _lift = 0f;
+            _hasRiderHeight = false;
 
             // Snap, don't glide. The smoothing keeps a moving rider from
             // jittering, but on the frame a surfer first appears the camera is
@@ -173,6 +188,80 @@ namespace GnarShredder.WaveLab
             Application.isPlaying && !_snapFollow
                 ? 1f - Mathf.Exp(-responsiveness * Time.deltaTime)
                 : 1f;
+
+        /// <summary>True when the shot has to land this frame rather than ease
+        /// into place: outside play mode, and on the frame a target changes.
+        /// Every filter below collapses on it, so the geometry EditMode tests
+        /// assert is the exact desired pose, not a converged one.</summary>
+        private bool Instant => !Application.isPlaying || _snapFollow;
+
+        /// <summary>Climbing over a face that stands between the eye and the
+        /// rider has to land now — that is the "surfer disappears" fix — but
+        /// settling back down afterwards is the move the shot used to slam
+        /// through, and slamming is the jank. So a rise is filtered hard and a
+        /// fall is filtered gently, and the two are independent of the
+        /// horizontal, which just tracks.</summary>
+        private const float RiseResponsiveness = 12f;
+        private const float FallResponsiveness = 2.2f;
+
+        /// <summary>Eases the eye toward a pose that already clears the water.
+        /// Clearance is folded into the desired pose before this, never bolted
+        /// onto the result: a correction applied after the filter is a
+        /// correction nothing damps, and the next frame then filters from the
+        /// corrected position, which is what made the shot pump.</summary>
+        private Vector3 Glide(Vector3 desired, float responsiveness)
+        {
+            if (Instant)
+            {
+                return desired;
+            }
+
+            var current = transform.position;
+            var flat = FollowBlend(responsiveness);
+            var vertical = FollowBlend(desired.y > current.y ? RiseResponsiveness : FallResponsiveness);
+            return new Vector3(
+                Mathf.Lerp(current.x, desired.x, flat),
+                Mathf.Lerp(current.y, desired.y, vertical),
+                Mathf.Lerp(current.z, desired.z, flat));
+        }
+
+        private Quaternion Turn(Vector3 lookDirection, float responsiveness)
+        {
+            if (lookDirection.sqrMagnitude < 1e-6f)
+            {
+                return transform.rotation;
+            }
+
+            var target = Quaternion.LookRotation(lookDirection, Vector3.up);
+            return Instant ? target : Quaternion.Slerp(transform.rotation, target, FollowBlend(responsiveness));
+        }
+
+        /// <summary>How fast the framing height follows the deck.</summary>
+        private const float RiderHeightResponsiveness = 6f;
+
+        /// <summary>The board floats on a wave field that only refreshes when a
+        /// GPU readback lands, so its height arrives in steps. Framing off the
+        /// raw value puts every one of those steps in the shot; the eye and the
+        /// aim both ride this filtered height instead. Only the height is
+        /// filtered — lagging the rider horizontally would drag the shot behind
+        /// the ride.</summary>
+        private Vector3 SteadyRider()
+        {
+            var raw = followTarget.position;
+            if (Instant || !_hasRiderHeight)
+            {
+                _riderHeight = raw.y;
+                _hasRiderHeight = true;
+            }
+            else
+            {
+                _riderHeight = Mathf.Lerp(_riderHeight, raw.y, FollowBlend(RiderHeightResponsiveness));
+            }
+
+            return new Vector3(raw.x, _riderHeight, raw.z);
+        }
+
+        private static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
 
         private void ApplyView()
         {
@@ -326,9 +415,13 @@ namespace GnarShredder.WaveLab
         /// camera into orbit.</summary>
         private const float MaximumClimb = 8f;
 
-        /// <summary>How far the eye tucks toward the rider when a face is too
-        /// close to climb over. Zero is the shot the view asked for.</summary>
-        private static readonly float[] TuckSteps = { 0f, 0.25f, 0.45f, 0.6f };
+        /// <summary>How far the eye may tuck toward the rider when a face is
+        /// too close to climb over, and how much excess climb reaches that
+        /// limit. This used to be a ladder of fixed steps: crossing one moved
+        /// the eye a quarter of the way to the rider in a single frame, which
+        /// the shot has to travel through rather than jump.</summary>
+        private const float MaximumTuck = 0.6f;
+        private const float TuckSpan = 6f;
 
         /// <summary>Parks the camera behind the rider and looks past them down
         /// the line. <paramref name="headingLocked"/> picks which "behind" this
@@ -373,16 +466,48 @@ namespace GnarShredder.WaveLab
                 return 0f;
             }
 
+            // Off the grid the sampler answers negative infinity. Differencing
+            // two of those is NaN, and Mathf.Min(NaN, cap) returns the *cap* —
+            // the shot read "there is no water here" as an eight-metre wave and
+            // leapt twelve metres. Non-finite samples carry no crest; skip them.
             var riderSurface = sampler(new Vector2(rider.x, rider.z));
+            if (!IsFinite(riderSurface))
+            {
+                return 0f;
+            }
+
             var lift = 0f;
             for (var distance = ApproachSpacing; distance < ApproachRange; distance += ApproachSpacing)
             {
-                var crest = sampler(new Vector2(rider.x, rider.z - distance)) - riderSurface;
+                var surface = sampler(new Vector2(rider.x, rider.z - distance));
+                if (!IsFinite(surface))
+                {
+                    continue;
+                }
+
                 var closeness = 1f - distance / ApproachRange;
-                lift = Mathf.Max(lift, crest * closeness);
+                lift = Mathf.Max(lift, (surface - riderSurface) * closeness);
             }
 
             return Mathf.Min(lift, MaximumClimb);
+        }
+
+        /// <summary>How fast the shot answers a wave arriving behind the
+        /// rider, and how slowly it comes back down once it has passed. The
+        /// raw lift is the tallest of twelve probes two and a half metres
+        /// apart, so its peak hops from one probe to the next as the crest
+        /// travels — a step the filter turns back into a rise.</summary>
+        private const float LiftRiseResponsiveness = 8f;
+        private const float LiftFallResponsiveness = 3f;
+
+        private float SmoothedLift(Vector3 rider)
+        {
+            var target = ApproachingWaveLift(_surfaceSampler, rider);
+            _lift = Instant ? target : Mathf.Lerp(
+                _lift,
+                target,
+                FollowBlend(target > _lift ? LiftRiseResponsiveness : LiftFallResponsiveness));
+            return _lift;
         }
 
         /// <summary>
@@ -400,20 +525,11 @@ namespace GnarShredder.WaveLab
             }
 
             var chest = rider + Vector3.up * ChestHeight;
-            for (var attempt = 0; attempt < TuckSteps.Length; attempt++)
-            {
-                var candidate = Vector3.Lerp(eye, chest, TuckSteps[attempt]);
-                var required = ClearanceHeight(candidate, chest);
-                if (required <= candidate.y + MaximumClimb)
-                {
-                    candidate.y = Mathf.Max(candidate.y, required);
-                    return candidate;
-                }
-            }
-
-            var last = Vector3.Lerp(eye, chest, TuckSteps[TuckSteps.Length - 1]);
-            last.y += MaximumClimb;
-            return last;
+            var excess = ClearanceHeight(eye, chest) - (eye.y + MaximumClimb);
+            var candidate = Vector3.Lerp(eye, chest, Mathf.Clamp01(excess / TuckSpan) * MaximumTuck);
+            var required = ClearanceHeight(candidate, chest);
+            candidate.y = Mathf.Max(candidate.y, Mathf.Min(required, candidate.y + MaximumClimb));
+            return candidate;
         }
 
         /// <summary>
@@ -423,7 +539,8 @@ namespace GnarShredder.WaveLab
         /// </summary>
         private float ClearanceHeight(Vector3 eye, Vector3 chest)
         {
-            var required = _surfaceSampler(new Vector2(eye.x, eye.z)) + WaterClearance;
+            var here = _surfaceSampler(new Vector2(eye.x, eye.z));
+            var required = IsFinite(here) ? here + WaterClearance : float.NegativeInfinity;
             for (var step = 1; step <= ClearanceSamples; step++)
             {
                 // Stop short of the rider: the sight line pivots there, so a
@@ -431,6 +548,11 @@ namespace GnarShredder.WaveLab
                 var t = step / (ClearanceSamples + 1f);
                 var point = Vector3.Lerp(eye, chest, t);
                 var surface = _surfaceSampler(new Vector2(point.x, point.z));
+                if (!IsFinite(surface))
+                {
+                    continue;
+                }
+
                 var deficit = surface + WaterClearance - point.y;
                 if (deficit > 0f)
                 {
@@ -450,15 +572,47 @@ namespace GnarShredder.WaveLab
         private const float OverheadAimAhead = 2f;
 
         /// <summary>Riding shot: this far ahead of the rider, shoreward and
-        /// down the line, looking back at them with the wave behind. The wave
-        /// is behind the surfer from here, so it cannot hide them.</summary>
-        private const float RideAhead = 7f;
-        private const float RideHeight = 2.4f;
+        /// down the line, looking back at them with the wave behind. This is
+        /// the shot from the front of the wave — out on the flat water the
+        /// rider is driving toward, looking back up the face. Far enough out
+        /// and high enough that the face reads as a face and not as the water
+        /// immediately under the board.</summary>
+        private const float RideAhead = 9f;
+        private const float RideHeight = 3.2f;
         private const float RideAimHeight = 0.9f;
         private const float RideAimBehind = 2f;
 
-        /// <summary>How long the swing from one shot to the other takes.</summary>
-        private const float SwingSeconds = 1.2f;
+        /// <summary>How long the swing from one shot to the other takes.
+        /// Asymmetric on purpose: standing up is the moment the shot has to be
+        /// in front of you, so it goes there briskly, and it leaves slowly.
+        /// </summary>
+        private const float SwingUpSeconds = 0.7f;
+        private const float SwingDownSeconds = 2.2f;
+
+        /// <summary>How long the ride shot is held after the rider stops
+        /// standing. The pose is re-derived from board speed every frame, and a
+        /// ride that bogs under the drop speed for a moment used to swing the
+        /// camera on a ten-metre arc back over the rider's head and then all
+        /// the way out again — the yank, and the reason a ride was spent
+        /// watching from behind the wave.</summary>
+        private const float RideHoldSeconds = 1.5f;
+
+        /// <summary>The riding shot: where the eye sits and what it aims at
+        /// for a rider at this position, on this heading, with a set of this
+        /// size behind them. Shoreward first and along the board second, so a
+        /// rider trimming down the line still gets the camera out on the flat
+        /// water in front of the wave rather than inside the pocket — the
+        /// whole point of the shot is that the face, and the rider on it, are
+        /// what you are looking at.</summary>
+        public static (Vector3 Eye, Vector3 Aim) RideShot(Vector3 rider, Vector3 heading, float lift)
+        {
+            var front = Vector3.forward + heading * 0.6f;
+            front.y = 0f;
+            front = front.sqrMagnitude > 1e-4f ? front.normalized : Vector3.forward;
+            return (
+                rider + front * RideAhead + Vector3.up * (RideHeight + lift * 0.5f),
+                rider - front * RideAimBehind + Vector3.up * RideAimHeight);
+        }
 
         public static bool IsStanding(RiderPose pose) =>
             pose == RiderPose.PopUp || pose == RiderPose.Riding || pose == RiderPose.Carving;
@@ -481,37 +635,40 @@ namespace GnarShredder.WaveLab
         private void ApplyPoseSwingView(float responsiveness)
         {
             var standing = _rider != null && IsStanding(_rider.Pose);
-            var step = Application.isPlaying && !_snapFollow ? Time.deltaTime / SwingSeconds : 1f;
-            _standBlend = Mathf.MoveTowards(_standBlend, standing ? 1f : 0f, step);
+            if (Instant)
+            {
+                _rideHold = standing ? RideHoldSeconds : 0f;
+                _standBlend = standing ? 1f : 0f;
+            }
+            else
+            {
+                _rideHold = standing ? RideHoldSeconds : Mathf.Max(0f, _rideHold - Time.deltaTime);
+                var riding = standing || _rideHold > 0f;
+                _standBlend = Mathf.MoveTowards(
+                    _standBlend,
+                    riding ? 1f : 0f,
+                    Time.deltaTime / (riding ? SwingUpSeconds : SwingDownSeconds));
+            }
+
             var swing = Mathf.SmoothStep(0f, 1f, _standBlend);
 
             var heading = FlatHeading();
-            var rider = followTarget.position;
-            var lift = ApproachingWaveLift(_surfaceSampler, rider);
+            var rider = SteadyRider();
+            var lift = SmoothedLift(rider);
 
             // The set still lifts the high shot in full: that rise is how a
             // paddler is told a wave is coming before it reaches them.
             var overhead = rider - heading * OverheadBack + Vector3.up * (OverheadHeight + lift * RiseGain);
             var overheadAim = rider + heading * OverheadAimAhead + Vector3.up * ChestHeight;
 
-            // Ahead is shoreward first and along the board second: a rider
-            // trimming along the wave still gets the camera on the flat side.
-            var front = Vector3.forward + heading * 0.6f;
-            front.y = 0f;
-            front = front.sqrMagnitude > 1e-4f ? front.normalized : Vector3.forward;
-            var ride = rider + front * RideAhead + Vector3.up * (RideHeight + lift * 0.5f);
-            var rideAim = rider - front * RideAimBehind + Vector3.up * RideAimHeight;
+            var (ride, rideAim) = RideShot(rider, heading, lift);
 
             // A straight lerp of the two offsets passes over the rider's head
             // at mid-swing, which is the arc the shot wants.
-            var desired = Vector3.Lerp(overhead, ride, swing);
+            var desired = ClearWater(Vector3.Lerp(overhead, ride, swing), rider);
             var aim = Vector3.Lerp(overheadAim, rideAim, swing);
-            var blend = FollowBlend(responsiveness);
-            var position = Vector3.Lerp(transform.position, desired, blend);
-            position = ClearWater(position, rider);
-            var targetRotation = Quaternion.LookRotation(aim - position, Vector3.up);
-            var rotation = Quaternion.Slerp(transform.rotation, targetRotation, blend);
-            transform.SetPositionAndRotation(position, rotation);
+            var position = Glide(desired, responsiveness);
+            transform.SetPositionAndRotation(position, Turn(aim - position, responsiveness));
         }
 
         private void ApplyRiderView(
@@ -528,16 +685,14 @@ namespace GnarShredder.WaveLab
             // arrives, and pulls the aim back onto the rider as it does, so
             // the eye is already above the crest when it gets here and the
             // surfer stays in frame while it passes under them.
-            var lift = ApproachingWaveLift(_surfaceSampler, followTarget.position);
-            var desired = followTarget.position - heading * distance + Vector3.up * (height + lift * RiseGain);
-            var blend = FollowBlend(responsiveness);
-            var position = Vector3.Lerp(transform.position, desired, blend);
-            position = ClearWater(position, followTarget.position);
+            var rider = SteadyRider();
+            var lift = SmoothedLift(rider);
+            var desired = ClearWater(
+                rider - heading * distance + Vector3.up * (height + lift * RiseGain), rider);
+            var position = Glide(desired, responsiveness);
             var pull = Mathf.Clamp01(lift / FullTiltLift) * TiltAimPull;
-            var lookTarget = followTarget.position + heading * (aimAhead * (1f - pull)) + Vector3.up * aimHeight;
-            var targetRotation = Quaternion.LookRotation(lookTarget - position, Vector3.up);
-            var rotation = Quaternion.Slerp(transform.rotation, targetRotation, blend);
-            transform.SetPositionAndRotation(position, rotation);
+            var lookTarget = rider + heading * (aimAhead * (1f - pull)) + Vector3.up * aimHeight;
+            transform.SetPositionAndRotation(position, Turn(lookTarget - position, responsiveness));
         }
     }
 }

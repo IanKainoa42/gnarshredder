@@ -258,6 +258,137 @@ namespace GnarShredder.WaveLab.Tests
             Assert.That(passed, Is.EqualTo(0f), "a wave that already passed under the rider");
         }
 
+        // Off the grid the surface sampler answers negative infinity. Two of
+        // those differenced is NaN, and Unity's Mathf.Min(NaN, cap) returns the
+        // *cap*, so "there is no water out there" used to read as an
+        // eight-metre wave and throw the shot twelve metres into the air on the
+        // frame the probe line crossed the boundary.
+        [Test]
+        public void ApproachingWaveLiftIgnoresWaterOffTheGrid()
+        {
+            var rider = new Vector3(0f, 0.3f, 10f);
+
+            System.Func<Vector2, float> offTheGridBehind =
+                p => p.y < -5f ? float.NegativeInfinity : 0f;
+            Assert.That(WaveLabCamera.ApproachingWaveLift(offTheGridBehind, rider), Is.EqualTo(0f),
+                "flat water that runs off the grid is still flat water");
+
+            Assert.That(WaveLabCamera.ApproachingWaveLift(_ => float.NegativeInfinity, rider),
+                Is.EqualTo(0f), "a rider off the grid has no wave behind them");
+
+            // A real crest inside the range still counts even when the far end
+            // of the probe line has left the grid.
+            System.Func<Vector2, float> crestThenNothing = p =>
+            {
+                if (p.y < -5f) { return float.NegativeInfinity; }
+                var d = (p.y - (rider.z - 5f)) / 3f;
+                return 2f * Mathf.Exp(-d * d);
+            };
+            var lift = WaveLabCamera.ApproachingWaveLift(crestThenNothing, rider);
+            Assert.That(lift, Is.GreaterThan(1.4f).And.LessThan(2f));
+        }
+
+        // The shot the rider asked for by name: out on the flat water they are
+        // driving toward, looking back up the face at them. Seaward of the
+        // rider is the back of the wave, which is what this replaced.
+        [TestCase(0f, 1f)]
+        [TestCase(1f, 0f)]
+        [TestCase(-1f, 0f)]
+        [TestCase(0.5f, -0.87f)]
+        public void TheRidingShotWatchesFromInFrontOfTheWave(float headingX, float headingZ)
+        {
+            var rider = new Vector3(4f, 0.4f, 18f);
+            var heading = new Vector3(headingX, 0f, headingZ).normalized;
+            var (eye, aim) = WaveLabCamera.RideShot(rider, heading, 0f);
+
+            Assert.That(eye.z, Is.GreaterThan(rider.z + 2f),
+                "the eye must be shoreward of the rider — in front of the wave, not behind it");
+            Assert.That(eye.y, Is.GreaterThan(rider.y + 1f), "and above the deck");
+            Assert.That((aim - eye).z, Is.LessThan(0f),
+                "the shot has to look back seaward, up the face");
+
+            // Waves arrive from -Z, so the wave is behind the rider from here:
+            // the surfer sits between the camera and the face, never behind it.
+            var toRider = (rider - eye).normalized;
+            Assert.That(Vector3.Dot(toRider, Vector3.back), Is.GreaterThan(0.4f));
+        }
+
+        [Test]
+        public void ASetBehindTheRiderRaisesTheRidingShot()
+        {
+            var rider = new Vector3(0f, 0.4f, 18f);
+            var flat = WaveLabCamera.RideShot(rider, Vector3.forward, 0f).Eye;
+            var set = WaveLabCamera.RideShot(rider, Vector3.forward, 3f).Eye;
+
+            Assert.That(set.y, Is.GreaterThan(flat.y + 1f));
+            Assert.That(set.z, Is.EqualTo(flat.z).Within(1e-4f), "only the height answers the set");
+        }
+
+        // The eye used to pick its tuck from a ladder of four fixed fractions,
+        // so a face growing smoothly in front of the camera moved it in
+        // quarter-of-the-way-to-the-rider jumps — the yank. The test for that
+        // is refinement: sweep a wall upward in steps, then in steps a quarter
+        // the size, and a shot that travels moves a quarter as far per step
+        // while a shot that teleports crosses the same cliff either way.
+        [Test]
+        public void TheShotMovesContinuouslyAsAFaceGrows()
+        {
+            var coarse = WorstStepOverAGrowingFace(0.25f);
+            var fine = WorstStepOverAGrowingFace(0.0625f);
+
+            Assert.That(coarse, Is.GreaterThan(0f), "the sweep never moved the camera");
+            Assert.That(fine, Is.LessThan(coarse * 0.5f),
+                $"refining the sweep four times did not shrink the largest move " +
+                $"({coarse:0.00} m -> {fine:0.00} m): the shot is jumping, not travelling");
+        }
+
+        /// <summary>Largest distance the settled shot moves for one step of a
+        /// wall of water growing between the camera and the rider.</summary>
+        private static float WorstStepOverAGrowingFace(float step)
+        {
+            var rider = new GameObject("Rider");
+            rider.transform.SetPositionAndRotation(
+                new Vector3(0f, 0.1f, 20f), Quaternion.LookRotation(Vector3.forward, Vector3.up));
+            var host = new GameObject("Camera");
+            host.AddComponent<Camera>();
+            var rig = host.AddComponent<WaveLabCamera>();
+            rig.Awake();
+            rig.SetFollowTarget(rider.transform);
+
+            try
+            {
+                var previous = Vector3.zero;
+                var worst = 0f;
+                for (var index = 0; index * step <= 12f; index++)
+                {
+                    var height = index * step;
+                    // A smooth face rather than a step wall: a sampler that
+                    // jumps in z would put its own discontinuity in the shot
+                    // and this test would be measuring the fixture.
+                    rig.SetSurfaceSampler(
+                        position => height / (1f + Mathf.Exp((position.y - 19f) * 2.4f)));
+                    rig.SetView(WaveLabCamera.ViewMode.FollowCrest);
+                    var eye = host.transform.position;
+                    Assert.That(
+                        float.IsNaN(eye.x) || float.IsNaN(eye.y) || float.IsNaN(eye.z),
+                        Is.False, $"non-finite pose at a {height} m face");
+                    if (index > 0)
+                    {
+                        worst = Mathf.Max(worst, Vector3.Distance(previous, eye));
+                    }
+
+                    previous = eye;
+                }
+
+                return worst;
+            }
+            finally
+            {
+                Object.DestroyImmediate(host);
+                Object.DestroyImmediate(rider);
+            }
+        }
+
         // Once the set is right behind the rider the eye is above it and the
         // aim has swung back down onto the surfer, so the wave never hides
         // them when they stand: the rider stays framed, not under the pads.
