@@ -506,12 +506,20 @@ namespace GnarShredder.WaveLab
             switch (pose)
             {
                 case RiderPose.PopUp:
-                    pelvisPosition = new Vector3(0f, 0.42f, 0f);
-                    pelvisEuler = new Vector3(22f, -70f, 0f);
-                    armLeftEuler = new Vector3(35f, 0f, 55f);
-                    armRightEuler = new Vector3(35f, 0f, -55f);
-                    thighEuler = new Vector3(-70f, 0f, 0f);
-                    shinEuler = new Vector3(85f, 0f, 0f);
+                    // The compressed crouch, hands down to the rails. The knee
+                    // fold is what makes this read, not the authored height:
+                    // GroundedPelvisHeight lifts every standing pose to keep
+                    // its soles on the deck, so the authored y is slack and the
+                    // summed pitches set where the pelvis actually lands. At a
+                    // 85 degree knee the crouch sat at 0.63 against carving's
+                    // 0.77 — fourteen centimetres, which read as "hard to see".
+                    // Folding to 112 drops it to 0.49, twice the separation.
+                    pelvisPosition = new Vector3(0f, 0.30f, 0f);
+                    pelvisEuler = new Vector3(34f, -70f, 0f);
+                    armLeftEuler = new Vector3(72f, 0f, 28f);
+                    armRightEuler = new Vector3(72f, 0f, -28f);
+                    thighEuler = new Vector3(-95f, 0f, 0f);
+                    shinEuler = new Vector3(112f, 0f, 0f);
                     break;
                 case RiderPose.Riding:
                     pelvisPosition = new Vector3(0f, 0.62f, 0f);

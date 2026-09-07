@@ -85,12 +85,15 @@ namespace GnarShredder.WaveLab
         /// a ceiling: <c>EmitLip</c> throws its sparks at <c>a / fallTime</c>,
         /// so squeezing the semi-axis much below this drops them under the
         /// wave's own celerity and the crest overtakes its spray. The ceiling
-        /// came down from 6 to 4 to 3.35 across two rounds of "still too long"
-        /// — at 3.35 a 2 m face throws a 3.35 m semi-axis at 5.2 m/s against a
-        /// celerity near 3.8, so there is roughly a third of the span left
-        /// before the floor is the binding constraint instead.</summary>
+        /// came down from 6 to 4 to 3.35 to 3.1 across three rounds of "still
+        /// too long" — at 3.1 a 2 m face throws a 3.1 m semi-axis at 4.9 m/s
+        /// against a celerity near 3.8, leaving about a quarter of the span
+        /// before the floor is the binding constraint instead. Below roughly
+        /// 2.4 the spray falls behind the crest, so this is close to as short
+        /// as the tube can be drawn. Mirrored in SplashParticles.compute
+        /// (EmitLip) — change both or the spark sheet tears off the mesh.</summary>
         public const float MinAspect = 1.6f;
-        public const float MaxAspect = 3.35f;
+        public const float MaxAspect = 3.1f;
 
         /// <summary>Crest z jumps beyond this between neighbor columns split the strip.
         /// Kept tight: bridging bigger offsets builds shear walls running down the

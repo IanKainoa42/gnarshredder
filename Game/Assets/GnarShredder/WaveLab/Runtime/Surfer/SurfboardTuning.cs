@@ -48,8 +48,11 @@ namespace GnarShredder.WaveLab
         [Tooltip("Extra lateral grip per m/s of along-board speed (N·s²/m²). The rail bites harder the faster the board moves, so turns carve instead of drifting.")]
         public float CarveGrip;
 
-        [Tooltip("Extra steer torque per m/s of along-board speed (N·m·s/m) — rail pressure grows with speed.")]
+        [Tooltip("Extra steer torque per m/s of along-board speed (N·m·s/m) — rail pressure grows with speed, saturating at CarveSpeedReference.")]
         public float CarveSteer;
+
+        [Tooltip("Speed at which rail pressure is half saturated (m/s). Past a few m/s a board holds a tighter line rather than turning faster.")]
+        public float CarveSpeedReference;
 
         [Tooltip("Max longitudinal displacement of rider center of mass along the board (m). Positive = nose/glide, negative = tail/pivot.")]
         public float MaxLongitudinalShift;
@@ -100,6 +103,7 @@ namespace GnarShredder.WaveLab
             // At 4 m/s these roughly double both grip and steer authority.
             CarveGrip = 40f,
             CarveSteer = 28f,
+            CarveSpeedReference = 2.5f,
             MaxLongitudinalShift = 0.35f,
             MaxLateralShift = 0.15f,
             WeightShiftRate = 12f,
