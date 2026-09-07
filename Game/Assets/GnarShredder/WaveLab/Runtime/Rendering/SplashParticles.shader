@@ -3,7 +3,10 @@ Shader "GnarShredder/WaveLab/SplashParticles"
     SubShader
     {
         Tags { "RenderType" = "Transparent" "Queue" = "Transparent" "RenderPipeline" = "UniversalPipeline" }
-        Blend SrcAlpha OneMinusSrcAlpha
+        // Premultiplied: rgb is light the droplet adds, alpha is light it takes
+        // away. Keeping those on separate channels is what lets a spark be a dark,
+        // occluding lump of water and still glow along its wetted rim.
+        Blend One OneMinusSrcAlpha
         ZWrite Off
         Cull Off
 
@@ -45,41 +48,51 @@ Shader "GnarShredder/WaveLab/SplashParticles"
                 float2 corner = CornerOffsets[vertexID % 6];
                 Splash data = _Particles[particle];
                 float alive = data.life > 0.0 ? 1.0 : 0.0;
+                // Lip and crest sparks pack their own initial lifetime into the seed as
+                // 2.0 + life; everything else carries Emit's plain [0,1) random and lives
+                // 0.5 + 0.9 * rand, so 1.4 is the span their age is measured against.
                 bool isLip = data.seed >= 1.5;
-                float initialLife = isLip ? max(data.seed - 2.0, 0.1) : 1.0;
-                float ageFraction = isLip ? saturate(1.0 - data.life / initialLife) : data.seed;
+                float initialLife = isLip ? max(data.seed - 2.0, 0.1) : 1.4;
+                float ageFraction = saturate(1.0 - data.life / initialLife);
 
                 // Fade over last 0.18s of life
                 float fade = saturate(data.life / 0.18) * alive;
 
-                // Droplet size: thick water chunks and spray that occlude light
-                float size = (isLip ? lerp(0.09, 0.18, ageFraction) : lerp(0.06, 0.12, data.seed)) * alive;
+                // Droplet size, in metres. Small on purpose: bioluminescence in
+                // water is a fine suspension, and a 4 cm spark is at the edge of
+                // what still reads as a droplet rather than a ball. The old band
+                // was twice this, which was invisible while the sparks were dark
+                // and looked like thrown marbles the moment they started to glow.
+                // Size and LipRate/CrestRate in SplashParticleRenderer trade against
+                // each other - shrinking these without raising those thins the spray.
+                float size = (isLip ? lerp(0.035, 0.075, ageFraction) : lerp(0.025, 0.055, data.seed)) * alive;
                 float3 cameraRight = normalize(UNITY_MATRIX_V[0].xyz);
                 float3 cameraUp = normalize(UNITY_MATRIX_V[1].xyz);
                 float3 world = data.position + (cameraRight * corner.x + cameraUp * corner.y) * size;
 
-                // Color configuration: ZERO light emission! All particles act as absorbing,
-                // light-occluding liquid matter. In neon mode, droplets have the deep, dark
-                // obsidian/midnight oceanic tone of the water body, absorbing and blocking
-                // background light and casting the inside of the wave tube into dark shadow.
-                float whiteTransition = isLip ? smoothstep(0.65, 0.88, ageFraction) : 0.0;
+                // Spray aerates on the way down: it leaves the face the colour of the
+                // water it came off and is white by the time it lands.
+                float whiteTransition = smoothstep(0.65, 0.88, ageFraction);
 
-                // Deep, light-blocking obsidian water (darker than the scene, absorbs light):
-                float3 darkLiquid = float3(0.005, 0.008, 0.014);
-                float3 mutedFoam = float3(0.035, 0.045, 0.060);
-                float3 lipColor = lerp(darkLiquid, mutedFoam, whiteTransition);
+                // A spark is a piece of the wave, so it reads the wave's own colour off the
+                // same height ramp NeonGrid uses in WaterSurface.shader - magenta at a crest,
+                // cyan down in a trough. Still water is y = 0 here (the water vertex writes
+                // eta straight into world.y), so a particle's world height is the same number
+                // that shader feeds the ramp and a droplet matches the water beside it for its
+                // whole arc. BarrelLip.shader reads it off world Y the same way; the three
+                // palettes have to move together or the lip stops matching the face.
+                float3 cyan = float3(0.05, 0.95, 1.0);
+                float3 magenta = float3(1.0, 0.15, 0.85);
+                float3 water = lerp(cyan, magenta, saturate(data.position.y * 0.6 + 0.35));
+                float3 neon = lerp(water, float3(1.0, 1.0, 1.0), whiteTransition);
 
-                // Breaker foam (roller at base) in neon mode:
-                float3 softBreaker = float3(0.012, 0.022, 0.030);
-
-                float3 neon = isLip ? lipColor : softBreaker;
-                float3 daylight = isLip ? lerp(float3(0.05, 0.08, 0.12), float3(0.24, 0.28, 0.32), whiteTransition) : float3(0.10, 0.14, 0.18);
+                float3 daylight = lerp(float3(0.05, 0.08, 0.12), float3(0.24, 0.28, 0.32), whiteTransition);
 
                 Varyings output;
                 output.positionCS = TransformWorldToHClip(world);
                 output.uv = corner;
                 output.color = (_WaveLabNeon > 0.5) ? neon : daylight;
-                output.params = float2(fade, whiteTransition);
+                output.params = float2(fade, _WaveLabNeon);
                 return output;
             }
 
@@ -88,16 +101,25 @@ Shader "GnarShredder/WaveLab/SplashParticles"
                 float r = length(input.uv);
                 if (r > 1.0) discard;
 
-                // Dense light-blocking core:
-                // Steep absorption curve so the center of each droplet is opaque enough
-                // to strongly attenuate/block background light and cast the wave into deep shadow.
-                float falloff = saturate(1.0 - r);
-                float density = smoothstep(0.0, 0.45, falloff);
+                // Water, not a light. The body is opaque and takes light out of whatever is
+                // behind it - that is what puts the inside of the tube in shadow - while the
+                // glow lives in the wetted rim, where the sheet is one film thick. Bioluminescence
+                // reads that way on real spray: the mass blocks, the edges light up.
+                float body = smoothstep(1.0, 0.35, r);
+                float film = smoothstep(0.0, 0.8, r) * (1.0 - smoothstep(0.82, 1.0, r));
 
-                // High alpha in droplet core (up to 0.82) to effectively block background light
-                float alpha = density * input.params.x * 0.82;
+                float fade = input.params.x;
+                float neonMode = input.params.y;
+                float alpha = body * fade * 0.85;
 
-                return half4(input.color, alpha);
+                // The core has to keep some glow of its own. A droplet only a few pixels
+                // across has no room for a dark middle: drop the core to zero and every
+                // spark reads as a ring, a field of soap bubbles rather than water. So the
+                // rim is brightest and the body still carries about a third of it.
+                // Daylight stays an ordinary premultiplied sprite (rgb = colour * alpha).
+                // Neon unhooks the two so the core can occlude while the whole drop emits.
+                float3 emission = input.color * lerp(alpha, (film * 1.15 + body * 0.40) * fade, neonMode);
+                return half4(emission, alpha);
             }
             ENDHLSL
         }

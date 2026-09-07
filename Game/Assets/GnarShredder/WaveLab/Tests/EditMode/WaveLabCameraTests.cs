@@ -201,8 +201,6 @@ namespace GnarShredder.WaveLab.Tests
         // the camera swings to the new tail rather than staying put.
         [TestCase(WaveLabCamera.ViewMode.Shoulder)]
         [TestCase(WaveLabCamera.ViewMode.Behind)]
-        [TestCase(WaveLabCamera.ViewMode.Chase)]
-        [TestCase(WaveLabCamera.ViewMode.FollowCrest)]
         public void OverShoulderTracksTheBoardHeading(WaveLabCamera.ViewMode view)
         {
             var rider = new Vector3(0f, 0.5f, 24f);
@@ -215,6 +213,31 @@ namespace GnarShredder.WaveLab.Tests
                 Assert.That(outZ, Is.GreaterThan(rider.z),
                     "paddling out should put the over-shoulder camera on the shore side");
                 Assert.That(shoreZ, Is.LessThan(rider.z));
+            }
+            finally
+            {
+                Cleanup(facingShore);
+                Cleanup(facingOut);
+            }
+        }
+
+        // The swing views do not orbit. Whichever way the board points, the
+        // eye stays shoreward of the rider so the wave is never between the
+        // camera and the surfer.
+        [TestCase(WaveLabCamera.ViewMode.Chase)]
+        [TestCase(WaveLabCamera.ViewMode.FollowCrest)]
+        public void TheSwingViewsStayOnTheShoreSideWhicheverWayTheBoardPoints(
+            WaveLabCamera.ViewMode view)
+        {
+            var rider = new Vector3(0f, 0.5f, 24f);
+            var facingShore = RigCamera(view, rider, Vector3.forward);
+            var facingOut = RigCamera(view, rider, Vector3.back);
+            try
+            {
+                Assert.That(facingShore.Rig.transform.position.z, Is.GreaterThan(rider.z),
+                    "riding in, the camera crossed to the ocean side of the wave");
+                Assert.That(facingOut.Rig.transform.position.z, Is.GreaterThan(rider.z),
+                    "turning to paddle out swung the camera through the face");
             }
             finally
             {
@@ -311,6 +334,20 @@ namespace GnarShredder.WaveLab.Tests
             // the surfer sits between the camera and the face, never behind it.
             var toRider = (rider - eye).normalized;
             Assert.That(Vector3.Dot(toRider, Vector3.back), Is.GreaterThan(0.4f));
+        }
+
+        [Test]
+        public void ThePaddlingShotAlsoWatchesFromTheShoreSide()
+        {
+            var rider = new Vector3(4f, 0.2f, 18f);
+            var (eye, aim) = WaveLabCamera.PaddleShot(rider, Vector3.forward, 0f);
+
+            Assert.That(eye.z, Is.GreaterThan(rider.z),
+                "the paddler is watched from the shore side too, so the swing to " +
+                "the riding shot never crosses the wave");
+            Assert.That(eye.y, Is.GreaterThan(rider.y + 5f), "and from well above");
+            Assert.That(aim.z, Is.LessThan(rider.z),
+                "aimed seaward past them, so the set they are waiting for is in frame");
         }
 
         [Test]
@@ -478,11 +515,21 @@ namespace GnarShredder.WaveLab.Tests
             Assert.That(UnityEditor.PlayerSettings.runInBackground, Is.True);
         }
 
-        /// <summary>The follow camera is a driving-game chase cam: wherever the
-        /// nose points is what you see, and the camera is always the same
-        /// distance behind it. Parking the shot on the shore side instead kept
-        /// the wave in frame but meant a turn spun the surfer inside a static
-        /// shot rather than the world turning under them.</summary>
+        /// <summary>The follow camera used to be a driving-game chase cam:
+        /// wherever the nose points is what you see, always the same distance
+        /// behind it. That was tried against a shore-side shot once and kept,
+        /// because parking the eye on the shore outright meant a turn spun the
+        /// surfer inside a static frame rather than the world turning under
+        /// them. Ian asked for the shore side again on 2026-09-06 — "I wanna be
+        /// on the shore side of the wave, not the ocean side" — so the shot is
+        /// now shoreward-dominant rather than shore-locked:
+        /// <c>WaveLabCamera.HeadingShade</c> lets the board swing the eye
+        /// through a cone about 37 degrees either side of straight-on, which
+        /// keeps the world turning under a carve while making it arithmetically
+        /// impossible for the eye to end up seaward. Do not restore the orbit.
+        /// This test keeps the tripwire that came out of the original decision:
+        /// whatever the shot does, the rider may not end up behind a wall of
+        /// water, and the camera may not solve that by flying off.</summary>
         [Test]
         public void TheCameraClimbsOverAWaveStandingBetweenItAndTheRider()
         {
@@ -514,9 +561,11 @@ namespace GnarShredder.WaveLab.Tests
                 "the wave face still stands between the camera and the rider");
             Assert.That(eye.y, Is.LessThan(20f), "the camera flew to orbit instead of clearing the face");
 
+            // From the shore side the board is coming at the lens, so facing
+            // seaward is facing the rider — and the swell behind them.
             var look = camera.transform.forward;
-            Assert.That(Vector3.Dot(new Vector3(look.x, 0f, look.z).normalized, Vector3.forward),
-                Is.GreaterThan(0.5f), "the camera stopped facing where the board is facing");
+            Assert.That(Vector3.Dot(new Vector3(look.x, 0f, look.z).normalized, Vector3.back),
+                Is.GreaterThan(0.5f), "the camera stopped looking back at the rider");
             Object.DestroyImmediate(host);
             Object.DestroyImmediate(rider);
         }
@@ -525,7 +574,8 @@ namespace GnarShredder.WaveLab.Tests
         [TestCase(-1f, 0f)]
         [TestCase(0f, 1f)]
         [TestCase(0.7f, -0.7f)]
-        public void TheFollowCameraOrbitsBehindTheBoardNose(float headingX, float headingZ)
+        public void TheFollowCameraLeansWithTheBoardWithoutCrossingTheWave(
+            float headingX, float headingZ)
         {
             var heading = new Vector3(headingX, 0f, headingZ).normalized;
 
@@ -543,16 +593,22 @@ namespace GnarShredder.WaveLab.Tests
 
             var offset = camera.transform.position - rider.transform.position;
             var flatOffset = new Vector3(offset.x, 0f, offset.z);
-            Assert.That(
-                Vector3.Dot(flatOffset.normalized, heading), Is.LessThan(-0.95f),
-                "camera is not directly behind the nose");
-            Assert.That(flatOffset.magnitude, Is.InRange(4f, 10f), "camera is not a chase distance back");
+
+            // front = +Z + heading * HeadingShade, normalised. With a shade of
+            // 0.6 the worst case is a heading 127 degrees off shore, which
+            // leans the eye 37 degrees off straight-on — cos 37 = 0.8. The sum
+            // cannot reach 90 degrees at any heading, so no board angle puts
+            // the camera on the ocean side of the wave.
+            Assert.That(Vector3.Dot(flatOffset.normalized, Vector3.forward), Is.GreaterThan(0.79f),
+                "the board swung the camera further than a lean off the shore side");
+            Assert.That(offset.z, Is.GreaterThan(0f), "camera crossed to the ocean side of the wave");
+            Assert.That(flatOffset.magnitude, Is.InRange(2f, 10f), "camera is not a watching distance out");
             Assert.That(offset.y, Is.GreaterThan(1f), "camera is not above the deck");
 
             var look = camera.transform.forward;
             var flatLook = new Vector3(look.x, 0f, look.z).normalized;
-            Assert.That(Vector3.Dot(flatLook, heading), Is.GreaterThan(0.95f),
-                "camera is not facing where the board is facing");
+            Assert.That(Vector3.Dot(flatLook, Vector3.back), Is.GreaterThan(0.79f),
+                "camera is not looking back seaward at the rider and the swell behind them");
 
             Object.DestroyImmediate(host);
             Object.DestroyImmediate(rider);

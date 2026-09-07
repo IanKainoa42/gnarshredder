@@ -300,6 +300,43 @@ namespace GnarShredder.WaveLab.Tests
             Assert.That(triangles.Count, Is.EqualTo(2 * 3 * 2 * BarrelLipBuilder.ProfileSteps * 2));
         }
 
+        [Test]
+        public void TheThrowIsSetByTheWaveNotByTheLengthOfTheSlope()
+        {
+            // Same 2 m wave, two beaches: a short steep face and a long
+            // dragged-out one. The slope run may shade the throw, it must not
+            // set it — tying the tube to face length is what let a gentle
+            // shoal fling a lip several wave-heights out in front.
+            var faceHeight = 2f;
+            var radius = faceHeight * BarrelLipBuilder.RadiusPerFace;
+            var steep = FullCurlColumn(crestZ: 0.5f, radius: radius);
+            steep.FaceLength = 2f;
+            var dragged = FullCurlColumn(crestZ: 0.5f, radius: radius);
+            dragged.FaceLength = 12f;
+
+            var steepThrow = BarrelLipBuilder.HorizontalRadius(steep);
+            var draggedThrow = BarrelLipBuilder.HorizontalRadius(dragged);
+
+            Assert.That(draggedThrow, Is.LessThanOrEqualTo(
+                    faceHeight * BarrelLipBuilder.RadiusPerFace * BarrelLipBuilder.MaxAspect),
+                "a six-times-longer face may not throw a lip several wave-heights out");
+            Assert.That(draggedThrow / steepThrow,
+                Is.LessThanOrEqualTo(BarrelLipBuilder.MaxAspect / BarrelLipBuilder.MinAspect),
+                "the slope run shades the throw within the aspect band, it does not set it");
+            Assert.That(BarrelLipBuilder.MaxAspect / BarrelLipBuilder.MinAspect, Is.LessThan(3f),
+                "the band itself is wide enough to be a face-length dial in disguise");
+        }
+
+        [Test]
+        public void TheTubeNeverStandsTallerThanTheWaveThatThrewIt()
+        {
+            // The tube stands two vertical semi-axes off the trough, so the
+            // top of the throw is 2 * RadiusPerFace face-heights up. Above 0.5
+            // the lip draws higher than its own crest, which reads as a wall
+            // of spray unrelated to the wave under it.
+            Assert.That(2f * BarrelLipBuilder.RadiusPerFace, Is.LessThanOrEqualTo(1f));
+        }
+
         private static LipColumn FullCurlColumn(float crestZ, float radius)
         {
             return new LipColumn

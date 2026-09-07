@@ -46,6 +46,10 @@ namespace GnarShredder.WaveLab
     {
         private const float SeawardProbeDistance = 4f;
 
+        /// <summary>Forward weight shift held while the paddle key is down, as
+        /// a fraction of <c>SurfboardTuning.MaxLongitudinalShift</c>.</summary>
+        public const float PaddleTrim = 0.25f;
+
         private SurfboardBody _board;
         private AutoSurfer _brain;
         private WaterQueryService _query;
@@ -183,7 +187,14 @@ namespace GnarShredder.WaveLab
             var longitudinal = 0f;
             if (paddleKey)
             {
-                longitudinal = 1f;
+                // Paddling is a stroke, not a dive onto the nose. A full
+                // forward shift moves the centre of mass the whole
+                // MaxLongitudinalShift ahead, which pearls the board — and a
+                // pearled board never reaches pop-up speed, so it also stops
+                // the rider catching anything. A quarter shift keeps most of
+                // the forward-drag relief that makes paddling feel like it
+                // pulls, with the weight still over the middle of the deck.
+                longitudinal = PaddleTrim;
             }
             else if (sitKey)
             {

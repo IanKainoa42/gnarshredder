@@ -74,12 +74,16 @@ namespace GnarShredder.WaveLab
         /// <summary>Particles per second from one fully breaking cell.</summary>
         public float EmitRate { get; set; } = 10f;
 
-        /// <summary>Particles per second from one lip column at full curl.</summary>
-        public float LipRate { get; set; } = 65f;
+        /// <summary>Particles per second from one lip column at full curl.
+        /// Paired with the droplet size in SplashParticles.shader: these rates
+        /// were cut while every spark was a dark 18 cm smudge and one was one too
+        /// many. Now that a spark is 4 cm and glows, the same sheet of spray needs
+        /// far more of them. Change either and re-judge both.</summary>
+        public float LipRate { get; set; } = 140f;
 
         /// <summary>Particles per second from one crest cell at full strength.
         /// Override with WAVELAB_CREST_RATE.</summary>
-        public float CrestRate { get; set; } = 6f;
+        public float CrestRate { get; set; } = 14f;
 
         /// <summary>Froude number a crest reaches before it throws anything.
         /// Deliberately under the classifier's onset so the curl starts while
@@ -133,6 +137,11 @@ namespace GnarShredder.WaveLab
                 _compute.SetBuffer(_emitCrestKernel, "_Particles", _particles);
                 _compute.SetBuffer(_emitCrestKernel, "_Counter", _counter);
                 _compute.SetTexture(_emitCrestKernel, "_Hydrodynamics", snapshot.Hydrodynamics);
+                // Breaker and roller are what SurfaceOffset needs to land a spark
+                // on the drawn surface instead of the raw cell; unbound they read
+                // as zero, which silently puts the spray back where it was.
+                _compute.SetTexture(_emitCrestKernel, "_BreakerState", snapshot.BreakerState);
+                _compute.SetTexture(_emitCrestKernel, "_RollerEnergy", snapshot.RollerEnergy);
                 _compute.Dispatch(_emitCrestKernel, (Grid.Width + 7) / 8, (Grid.Height + 7) / 8, 1);
 
                 if (lip != null && lip.IsReady)

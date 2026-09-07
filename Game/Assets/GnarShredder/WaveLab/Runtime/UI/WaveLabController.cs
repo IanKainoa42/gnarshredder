@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace GnarShredder.WaveLab
 {
@@ -51,6 +52,30 @@ namespace GnarShredder.WaveLab
         private Color _daylightBackground;
         private Color _daylightFog;
         private bool _daylightCaptured;
+
+        /// <summary>Neon's key light and fill. A blacklight, near enough: a dim
+        /// violet key and a violet ambient, so the only things that carry colour
+        /// are the ones emitting it.</summary>
+        private static readonly Color NeonAmbient = new Color(0.17f, 0.13f, 0.28f, 1f);
+        private static readonly Color NeonSun = new Color(0.8f, 0.62f, 1f, 1f);
+
+        /// <summary>Dim, but not off. The rider, board and gauge poles emit nothing
+        /// of their own, so the key is the only thing keeping them from going to a
+        /// flat black cutout — which is the same failure as the stripped URP Lit
+        /// pass, just reached by lighting instead of by build target. 0.45 with a
+        /// heavily blue key did exactly that: the rider's red suit reflects almost
+        /// nothing of a violet light, so he rendered as a hole in the water. Note
+        /// the neon itself costs nothing here — water, lip and sparks are all
+        /// emissive and the sun never touches them — so this dial only ever trades
+        /// against how well the rider reads.</summary>
+        private const float NeonSunIntensity = 0.85f;
+        private Light _sun;
+        private AmbientMode _daylightAmbientMode;
+        private Color _daylightAmbient;
+        private bool _ambientCaptured;
+        private Color _daylightSunColor;
+        private float _daylightSunIntensity;
+        private bool _sunCaptured;
 
         [Header("Surfer")]
         // On by default: the rideable wave is the milestone's whole point, and
@@ -682,13 +707,14 @@ namespace GnarShredder.WaveLab
             ApplyNeon();
         }
 
-        /// <summary>The water shader reads the global; the camera and fog
+        /// <summary>The water shader reads the global; the camera, fog and lights
         /// follow so the sky goes dark with the water.</summary>
         private void ApplyNeon()
         {
             Shader.SetGlobalFloat(NeonProperty, neonGrid ? 1f : 0f);
             // The lip mesh carries the throwing barrel profile in both daylight and neon grid modes.
             _barrelRenderer?.SetMeshVisible(true);
+            ApplyNeonLighting();
             var camera = CameraRig == null ? null : CameraRig.Camera;
             if (camera == null)
             {
@@ -704,6 +730,48 @@ namespace GnarShredder.WaveLab
 
             camera.backgroundColor = neonGrid ? NeonBackground : _daylightBackground;
             RenderSettings.fogColor = neonGrid ? NeonBackground : _daylightFog;
+        }
+
+        /// <summary>Drops the scene to a blacklight while neon is on. The grid, the
+        /// lip and the sparks emit their own colour, so daylight was only ever
+        /// washing them out; everything that does not emit — rider, board, gauge
+        /// poles — falls into UV shadow, which is the point. Ambient has to be
+        /// forced to <see cref="AmbientMode.Flat"/> to be worth setting at all:
+        /// the scene ships in Skybox mode, where <see cref="RenderSettings.ambientLight"/>
+        /// is ignored and the default skybox supplies the fill. Daylight values are
+        /// captured on the first pass and put back verbatim, so toggling neon off
+        /// restores exactly what <c>WaveLabSceneBuilder</c> built.</summary>
+        private void ApplyNeonLighting()
+        {
+            if (_sun == null)
+            {
+                _sun = RenderSettings.sun != null ? RenderSettings.sun : FindFirstObjectByType<Light>();
+            }
+
+            if (!_ambientCaptured)
+            {
+                _daylightAmbientMode = RenderSettings.ambientMode;
+                _daylightAmbient = RenderSettings.ambientLight;
+                _ambientCaptured = true;
+            }
+
+            if (_sun != null && !_sunCaptured)
+            {
+                _daylightSunColor = _sun.color;
+                _daylightSunIntensity = _sun.intensity;
+                _sunCaptured = true;
+            }
+
+            RenderSettings.ambientMode = neonGrid ? AmbientMode.Flat : _daylightAmbientMode;
+            RenderSettings.ambientLight = neonGrid ? NeonAmbient : _daylightAmbient;
+
+            if (!_sunCaptured)
+            {
+                return;
+            }
+
+            _sun.color = neonGrid ? NeonSun : _daylightSunColor;
+            _sun.intensity = neonGrid ? NeonSunIntensity : _daylightSunIntensity;
         }
 
         public void SetSurferEnabled(bool value)

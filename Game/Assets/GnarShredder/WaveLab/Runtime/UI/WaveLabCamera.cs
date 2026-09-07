@@ -580,12 +580,21 @@ namespace GnarShredder.WaveLab
             return required;
         }
 
-        /// <summary>Paddling shot: this far seaward of the rider, along the
-        /// board, and this high. Steep enough that nothing on the water can
-        /// stand between the eye and the surfer — the wave passes under the
-        /// shot, not in front of it.</summary>
-        private const float OverheadBack = 4.5f;
-        private const float OverheadHeight = 11f;
+        /// <summary>Paddling shot: this far SHOREWARD of the rider, and this
+        /// high. Shoreward in world terms, not along the board: offsetting
+        /// along the board's heading flips the shot every time the rider spins
+        /// to take off, so the eye swaps sides of the wave mid-paddle. Held on
+        /// the shore side, the incoming set is always beyond the rider in
+        /// frame, and the shot never has to cross the wave to become the
+        /// riding shot. The old shot sat 11 m up and 4.5 m out because it had
+        /// to clear a wave standing between the eye and the rider; from the
+        /// shore side that wave is beyond the surfer and never occludes, and
+        /// 68 degrees down is a plan view you cannot read an approaching swell
+        /// from — which is most of "I don't know why none of them came up".
+        /// Further out and lower puts the eye at swell height, so a set
+        /// standing up reads as a set standing up.</summary>
+        private const float OverheadShoreward = 8f;
+        private const float OverheadHeight = 6f;
         private const float OverheadAimAhead = 2f;
 
         /// <summary>Riding shot: this far ahead of the rider, shoreward and
@@ -621,11 +630,40 @@ namespace GnarShredder.WaveLab
         /// water in front of the wave rather than inside the pocket — the
         /// whole point of the shot is that the face, and the rider on it, are
         /// what you are looking at.</summary>
+        /// <summary>Paddling shot. Shoreward-dominant and only shaded by the
+        /// board, exactly as <see cref="RideShot"/> is: a pure chase offset
+        /// swaps the eye to the ocean side the moment the rider turns to take
+        /// off, so the camera crosses the wave in the same second the wave
+        /// arrives. Blending +Z with a minority of the heading keeps the world
+        /// turning under a carve without ever letting the shot end up seaward
+        /// of the surfer, and holds the swell in frame beyond them.</summary>
+        public static (Vector3 Eye, Vector3 Aim) PaddleShot(Vector3 rider, Vector3 heading, float lift)
+        {
+            var front = ShoreFront(heading);
+            return (
+                rider + front * OverheadShoreward +
+                    Vector3.up * (OverheadHeight + lift * RiseGain),
+                // Aimed seaward past them, so the set they are waiting for
+                // sits above them rather than behind the camera.
+                rider - front * OverheadAimAhead + Vector3.up * ChestHeight);
+        }
+
+        /// <summary>Shoreward, shaded by where the board points. The heading
+        /// weight is deliberately under 1 so the sum can never turn seaward.</summary>
+        private static Vector3 ShoreFront(Vector3 heading)
+        {
+            var front = Vector3.forward + heading * HeadingShade;
+            front.y = 0f;
+            return front.sqrMagnitude > 1e-4f ? front.normalized : Vector3.forward;
+        }
+
+        /// <summary>How much of the board's heading colours the shoreward
+        /// shots.</summary>
+        private const float HeadingShade = 0.6f;
+
         public static (Vector3 Eye, Vector3 Aim) RideShot(Vector3 rider, Vector3 heading, float lift)
         {
-            var front = Vector3.forward + heading * 0.6f;
-            front.y = 0f;
-            front = front.sqrMagnitude > 1e-4f ? front.normalized : Vector3.forward;
+            var front = ShoreFront(heading);
             return (
                 rider + front * RideAhead + Vector3.up * (RideHeight + lift * 0.5f),
                 rider - front * RideAimBehind + Vector3.up * RideAimHeight);
@@ -677,8 +715,7 @@ namespace GnarShredder.WaveLab
 
             // The set still lifts the high shot in full: that rise is how a
             // paddler is told a wave is coming before it reaches them.
-            var overhead = rider - heading * OverheadBack + Vector3.up * (OverheadHeight + lift * RiseGain);
-            var overheadAim = rider + heading * OverheadAimAhead + Vector3.up * ChestHeight;
+            var (overhead, overheadAim) = PaddleShot(rider, heading, lift);
 
             var (ride, rideAim) = RideShot(rider, heading, lift);
 

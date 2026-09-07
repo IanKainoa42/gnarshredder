@@ -27,6 +27,7 @@ Shader "GnarShredder/WaveLab/WaterSurface"
             #pragma vertex Vert
             #pragma fragment Frag
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "WaveSurfaceDisplacement.hlsl"
 
             TEXTURE2D(_Hydrodynamics);
             SAMPLER(sampler_Hydrodynamics);
@@ -133,21 +134,13 @@ Shader "GnarShredder/WaveLab/WaterSurface"
                     hydro.w,
                     _GridOrigin.y + simulationUV.y * _GridExtent.y);
 
-                // Crest steepening in breaking cells. Vertex displacement must be
-                // driven by continuous fields — the mask channel (0/0.5/1) and
-                // roller interpolate meaningfully, while the phase enum is
-                // per-cell binary and tears the crest silhouette when it gates
-                // an offset. The unnormalized direction also fades toward zero
-                // across front seams instead of snapping.
+                // Crest steepening in breaking cells. Shared with
+                // SplashParticles.compute through WaveSurfaceDisplacement.hlsl so a
+                // spark is born on the surface that gets drawn rather than on the
+                // raw heightfield underneath it.
                 float phase = breaker.y;
                 float4 breakerSmooth = SAMPLE_TEXTURE2D_LOD(_BreakerState, sampler_linear_clamp, simulationUV, 0);
-                float2 breakDir = breakerSmooth.zw;
-                float lip = breakerSmooth.x * smoothstep(0.0, 0.06, roller);
-                float crestMask = saturate(hydro.w * 3.0);
-                world.xz += breakDir * (lip * crestMask * 0.25);
-                // A small pitch only: the lip mesh now carries the throw, and a
-                // taller plateau would just bury its root deeper.
-                world.y += lip * crestMask * 0.1;
+                world += WaveLipNudge(hydro.w, breakerSmooth.x, breakerSmooth.zw, roller);
 
                 // Face remap under the barrel. The depth-averaged solver hands
                 // us a mound: the face from the plateau edge to the trough runs
@@ -177,45 +170,14 @@ Shader "GnarShredder/WaveLab/WaterSurface"
                     }
                 }
 
-                // Gerstner-style horizontal chop toward crests
+                // Gerstner-style horizontal chop toward crests, shared with
+                // SplashParticles.compute. etaGrad comes back fold-damped for the
+                // shading normal below.
                 float2 cellWorld = _GridExtent.xy * texel;
-                float2 etaGrad = float2(
-                    (rightHeight - leftHeight) / max(cellWorld.x * 2.0, 0.001),
-                    (frontHeight - backHeight) / max(cellWorld.y * 2.0, 0.001));
-
-                // The remapped face is already steep; chop on top of it would
-                // fold the wall. No extra boost at breaking crests: the lip
-                // mesh carries the throw, and the boost stepped cell to cell
-                // along the crest with the breaker mask.
-                float chop = 4.0 * (1.0 - remapWeight);
-
-                // Fold guard against triangle inversion. A breaking shock front
-                // can land inside a single grid cell, spiking the raw height
-                // gradient far past any real wave slope; damp etaGrad itself
-                // (not just chop) so the shading normal below shares the guard —
-                // otherwise the undamped gradient flattens normal.y toward zero
-                // there, Fresnel reads that as a near-grazing angle, and the
-                // surface flashes full sky reflection that pops as the shock
-                // crosses cell boundaries frame to frame.
-                float d2x = abs(rightHeight + leftHeight - 2.0 * hydro.w) / max(cellWorld.x * cellWorld.x, 1e-4);
-                float d2z = abs(frontHeight + backHeight - 2.0 * hydro.w) / max(cellWorld.y * cellWorld.y, 1e-4);
-                float curvature = max(d2x, d2z);
-                float foldLimit = 1.2;
-                float foldDamping = foldLimit / (foldLimit + chop * curvature);
-                chop *= foldDamping;
-                etaGrad *= foldDamping;
-                // Slope-proportional chop pulls vertices uphill toward the
-                // crest. The face of a breaking wave is ten times steeper than
-                // the swell, so there it moved vertices four to twelve metres
-                // while the plateau beside them stayed put, shearing the mesh
-                // into flat wedges off both sides of the peak — the
-                // "triangles" on iPad. A particle never travels further than
-                // the wave is tall: cap the offset at half the local elevation,
-                // which varies smoothly along the crest where the slope does not.
-                float2 chopOffset = etaGrad * chop * saturate(abs(hydro.w) * 2.0);
-                float maxChopOffset = 0.5 * abs(hydro.w);
-                chopOffset *= min(1.0, maxChopOffset / max(length(chopOffset), 1e-4));
-                world.xz += chopOffset;
+                float2 etaGrad;
+                world.xz += WaveChopOffset(
+                    hydro.w, leftHeight, rightHeight, backHeight, frontHeight,
+                    cellWorld, remapWeight, etaGrad);
 
                 // Hard slope cap for shading only. The curvature damping above
                 // reacts to the shock's own second derivative, which is noisy

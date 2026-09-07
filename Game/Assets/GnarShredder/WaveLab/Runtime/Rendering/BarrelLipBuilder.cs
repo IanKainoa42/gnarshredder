@@ -71,13 +71,22 @@ namespace GnarShredder.WaveLab
         public const float MaxRadius = 4.2f;
 
         /// <summary>Horizontal semi-axis as a fraction of the measured face
-        /// length: heavy Pipeline-style throw projects well forward into the trough.</summary>
-        public const float ThrowFraction = 1.75f;
+        /// length. Face length is the run of the shoaling slope, not the size of
+        /// the wave on it, so tying the throw tightly to it lets a long gentle
+        /// face fling a lip half the pool long. Kept well under 1 so the slope
+        /// only shades the throw the wave height already sets.</summary>
+        public const float ThrowFraction = 0.7f;
 
         /// <summary>Bounds on the horizontal semi-axis relative to the vertical
-        /// one: never rounder than 1.6:1, heaving out to 6.0:1 for cavernous barrels.</summary>
+        /// one: never rounder than 1.6:1, heaving out to 4.0:1 for cavernous
+        /// barrels. A plunging lip throws on the order of its own wave height,
+        /// and past about 4:1 the tube reads as a tunnel laid across the pool
+        /// rather than a lip pitching off a crest. It is also a floor, not just
+        /// a ceiling: <c>EmitLip</c> throws its sparks at <c>a / fallTime</c>,
+        /// so squeezing the semi-axis much below this drops them under the
+        /// wave's own celerity and the crest overtakes its spray.</summary>
         public const float MinAspect = 1.6f;
-        public const float MaxAspect = 6.0f;
+        public const float MaxAspect = 4.0f;
 
         /// <summary>Crest z jumps beyond this between neighbor columns split the strip.
         /// Kept tight: bridging bigger offsets builds shear walls running down the
@@ -134,10 +143,11 @@ namespace GnarShredder.WaveLab
 
         public const float RunTaperEnd = 9f;
 
-        /// <summary>Vertical semi-axis as a fraction of the face height: the
-        /// tube stands tall off the trough, so the lip jacks well above
-        /// the crest before it pitches.</summary>
-        public const float RadiusPerFace = 0.85f;
+        /// <summary>Vertical semi-axis per metre of face. The tube stands two
+        /// radii off the trough, so this is half the height the lip reaches:
+        /// 0.5 puts the top of the throw level with the crest that threw it.
+        /// Anything larger draws a lip taller than its own wave.</summary>
+        public const float RadiusPerFace = 0.5f;
 
         /// <summary>Solver crests are flat-topped: eta holds near the peak for
         /// meters shoreward before the face drops. The lip must hang from the
