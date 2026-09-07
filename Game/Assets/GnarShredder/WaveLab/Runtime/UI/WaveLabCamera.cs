@@ -682,6 +682,40 @@ namespace GnarShredder.WaveLab
             return flat.sqrMagnitude > 1e-4f ? flat.normalized : Vector3.forward;
         }
 
+        /// <summary>How far downwave of the rider the eye is held once they are
+        /// up. Waves run toward +Z, so the face is the +Z side and anything
+        /// upwave of the rider is the back of their own wave.</summary>
+        private const float FrontStandoff = 3.5f;
+
+        /// <summary>
+        /// Keeps the riding eye on the face side of the wave. The shot itself
+        /// already aims downwave, but three separate paths walk it back over
+        /// the crest: the high paddling shot it swings out of sits upwave by
+        /// definition, the glide lags a fast ride, and a pose that flickers in
+        /// and out of standing parks the swing half way between the two. All
+        /// three land the eye behind the wave, so the guarantee is a floor on
+        /// how far downwave it may sit rather than a fourth shot.
+        /// </summary>
+        /// <param name="swing">0 leaves the eye exactly where it was, so the
+        /// paddling and spectator shots are untouched; the floor only arrives
+        /// with the ride. It is faded in from the eye's own position rather
+        /// than from the rider's, because a floor scaled straight off the
+        /// standoff still sits at the rider's own z at swing 0 — which would
+        /// shove the paddling shot downwave the moment it was asked.</param>
+        public static Vector3 FrontOfTheWave(Vector3 eye, Vector3 rider, float swing)
+        {
+            // Ramped, not lerped straight off the swing. The swing itself is a
+            // 0.7 s arc out of a shot 4.5 m seaward, so a floor that only
+            // reaches full standoff at swing 1 sits behind the rider for the
+            // whole transition — which is the part of the ride Ian is watching
+            // when he stands up. Full standoff by a fifth of the swing keeps
+            // the paddling shot untouched at exactly zero and still binds
+            // before the eye has crossed the crest.
+            var floor = Mathf.Lerp(eye.z, rider.z + FrontStandoff, Mathf.SmoothStep(0f, 0.2f, swing));
+            eye.z = Mathf.Max(eye.z, floor);
+            return eye;
+        }
+
         /// <summary>The two-shot follow camera. Prone or sitting, the eye
         /// hangs high over the tail looking down at the rider; the moment they
         /// stand it arcs over their head to the flat water ahead and turns
@@ -721,9 +755,14 @@ namespace GnarShredder.WaveLab
 
             // A straight lerp of the two offsets passes over the rider's head
             // at mid-swing, which is the arc the shot wants.
-            var desired = ClearWater(Vector3.Lerp(overhead, ride, swing), AnchorPosition());
+            var blended = FrontOfTheWave(Vector3.Lerp(overhead, ride, swing), rider, swing);
+            var desired = ClearWater(blended, AnchorPosition());
             var aim = Vector3.Lerp(overheadAim, rideAim, swing);
-            var position = Glide(desired, responsiveness);
+            // Clamped again after the glide: the desired shot being legal only
+            // means the eye is heading for the front side, not that it is there
+            // yet, and the lag on a 7 m/s ride is the whole of the transient
+            // the "camera is behind the wave" report is describing.
+            var position = FrontOfTheWave(Glide(desired, responsiveness), rider, swing);
             transform.SetPositionAndRotation(position, Turn(aim - position, responsiveness));
         }
 

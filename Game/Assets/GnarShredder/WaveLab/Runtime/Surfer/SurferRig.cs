@@ -23,13 +23,37 @@ namespace GnarShredder.WaveLab
         /// <summary>Height of the rider root above the board origin.</summary>
         public const float RiderRootHeight = 0.06f;
 
+        /// <summary>How far the board and rider are drawn above where the
+        /// physics puts them. The hull floats with only seven centimetres of a
+        /// six-and-a-half centimetre deck clear of the *solver* surface, and
+        /// the surface the player actually sees is not that one: the water
+        /// shader displaces its vertices — chop up to half of |eta| sideways
+        /// plus the lip nudge — so on any real face the drawn water closes over
+        /// a board the solver says is floating. The deck then never rasterises
+        /// at all, which is the "where is my surfboard" report: not a stripped
+        /// shader and not a dark material, but a board underneath the water it
+        /// is riding on.
+        ///
+        /// This is a compensation, not a fix — the fix is to draw the board
+        /// against the same displaced surface, which means running
+        /// WaveSurfaceDisplacement.hlsl on the CPU. It is applied to the rider
+        /// root as well as the deck so the two rise together and
+        /// <see cref="DeckTopAboveRider"/>, a difference of the two, is
+        /// untouched; the feet stay on the deck in either case.</summary>
+        public const float VisualLift = 0.12f;
+
         /// <summary>The deck surface expressed in the rider root's own local
         /// space — the plane the rider's feet must stand on. Derived, because a
         /// literal here silently rots the moment the slab or the root moves.</summary>
         public const float DeckTopAboveRider =
             DeckCentreHeight + DeckThickness * 0.5f - RiderRootHeight;
 
-        public static SurfboardBody Build(Transform parent, WaterQueryService query, BathymetryPresetKind preset, WaveGridDescriptor grid)
+        public static SurfboardBody Build(
+            Transform parent,
+            WaterQueryService query,
+            BathymetryPresetKind preset,
+            WaveGridDescriptor grid,
+            RiderStance stance = RiderStance.Regular)
         {
             var faceSign = preset == BathymetryPresetKind.RightPoint || preset == BathymetryPresetKind.Reef ? 1f
                 : preset == BathymetryPresetKind.LeftPoint ? -1f
@@ -48,12 +72,14 @@ namespace GnarShredder.WaveLab
 
             var deck = new GameObject("Board Visual");
             deck.transform.SetParent(root.transform, false);
-            deck.transform.localPosition = new Vector3(0f, DeckCentreHeight, 0f);
+            deck.transform.localPosition = new Vector3(0f, DeckCentreHeight + VisualLift, 0f);
             var meshFilter = deck.AddComponent<MeshFilter>();
             var boardMesh = SurfboardMeshBuilder.BuildBoardMesh();
             meshFilter.sharedMesh = boardMesh;
             var meshRenderer = deck.AddComponent<MeshRenderer>();
-            var deckMaterial = StickRider.CreateMaterial(new Color(0.95f, 0.78f, 0.12f));
+            // Emissive on purpose: under the neon blacklight an unlit yellow
+            // deck goes black, which is the whole "where is my surfboard" report.
+            var deckMaterial = StickRider.CreateMaterial(new Color(0.95f, 0.78f, 0.12f), 0.9f);
             meshRenderer.sharedMaterial = deckMaterial;
 
             var body = root.AddComponent<SurfboardBody>();
@@ -63,8 +89,9 @@ namespace GnarShredder.WaveLab
 
             var riderRoot = new GameObject("Rider");
             riderRoot.transform.SetParent(root.transform, false);
-            riderRoot.transform.localPosition = new Vector3(0f, RiderRootHeight, 0f);
+            riderRoot.transform.localPosition = new Vector3(0f, RiderRootHeight + VisualLift, 0f);
             var rider = riderRoot.AddComponent<StickRider>();
+            rider.Stance = stance;
             rider.Bind(body);
             rider.BindWater(query);
 

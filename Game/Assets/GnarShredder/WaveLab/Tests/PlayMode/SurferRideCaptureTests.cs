@@ -95,11 +95,20 @@ namespace GnarShredder.WaveLab.Tests
 
                 var position = root.Surfer.transform.position;
                 var screen = camera.WorldToScreenPoint(position);
+                // Where the deck sits relative to the water is the whole of the
+                // "where is my surfboard" report: a board riding under the drawn
+                // surface is invisible however brightly it is shaded.
+                var deck = root.Surfer.transform.TransformPoint(new Vector3(0f, SurferRig.DeckCentreHeight, 0f));
+                var surface = root.SampleSurfaceHeight(new Vector2(deck.x, deck.z));
+                var deckScreen = camera.WorldToScreenPoint(deck);
                 Debug.Log(
                     $"RideCapture[{folder}] frame{frame:00} phase={brain.Phase} pose={rider.Pose} " +
                     $"speed={root.Surfer.Speed:0.00} pos=({position.x:0.0},{position.y:0.0},{position.z:0.0}) " +
                     $"screen=({screen.x:0},{screen.y:0},{screen.z:0.0}) fov={camera.fieldOfView:0.0} " +
-                    $"cam=({camera.transform.position.x:0.0},{camera.transform.position.y:0.0},{camera.transform.position.z:0.0})");
+                    $"cam=({camera.transform.position.x:0.0},{camera.transform.position.y:0.0},{camera.transform.position.z:0.0}) " +
+                    $"deckY={deck.y:0.00} waterY={surface:0.00} clear={deck.y - surface:0.00} " +
+                    $"sub={root.Surfer.SubmergedFraction:0.00} " +
+                    $"deckPx=({deckScreen.x:0},{deckScreen.y:0})");
             }
 
             Object.Destroy(renderTexture);

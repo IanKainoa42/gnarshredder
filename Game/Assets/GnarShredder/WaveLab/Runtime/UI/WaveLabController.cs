@@ -47,6 +47,12 @@ namespace GnarShredder.WaveLab
         /// <summary>Neon wireframe look: the wave reads by its shape, not its
         /// shading. WAVELAB_NEON=0/1 overrides at launch.</summary>
         [SerializeField] private bool neonGrid = true;
+
+        /// <summary>Which foot the rider puts forward. Mirrors the stance only
+        /// — the wave still peels the way the bathymetry says it does, so on a
+        /// right-hand point a goofy-footer rides it backside.
+        /// WAVELAB_STANCE=regular/goofy overrides at launch.</summary>
+        [SerializeField] private bool goofyStance;
         private static readonly int NeonProperty = Shader.PropertyToID("_WaveLabNeon");
         private static readonly Color NeonBackground = new Color(0.01f, 0.015f, 0.04f, 1f);
         private Color _daylightBackground;
@@ -166,6 +172,10 @@ namespace GnarShredder.WaveLab
 
         public bool NeonGrid => neonGrid;
 
+        public RiderStance Stance => goofyStance ? RiderStance.Goofy : RiderStance.Regular;
+
+        public bool GoofyStance => goofyStance;
+
         public SurfboardBody Surfer { get; private set; }
 
         /// <summary>The rider riding <see cref="Surfer"/>, so the HUD can read
@@ -190,6 +200,13 @@ namespace GnarShredder.WaveLab
             {
                 neonGrid = neonOverride == "1";
             }
+
+            var stanceOverride = System.Environment.GetEnvironmentVariable("WAVELAB_STANCE");
+            if (stanceOverride == "regular" || stanceOverride == "goofy")
+            {
+                goofyStance = stanceOverride == "goofy";
+            }
+
             ApplyNeon();
             WaveLabFrameCapture.AttachIfRequested(gameObject);
             if (Application.isMobilePlatform)
@@ -280,7 +297,7 @@ namespace GnarShredder.WaveLab
         /// the field has nothing to say, so an unsampled cell never lifts the
         /// shot.
         /// </summary>
-        private float SampleSurfaceHeight(Vector2 position)
+        public float SampleSurfaceHeight(Vector2 position)
         {
             if (_query != null && _query.TrySample(position, out var sample) && sample.IsValid)
             {
@@ -707,6 +724,18 @@ namespace GnarShredder.WaveLab
             ApplyNeon();
         }
 
+        /// <summary>Switches the rider's stance live. The rig re-poses every
+        /// frame from the authored targets, so setting it is the whole of the
+        /// change — no respawn, and the board never moves.</summary>
+        public void SetGoofyStance(bool value)
+        {
+            goofyStance = value;
+            if (_rider != null)
+            {
+                _rider.Stance = Stance;
+            }
+        }
+
         /// <summary>The water shader reads the global; the camera, fog and lights
         /// follow so the sky goes dark with the water.</summary>
         private void ApplyNeon()
@@ -918,7 +947,7 @@ namespace GnarShredder.WaveLab
                 return;
             }
 
-            Surfer = SurferRig.Build(transform, _query, preset, Grid);
+            Surfer = SurferRig.Build(transform, _query, preset, Grid, Stance);
             _surferObject = Surfer.gameObject;
             _rider = Surfer.GetComponentInChildren<StickRider>();
             CameraRig?.SetFollowTarget(Surfer.transform);

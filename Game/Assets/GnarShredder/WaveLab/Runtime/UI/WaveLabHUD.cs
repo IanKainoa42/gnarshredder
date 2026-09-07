@@ -57,7 +57,7 @@ namespace GnarShredder.WaveLab
             }
 
             var width = Mathf.Min(340f, Screen.width - 24f);
-            var height = WaveLabPlatform.HasKeyboard ? 266f : 386f;
+            var height = WaveLabPlatform.HasKeyboard ? 322f : 442f;
             // Opens opposite the main panel so it never covers the sliders.
             return Portrait
                 ? new Rect(12f, Mathf.Min(MainPanel().yMax + 12f, Screen.height - height - 12f), width, height)
@@ -305,12 +305,12 @@ namespace GnarShredder.WaveLab
             GUI.color = previous;
         }
 
-        // The pop-up gesture only opens a gate: the pose solver still wants a
-        // wave under the board and riding speed on top of it, so on flat water
-        // a perfect swipe does nothing and the player has no way to tell that
-        // from a control that is broken. This is the difference — it appears
-        // exactly when the swipe would be accepted, and only while the rider is
-        // still down.
+        // The pop-up gesture is required to leave the deck, but it is not
+        // sufficient: the pose solver still wants a wave under the board and
+        // riding speed on top of it, so on flat water a perfect swipe does
+        // nothing and the player has no way to tell that from a control that is
+        // broken. This is the difference — it appears exactly when the swipe
+        // would be accepted, and only while the rider is still down.
         private void DrawStandCue(WaveLabController controller, float hintY)
         {
             var rider = controller.Rider;
@@ -349,14 +349,24 @@ namespace GnarShredder.WaveLab
             var body = WaveLabPlatform.HasKeyboard
                 ? Localization.Key.ExperimentsDesktop
                 : Localization.Key.ExperimentsTouch;
-            GUI.Label(new Rect(x, y, inner, panel.yMax - 172f - y), Localization.Get(body), _labelStyle);
+            GUI.Label(new Rect(x, y, inner, panel.yMax - 228f - y), Localization.Get(body), _labelStyle);
 
             if (GUI.Button(
-                    new Rect(x, panel.yMax - 172f, inner, 48f),
+                    new Rect(x, panel.yMax - 228f, inner, 48f),
                     Localization.Get(controller.NeonGrid ? Localization.Key.ButtonNeonOn : Localization.Key.ButtonNeonOff),
                     _buttonStyle))
             {
                 controller.SetNeonGrid(!controller.NeonGrid);
+            }
+
+            if (GUI.Button(
+                    new Rect(x, panel.yMax - 172f, inner, 48f),
+                    Localization.Get(controller.GoofyStance
+                        ? Localization.Key.ButtonStanceGoofy
+                        : Localization.Key.ButtonStanceRegular),
+                    _buttonStyle))
+            {
+                controller.SetGoofyStance(!controller.GoofyStance);
             }
 
             if (GUI.Button(

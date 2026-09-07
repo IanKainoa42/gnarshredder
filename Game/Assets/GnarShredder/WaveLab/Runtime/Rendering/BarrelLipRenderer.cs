@@ -12,7 +12,17 @@ namespace GnarShredder.WaveLab
     /// </summary>
     public sealed class BarrelLipRenderer : IDisposable
     {
-        private const float GrowRate = 6f;
+        /// <summary>Fast attack, slow release. The curl ramps in over about a
+        /// twentieth of a second and relaxes over a third of one: a lip that
+        /// eased in as slowly as it eases out spent most of a breaker's whole
+        /// <see cref="BreakerParameters.ActiveDuration"/> — a quarter second —
+        /// still growing, so it was always a stub of the tube it should have
+        /// been and always arrived after the crest had already thrown. The
+        /// slow release is the half that stops the tube popping off. Flicker
+        /// between neighbouring columns is handled in space by the two
+        /// <c>SmoothAlongCrest</c> passes, not by this envelope, which is why
+        /// the attack can be this quick without the barrel chattering.</summary>
+        private const float GrowRate = 20f;
         private const float DecayRate = 3f;
 
         /// <summary>A target crest further than this from the column's current
@@ -172,9 +182,14 @@ namespace GnarShredder.WaveLab
                     if (!current.HasLip || Mathf.Abs(target.CrestZ - current.CrestZ) > NewCrestJump)
                     {
                         // New crest column (or another breaker took the column):
-                        // snap geometry, ramp the curl in from zero.
+                        // snap geometry, ramp the curl in from the draw
+                        // threshold. Seeding at zero cost a frame or two below
+                        // BarrelLipBuilder.MinCurl in which the column was not
+                        // drawn at all, so the lip appeared a beat behind the
+                        // break that made it; starting level with the threshold
+                        // draws the smallest visible tube on the first frame.
                         current = target;
-                        current.Curl = 0f;
+                        current.Curl = Mathf.Min(target.Curl, BarrelLipBuilder.MinCurl);
                     }
 
                     // Carry the column with the crest before easing onto the

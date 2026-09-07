@@ -63,7 +63,9 @@ namespace GnarShredder.WaveLab
             ButtonClose,
             ButtonMenu,
             ButtonSurferMarkerOn,
-            ButtonSurferMarkerOff
+            ButtonSurferMarkerOff,
+            ButtonStanceRegular,
+            ButtonStanceGoofy
         }
 
         private static readonly Dictionary<Key, string> English = new()
@@ -158,7 +160,9 @@ namespace GnarShredder.WaveLab
             { Key.ButtonClose, "Close" },
             { Key.ButtonMenu, "Menu" },
             { Key.ButtonSurferMarkerOn, "Surfer marker: ON" },
-            { Key.ButtonSurferMarkerOff, "Surfer marker: OFF" }
+            { Key.ButtonSurferMarkerOff, "Surfer marker: OFF" },
+            { Key.ButtonStanceRegular, "Stance: REGULAR" },
+            { Key.ButtonStanceGoofy, "Stance: GOOFY" }
         };
 
         public static string Get(Key key) => English[key];

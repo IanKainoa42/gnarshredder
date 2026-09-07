@@ -613,5 +613,48 @@ namespace GnarShredder.WaveLab.Tests
             Object.DestroyImmediate(host);
             Object.DestroyImmediate(rider);
         }
+
+        /// <summary>
+        /// The riding eye is not allowed to sit on the back of the wave. The
+        /// shot already aims downwave, but the swing out of the paddling shot,
+        /// the glide lag and a pose that flickers in and out of standing can
+        /// each leave the eye behind the crest, so the floor is what actually
+        /// guarantees it.
+        /// </summary>
+        [Test]
+        public void RidingEyeIsHeldOnTheFaceSideOfTheWave()
+        {
+            var rider = new Vector3(-6f, 0.7f, 48.6f);
+
+            // The paddling shot: high and upwave, the worst case the swing
+            // starts from.
+            var behind = new Vector3(-6f, 11f, 44f);
+            var held = WaveLabCamera.FrontOfTheWave(behind, rider, 1f);
+            Assert.That(held.z, Is.GreaterThan(rider.z), "eye stayed on the back of the wave while riding");
+            Assert.That(held.x, Is.EqualTo(behind.x), "the floor moved the eye sideways");
+            Assert.That(held.y, Is.EqualTo(behind.y), "the floor changed the eye height");
+        }
+
+        [Test]
+        public void FrontFloorLeavesTheEyeAloneBeforeTheRiderstands()
+        {
+            var rider = new Vector3(-6f, 0.7f, 48.6f);
+            var behind = new Vector3(-6f, 11f, 44f);
+
+            // swing 0 is prone or sitting: Ian asked for the front-side shot
+            // only while riding, so the paddling camera must be untouched.
+            Assert.That(WaveLabCamera.FrontOfTheWave(behind, rider, 0f), Is.EqualTo(behind));
+        }
+
+        [Test]
+        public void FrontFloorNeverPullsAnAlreadyGoodShotBack()
+        {
+            var rider = new Vector3(-6f, 0.7f, 48.6f);
+            var far = new Vector3(-4f, 4.4f, 55.8f);
+
+            // A shot already out on the flat is further downwave than the floor
+            // asks for, and the floor is a maximum, not a target.
+            Assert.That(WaveLabCamera.FrontOfTheWave(far, rider, 1f), Is.EqualTo(far));
+        }
     }
 }

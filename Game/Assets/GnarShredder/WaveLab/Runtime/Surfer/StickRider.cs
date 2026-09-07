@@ -25,6 +25,20 @@ namespace GnarShredder.WaveLab
         /// a dead window under the swipe.</summary>
         private const float RideDecayRate = 2f;
 
+        /// <summary>How long a stand request stays live after the player lets
+        /// go. The request is a tap, not a hold — pressing it a beat early, as
+        /// the wave is still gathering under the board, is how a real take-off
+        /// is timed, and without a buffer that press lands on a tick where the
+        /// speed or wave check has not passed yet and is silently thrown away.
+        /// The player reads that as a broken button.</summary>
+        private const float StandBufferSeconds = 0.4f;
+
+        /// <summary>How much of the wipeout stress a rider still folded in the
+        /// crouch takes. A deep crouch is the most stable stance there is, so
+        /// holding it for <see cref="RiderPoseSolver.CrouchSeconds"/> must not
+        /// hand the extra time straight back as a fall.</summary>
+        private const float CrouchStressRelief = 0.35f;
+
         /// <summary>Leg segment lengths. The knee hangs a thigh below the hip
         /// and the foot a shin below the knee, so these set how far the feet
         /// fall from the pelvis at a given fold.</summary>
@@ -54,6 +68,8 @@ namespace GnarShredder.WaveLab
         private Vector3 _mountPosition;
         private Quaternion _mountRotation;
 
+        private float _standRequest;
+        private float _standSeconds;
         private float _wipeoutTimer;
         private float _standGrace;
         private Vector3 _tumbleVelocity;
@@ -141,21 +157,33 @@ namespace GnarShredder.WaveLab
                     : Mathf.Max(0f, _rideTimer - Time.deltaTime * RideDecayRate);
                 RideReady = _rideTimer >= RideConfirmSeconds &&
                             _board.Speed >= RiderPoseSolver.PopUpSpeed;
-                // Two separate memories, deliberately not merged. "Stand held"
-                // only unblocks standing mid-stroke, so the button can never
-                // stand a rider on flat water. "Already up" is last tick's pose
-                // and is what lets the solver switch to its ride-it-out
-                // threshold — merging them would let the button cheat past the
-                // wave check.
+                // Two separate memories, deliberately not merged. The stand
+                // request is the player committing to the wave and is required
+                // to leave the deck, but it can never stand a rider on flat
+                // water — the solver still wants the wave and the speed.
+                // "Already up" is last tick's pose and is what lets the solver
+                // switch to its ride-it-out threshold; merging them would let
+                // the button cheat past the wave check.
+                _standRequest = _board.Standing
+                    ? StandBufferSeconds
+                    : Mathf.Max(0f, _standRequest - Time.deltaTime);
                 var alreadyStanding = StandsOnTheBoard(Pose);
+                _standSeconds = alreadyStanding ? _standSeconds + Time.deltaTime : 0f;
                 Pose = RiderPoseSolver.Select(
                     _board.Speed,
                     _board.Steer,
                     _rideTimer >= RideConfirmSeconds,
                     _board.Sitting,
-                    _board.PaddleEffort > 0.05f,
-                    _board.Standing,
-                    alreadyStanding);
+                    _standRequest > 0f,
+                    alreadyStanding,
+                    _standSeconds);
+
+                // The request is spent the moment it lands, so one press is one
+                // take-off: a rider knocked prone mid-buffer has to ask again.
+                if (StandsOnTheBoard(Pose))
+                {
+                    _standRequest = 0f;
+                }
 
                 // A fall in progress outlives the pose that started it. A bore
                 // running the board down drops the pose to prone the moment it
@@ -174,6 +202,10 @@ namespace GnarShredder.WaveLab
                         _board.Steer,
                         _board.Speed)
                     : 0f;
+                if (Pose == RiderPose.PopUp)
+                {
+                    Stress *= CrouchStressRelief;
+                }
                 Balance = WipeoutSolver.Step(Balance, Stress, Time.deltaTime);
                 if (Balance <= 0f && footed)
                 {
@@ -256,6 +288,8 @@ namespace GnarShredder.WaveLab
             Stress = 0f;
             Pose = RiderPose.Prone;
             _rideTimer = 0f;
+            _standRequest = 0f;
+            _standSeconds = 0f;
             transform.SetParent(_mount, worldPositionStays: false);
             transform.localPosition = _mountPosition;
             transform.localRotation = _mountRotation;
@@ -318,6 +352,7 @@ namespace GnarShredder.WaveLab
         {
             GetPoseTargets(
                 pose,
+                Stance,
                 out var pelvisPosition,
                 out var pelvisEuler,
                 out var armLeftEuler,
@@ -417,6 +452,46 @@ namespace GnarShredder.WaveLab
             joint.localRotation = Quaternion.Slerp(joint.localRotation, Quaternion.Euler(targetEuler), blend);
         }
 
+        /// <summary>Which foot goes forward. Only mirrors the authored pose —
+        /// the weight shift the board feeds in below stays in board space,
+        /// because banking left is banking left whichever way the rider
+        /// stands.</summary>
+        public RiderStance Stance { get; set; } = RiderStance.Regular;
+
+        /// <summary>The authored targets reflected across the board's long
+        /// axis for a goofy-footer. A reflection negates the y and z of every
+        /// euler and swaps the limbs it maps onto each other; the thighs and
+        /// shins are left alone because the rig already builds the right thigh
+        /// as the mirror of the left, so the pair is its own reflection. The
+        /// pitch components survive untouched, which is what keeps
+        /// <see cref="GroundedPelvisHeight"/> giving the same answer in either
+        /// stance.</summary>
+        public static void GetPoseTargets(
+            RiderPose pose,
+            RiderStance stance,
+            out Vector3 pelvisPosition,
+            out Vector3 pelvisEuler,
+            out Vector3 armLeftEuler,
+            out Vector3 armRightEuler,
+            out Vector3 thighEuler,
+            out Vector3 shinEuler)
+        {
+            GetPoseTargets(
+                pose, out pelvisPosition, out pelvisEuler,
+                out armLeftEuler, out armRightEuler, out thighEuler, out shinEuler);
+            if (stance != RiderStance.Goofy)
+            {
+                return;
+            }
+
+            pelvisPosition.x = -pelvisPosition.x;
+            pelvisEuler = new Vector3(pelvisEuler.x, -pelvisEuler.y, -pelvisEuler.z);
+            var left = new Vector3(armRightEuler.x, -armRightEuler.y, -armRightEuler.z);
+            var right = new Vector3(armLeftEuler.x, -armLeftEuler.y, -armLeftEuler.z);
+            armLeftEuler = left;
+            armRightEuler = right;
+        }
+
         /// <summary>Authored joint targets per pose. Public so the foot-on-deck
         /// test drives the same numbers the rig does.</summary>
         public static void GetPoseTargets(
@@ -475,7 +550,18 @@ namespace GnarShredder.WaveLab
             }
         }
 
-        public static Material CreateMaterial(Color color)
+        public static Material CreateMaterial(Color color) => CreateMaterial(color, 0f);
+
+        /// <summary>
+        /// <paramref name="emission"/> is what makes a surface survive the neon
+        /// look. Water, lip and sparks are all unlit there, so the only light
+        /// the board ever gets is the blacklight key — a violet lamp on a
+        /// yellow deck, which is very nearly black, and is why the board reads
+        /// as missing rather than dark. Emission bypasses the light entirely,
+        /// so the board carries its own colour under the blacklight and is
+        /// simply washed out by the sun in daylight.
+        /// </summary>
+        public static Material CreateMaterial(Color color, float emission)
         {
             // Shader.Find and the pipeline's defaultMaterial return null in player
             // builds; the shipped Resources asset is the only reliable source.
@@ -499,6 +585,13 @@ namespace GnarShredder.WaveLab
             }
 
             material.SetColor("_BaseColor", color);
+            if (emission > 0f)
+            {
+                material.EnableKeyword("_EMISSION");
+                material.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+                material.SetColor("_EmissionColor", color * emission);
+            }
+
             return material;
         }
     }
