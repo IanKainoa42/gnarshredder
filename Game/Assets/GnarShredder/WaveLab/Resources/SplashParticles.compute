@@ -286,13 +286,32 @@ void EmitLip(uint3 id : SV_DispatchThreadID)
     // MaxAspect — the sparks ride the same ellipse the lip mesh is built on,
     // so changing one side alone tears the sheet off the tube.
     float b = clamp(faceHeight * 0.5, 0.25, 4.2);
-    float a = clamp(e.faceLength * 0.58, b * 1.6, b * 3.1);
+    float a = clamp(e.faceLength * 0.58, b * 1.6, b * 2.2);
     float centreForward = 0.92;
 
     float2 centreXZ = float2(e.x, e.crestZ) + dir * (a * centreForward);
     float centreY = e.troughEta + b;
 
-    float speed = a / max(fallTime, 0.2);
+    // Throw speed and tube length used to be one number (a / fallTime), so
+    // every trim of MaxAspect also slowed the sparks until they fell behind
+    // the crest — which is why the tube could not be shortened past an aspect
+    // of about 2.4. They are two requirements, so they are now two numbers:
+    //   fallSpeed  - fall geometry, scales with the ellipse the sheet rides;
+    //   throwSpeed - must at least match wave celerity or the wave overtakes
+    //                its own spray.
+    // Celerity comes off the *trough* depth: the crest cell's total depth
+    // includes the crest itself and would overstate it by exactly the height
+    // that makes the wave look like it is breaking.
+    int2 lipCell = clamp(
+        int2(round((float2(e.x, e.crestZ) - _GridOrigin.xy) / _CellSize.xy)),
+        int2(0, 0), _GridSize - int2(1, 1));
+    float4 lipHydro = _Hydrodynamics[lipCell];
+    float stillDepth = max(0.05, lipHydro.x - lipHydro.w);
+    float troughDepth = max(0.05, stillDepth + e.troughEta);
+    float celerity = sqrt(9.81 * troughDepth);
+
+    float fallSpeed = a / max(fallTime, 0.2);
+    float throwSpeed = max(fallSpeed, celerity);
     float3 pivot = float3(e.x, e.eta, e.crestZ);
     float curlScale = saturate(e.curl);
 
@@ -317,9 +336,9 @@ void EmitLip(uint3 id : SV_DispatchThreadID)
         p.position = pivot + (full - pivot) * curlScale;
 
         // Curving downward and forward trajectory matching the curling lip sheet
-        float lift = -abs(cosTheta) * speed * 0.5 + (Rand(seed + 3u) - 0.5) * 0.4;
+        float lift = -abs(cosTheta) * fallSpeed * 0.5 + (Rand(seed + 3u) - 0.5) * 0.4;
         float2 spread = float2(Rand(seed + 4u) - 0.5, Rand(seed + 5u) - 0.5) * 0.4;
-        p.velocity = float3(dir.x * (speed * 0.92) + spread.x, lift, dir.y * (speed * 0.92) + spread.y);
+        p.velocity = float3(dir.x * (throwSpeed * 0.92) + spread.x, lift, dir.y * (throwSpeed * 0.92) + spread.y);
 
         // Physics flight time to trough + linger as white impact foam
         float distY = max(0.05, p.position.y - e.troughEta);

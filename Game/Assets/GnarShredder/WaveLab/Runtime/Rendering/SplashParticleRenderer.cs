@@ -153,6 +153,9 @@ namespace GnarShredder.WaveLab
                     _compute.SetBuffer(_emitLipKernel, "_Particles", _particles);
                     _compute.SetBuffer(_emitLipKernel, "_Counter", _counter);
                     _compute.SetBuffer(_emitLipKernel, "_LipColumns", _lipColumns);
+                    // EmitLip floors its forward throw at wave celerity, which
+                    // it reads off the trough depth at the emitting column.
+                    _compute.SetTexture(_emitLipKernel, "_Hydrodynamics", snapshot.Hydrodynamics);
                     _compute.Dispatch(_emitLipKernel, (Grid.Width + 63) / 64, 1, 1);
                 }
 
