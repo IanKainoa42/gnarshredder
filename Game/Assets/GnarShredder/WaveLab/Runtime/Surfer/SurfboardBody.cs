@@ -19,8 +19,6 @@ namespace GnarShredder.WaveLab
             new Vector3(0.24f, -0.15f, 0f)   // right rail
         };
 
-        [SerializeField] private SurfboardTuning tuning = SurfboardTuning.Default;
-
         private Rigidbody _body;
         private WaterQueryService _query;
         private Material _ownedMaterial;
@@ -159,6 +157,12 @@ namespace GnarShredder.WaveLab
                 return;
             }
 
+            // Read once per tick from the live registry rather than held in a
+            // serialized field. The developer tuning panel writes there mid-ride,
+            // and a copy taken at spawn would leave every slider inert until the
+            // surfer was toggled off and on again.
+            var tuning = ControlTuning.Board;
+
             _currentWeightShift = Vector2.MoveTowards(
                 _currentWeightShift,
                 _targetWeightShift,
@@ -191,7 +195,8 @@ namespace GnarShredder.WaveLab
                 SubmergedFraction,
                 tuning);
             _body.AddForce(hydro);
-            _body.AddForce(SurfboardPhysics.PlaningLift(center, _body.linearVelocity, SubmergedFraction, tuning));
+            var lift = SurfboardPhysics.PlaningLift(center, _body.linearVelocity, SubmergedFraction, tuning);
+            _body.AddForceAtPosition(lift, transform.TransformPoint(new Vector3(0f, -0.15f, 0.20f)));
 
             if (SubmergedFraction > 0f)
             {
@@ -217,13 +222,39 @@ namespace GnarShredder.WaveLab
 
                     // Weight shifted back onto the tail frees the nose and dramatically boosts pivot authority
                     var tailPivotBoost = 1f + Mathf.Max(0f, -_currentWeightShift.y) * (tuning.TailPivotBoost - 1f);
-                    var steerAuthority = (tuning.SteerTorque +
-                                         tuning.CarveSteer * Mathf.Abs(Vector3.Dot(_body.linearVelocity, forward))) * tailPivotBoost;
+
+                    // Rail pressure saturates. Past a few m/s a board does not
+                    // keep gaining turn rate, it just holds a tighter line, so
+                    // this reads as an effective speed that tops out at
+                    // CarveSpeedReference instead of growing without bound.
+                    // Linear growth gave ride speed roughly eight times the yaw
+                    // authority of a standstill, so a light input snapped the
+                    // board off its own velocity vector and the lateral grip
+                    // then scrubbed the speed away — "very sharp and slows you
+                    // down". The tail boost stays on the base torque only:
+                    // pivoting on a weighted tail is a low-speed trick for
+                    // spinning to face a set, and letting it multiply the carve
+                    // term as well was most of that eightfold swing.
+                    var speedAlong = Mathf.Abs(Vector3.Dot(_body.linearVelocity, forward));
+                    var railSpeed = speedAlong * tuning.CarveSpeedReference /
+                                    (speedAlong + tuning.CarveSpeedReference);
+                    var steerAuthority = tuning.SteerTorque * tailPivotBoost +
+                                         tuning.CarveSteer * railSpeed;
                     _body.AddTorque(Vector3.up * (_steer * steerAuthority));
 
                     // Roll into turn combines steering input and lateral rail weight shift
                     var rollInput = Mathf.Clamp(_steer + _currentWeightShift.x, -1f, 1f);
                     _body.AddTorque(forward * (-rollInput * steerAuthority * 0.55f));
+
+                    // Fin directional stability and yaw rate damping prevents spin-outs
+                    var finTorque = SurfboardPhysics.ComputeFinTorque(
+                        transform.forward,
+                        _body.linearVelocity,
+                        _body.angularVelocity,
+                        center,
+                        SubmergedFraction,
+                        tuning);
+                    _body.AddTorque(finTorque);
                 }
             }
 

@@ -4,97 +4,132 @@ namespace GnarShredder.WaveLab.Tests
 {
     public sealed class RiderPoseTests
     {
+        // Standing is an input, not a consequence of going fast, so every case
+        // that expects the rider on their feet has to ask for it.
+        private const bool Asked = true;
+
         [Test]
         public void SlowBoardKeepsRiderProne()
         {
-            Assert.That(RiderPoseSolver.Select(0.5f, 0f, true), Is.EqualTo(RiderPose.Prone));
+            Assert.That(RiderPoseSolver.Select(0.5f, 0f, true, standing: Asked),
+                Is.EqualTo(RiderPose.Prone));
         }
 
         [Test]
         public void FastPaddleOutAgainstTheWaveStaysProne()
         {
-            Assert.That(RiderPoseSolver.Select(5f, 0f, false), Is.EqualTo(RiderPose.Prone),
+            Assert.That(RiderPoseSolver.Select(5f, 0f, false, standing: Asked),
+                Is.EqualTo(RiderPose.Prone),
                 "moving against the wave direction must never pop the rider up");
         }
 
         [Test]
         public void SprintPaddleSpeedStaysProne()
         {
-            Assert.That(RiderPoseSolver.Select(1.9f, 0f, true), Is.EqualTo(RiderPose.Prone));
+            Assert.That(RiderPoseSolver.Select(1.9f, 0f, true, standing: Asked),
+                Is.EqualTo(RiderPose.Prone));
+        }
+
+        [Test]
+        public void GoingFastOnAWaveIsNotEnoughOnItsOwn()
+        {
+            // The complaint this encodes: "this guy just pops up any time we're
+            // going fast, even if we're paddling out." Speed and a wave used to
+            // be the whole test, so the rider stood themselves up and the stand
+            // cue on the HUD was prompting for an input nothing required.
+            Assert.That(
+                RiderPoseSolver.Select(RiderPoseSolver.RideSpeed + 2f, 0f, true, standing: false),
+                Is.EqualTo(RiderPose.Prone),
+                "the rider may not leave the deck without being asked to");
+            Assert.That(
+                RiderPoseSolver.Select(RiderPoseSolver.RideSpeed + 2f, 0f, true, standing: Asked),
+                Is.Not.EqualTo(RiderPose.Prone),
+                "and asking, on a wave, with the speed, has to work");
+        }
+
+        [Test]
+        public void TheStandRequestIsOnlyNeededToGetUp()
+        {
+            // Releasing the button mid-ride must not drop the rider: once up,
+            // last tick's pose carries them and only DropSpeed ends it.
+            Assert.That(
+                RiderPoseSolver.Select(5f, 0f, true, standing: false, alreadyStanding: true),
+                Is.EqualTo(RiderPose.Riding),
+                "a tap stands you up; you do not have to hold it for the whole wave");
         }
 
         [Test]
         public void IntermediateSpeedPopsUp()
         {
-            Assert.That(RiderPoseSolver.Select(3f, 0f, true), Is.EqualTo(RiderPose.PopUp));
+            Assert.That(RiderPoseSolver.Select(3f, 0f, true, standing: Asked),
+                Is.EqualTo(RiderPose.PopUp));
         }
 
         [Test]
         public void FastStraightLineRides()
         {
-            Assert.That(RiderPoseSolver.Select(3.6f, 0.1f, true), Is.EqualTo(RiderPose.Riding));
+            Assert.That(RiderPoseSolver.Select(3.6f, 0.1f, true, standing: Asked),
+                Is.EqualTo(RiderPose.Riding));
         }
 
         [Test]
         public void HardSteerCarvesInBothDirections()
         {
-            Assert.That(RiderPoseSolver.Select(3.6f, 0.6f, true), Is.EqualTo(RiderPose.Carving));
-            Assert.That(RiderPoseSolver.Select(3.6f, -0.6f, true), Is.EqualTo(RiderPose.Carving));
+            Assert.That(RiderPoseSolver.Select(3.6f, 0.6f, true, standing: Asked),
+                Is.EqualTo(RiderPose.Carving));
+            Assert.That(RiderPoseSolver.Select(3.6f, -0.6f, true, standing: Asked),
+                Is.EqualTo(RiderPose.Carving));
         }
 
         [Test]
-        public void PaddlingHoldsTheRiderProneUntilReleased()
+        public void EveryTakeOffPassesThroughTheCrouch()
         {
-            Assert.That(RiderPoseSolver.Select(5f, 0f, true, paddling: true), Is.EqualTo(RiderPose.Prone),
-                "the last strokes down the face happen on the belly");
-            Assert.That(RiderPoseSolver.Select(5f, 0f, true, paddling: false), Is.EqualTo(RiderPose.Riding),
-                "releasing the paddle with the wave under the board is the pop-up");
-        }
-
-        [Test]
-        public void AStrokeTakenMidRideDoesNotFlattenTheRider()
-        {
+            // Ian asked for "an intermediate position — like a squat, duck, or
+            // kind of grabbing the rails" instead of standing all the way up in
+            // one go. The crouch pose was always authored; it was selected by
+            // speed alone, so a fast take-off skipped it entirely.
+            var fast = RiderPoseSolver.RideSpeed + 3f;
             Assert.That(
-                RiderPoseSolver.Select(5f, 0f, true, paddling: true, standing: true),
+                RiderPoseSolver.Select(fast, 0f, true, standing: Asked,
+                    alreadyStanding: true, sinceStood: 0f),
+                Is.EqualTo(RiderPose.PopUp),
+                "the first instant on your feet is a crouch however fast the board is");
+            Assert.That(
+                RiderPoseSolver.Select(fast, 0.9f, true, standing: Asked,
+                    alreadyStanding: true, sinceStood: RiderPoseSolver.CrouchSeconds * 0.5f),
+                Is.EqualTo(RiderPose.PopUp),
+                "and a hard carve inside the crouch window does not cut it short");
+            Assert.That(
+                RiderPoseSolver.Select(fast, 0f, true, standing: Asked,
+                    alreadyStanding: true, sinceStood: RiderPoseSolver.CrouchSeconds + 0.01f),
                 Is.EqualTo(RiderPose.Riding),
-                "hold-to-paddle means the stick is forward often; that must not undo a pop-up");
+                "and it does end — the crouch is a stage, not a stance");
         }
 
         [Test]
-        public void BeingUpAlreadyStillDoesNotSurviveLosingTheWave()
+        public void TheCrouchIsLongEnoughToSeeAndShortEnoughToRideOut()
         {
-            Assert.That(
-                RiderPoseSolver.Select(5f, 0f, false, paddling: false, standing: true),
-                Is.EqualTo(RiderPose.Prone),
-                "the standing feedback only relaxes the paddle gate, nothing else");
-            Assert.That(
-                RiderPoseSolver.Select(1f, 0f, true, paddling: false, standing: true),
-                Is.EqualTo(RiderPose.Prone),
-                "and it never outranks the speed threshold");
+            Assert.That(RiderPoseSolver.CrouchSeconds, Is.GreaterThan(0.25f),
+                "shorter than a few frames and the stage may as well not exist");
+            Assert.That(RiderPoseSolver.CrouchSeconds, Is.LessThan(1.5f),
+                "longer and the rider is stuck in a squat down the whole face");
         }
 
         [Test]
-        public void HoldingStandBringsTheRiderUpMidStroke()
+        public void TheCrouchNeverOutranksLosingTheWave()
         {
-            // The stand button feeds the same `standing` input the previous-pose
-            // feedback does, which is what lets it beat the paddle gate without
-            // making the player let go of the stick first.
             Assert.That(
-                RiderPoseSolver.Select(RiderPoseSolver.RideSpeed + 1f, 0f, true,
-                    paddling: true, standing: false),
+                RiderPoseSolver.Select(RiderPoseSolver.DropSpeed - 0.1f, 0f, true,
+                    standing: Asked, alreadyStanding: true, sinceStood: 0f),
                 Is.EqualTo(RiderPose.Prone),
-                "a stroke alone still keeps you down");
-            Assert.That(
-                RiderPoseSolver.Select(RiderPoseSolver.RideSpeed + 1f, 0f, true,
-                    paddling: true, standing: true),
-                Is.EqualTo(RiderPose.Riding));
+                "a crouch you are holding when the water runs out is still a wipe");
         }
 
         [Test]
         public void StandNeverBeatsSitting()
         {
             Assert.That(
-                RiderPoseSolver.Select(5f, 0f, true, sitting: true, standing: true),
+                RiderPoseSolver.Select(5f, 0f, true, sitting: true, standing: Asked),
                 Is.EqualTo(RiderPose.Sitting),
                 "pulling the stick back wins over a button still held from before");
         }
@@ -102,8 +137,10 @@ namespace GnarShredder.WaveLab.Tests
         [Test]
         public void SittingWinsAtAnySpeed()
         {
-            Assert.That(RiderPoseSolver.Select(0.2f, 0f, false, sitting: true), Is.EqualTo(RiderPose.Sitting));
-            Assert.That(RiderPoseSolver.Select(5f, 0.6f, true, sitting: true), Is.EqualTo(RiderPose.Sitting),
+            Assert.That(RiderPoseSolver.Select(0.2f, 0f, false, sitting: true),
+                Is.EqualTo(RiderPose.Sitting));
+            Assert.That(RiderPoseSolver.Select(5f, 0.6f, true, sitting: true, standing: Asked),
+                Is.EqualTo(RiderPose.Sitting),
                 "the surfer chose to sit; no speed may stand them up");
         }
 
@@ -133,7 +170,8 @@ namespace GnarShredder.WaveLab.Tests
         public void RiderGoesDownWhenTheRideActuallyDies()
         {
             Assert.That(
-                RiderPoseSolver.Select(RiderPoseSolver.DropSpeed - 0.1f, 0f, true, alreadyStanding: true),
+                RiderPoseSolver.Select(RiderPoseSolver.DropSpeed - 0.1f, 0f, true,
+                    alreadyStanding: true),
                 Is.EqualTo(RiderPose.Prone),
                 "the ride still has to end once the water runs out from under it");
         }
@@ -149,10 +187,9 @@ namespace GnarShredder.WaveLab.Tests
         public void HoldingStandCannotStandARiderOnFlatWater()
         {
             Assert.That(
-                RiderPoseSolver.Select(1.5f, 0f, false, standing: true),
+                RiderPoseSolver.Select(1.5f, 0f, false, standing: Asked),
                 Is.EqualTo(RiderPose.Prone),
-                "the stand request unblocks a stroke, it does not bypass the wave check");
+                "the stand request is a commitment to a wave, not a levitation button");
         }
-
     }
 }

@@ -25,12 +25,61 @@ namespace GnarShredder.WaveLab
         /// a dead window under the swipe.</summary>
         private const float RideDecayRate = 2f;
 
+        /// <summary>How long a stand request stays live after the player lets
+        /// go. The request is a tap, not a hold — pressing it a beat early, as
+        /// the wave is still gathering under the board, is how a real take-off
+        /// is timed, and without a buffer that press lands on a tick where the
+        /// speed or wave check has not passed yet and is silently thrown away.
+        /// The player reads that as a broken button.</summary>
+        private static float StandBufferSeconds => ControlTuning.StandBufferSeconds;
+
+        /// <summary>How much of the wipeout stress a rider still folded in the
+        /// crouch takes. A deep crouch is the most stable stance there is, so
+        /// holding it for <see cref="RiderPoseSolver.CrouchSeconds"/> must not
+        /// hand the extra time straight back as a fall.</summary>
+        private const float CrouchStressRelief = 0.35f;
+
         /// <summary>Leg segment lengths. The knee hangs a thigh below the hip
         /// and the foot a shin below the knee, so these set how far the feet
         /// fall from the pelvis at a given fold.</summary>
         public const float ThighLength = 0.42f;
 
         public const float ShinLength = 0.4f;
+
+        /// <summary>Arm segment length and where the shoulders sit on the
+        /// chest. <see cref="BuildFigure"/> and the reach test read the same
+        /// three numbers, so an arm pose authored against one cannot drift
+        /// from the rig the other builds.</summary>
+        public const float ArmLength = 0.55f;
+
+        public const float ShoulderHalfWidth = 0.2f;
+
+        public const float ShoulderHeight = 0.45f;
+
+        public const float HipHalfWidth = 0.11f;
+
+        /// <summary>Where the hand lands, in chest space, for an arm carrying
+        /// this local euler. Chest +x is the rider's right, so a left hand
+        /// with a positive x has swung across the body.</summary>
+        public static Vector3 HandOffset(Vector3 armEuler, bool left)
+        {
+            var shoulder = new Vector3(left ? -ShoulderHalfWidth : ShoulderHalfWidth, ShoulderHeight, 0f);
+            return shoulder + Quaternion.Euler(armEuler) * (Vector3.down * ArmLength);
+        }
+
+        /// <summary>Where the knee and the foot land, in pelvis space, for a
+        /// leg carrying these local eulers. The shin hangs off the thigh, so
+        /// its euler is read in the thigh's frame exactly as the rig nests the
+        /// two transforms; a foot computed any other way would agree with the
+        /// pose table but not with what is on screen.</summary>
+        public static void LegOffsets(Vector3 thighEuler, Vector3 shinEuler, bool left, out Vector3 knee, out Vector3 foot)
+        {
+            var hip = new Vector3(left ? -HipHalfWidth : HipHalfWidth, 0f, 0f);
+            var thigh = Quaternion.Euler(left ? thighEuler : Reflected(thighEuler));
+            knee = hip + thigh * (Vector3.down * ThighLength);
+            var shin = thigh * Quaternion.Euler(left ? shinEuler : Reflected(shinEuler));
+            foot = knee + shin * (Vector3.down * ShinLength);
+        }
 
         /// <summary>How hard the water slows a tumbling body, per second.</summary>
         private const float TumbleDrag = 1.8f;
@@ -54,6 +103,8 @@ namespace GnarShredder.WaveLab
         private Vector3 _mountPosition;
         private Quaternion _mountRotation;
 
+        private float _standRequest;
+        private float _standSeconds;
         private float _wipeoutTimer;
         private float _standGrace;
         private Vector3 _tumbleVelocity;
@@ -61,6 +112,7 @@ namespace GnarShredder.WaveLab
 
         private Transform _pelvis;
         private Transform _chest;
+        private Transform _head;
         private Transform _armLeft;
         private Transform _armRight;
         private Transform _thighLeft;
@@ -141,21 +193,33 @@ namespace GnarShredder.WaveLab
                     : Mathf.Max(0f, _rideTimer - Time.deltaTime * RideDecayRate);
                 RideReady = _rideTimer >= RideConfirmSeconds &&
                             _board.Speed >= RiderPoseSolver.PopUpSpeed;
-                // Two separate memories, deliberately not merged. "Stand held"
-                // only unblocks standing mid-stroke, so the button can never
-                // stand a rider on flat water. "Already up" is last tick's pose
-                // and is what lets the solver switch to its ride-it-out
-                // threshold — merging them would let the button cheat past the
-                // wave check.
+                // Two separate memories, deliberately not merged. The stand
+                // request is the player committing to the wave and is required
+                // to leave the deck, but it can never stand a rider on flat
+                // water — the solver still wants the wave and the speed.
+                // "Already up" is last tick's pose and is what lets the solver
+                // switch to its ride-it-out threshold; merging them would let
+                // the button cheat past the wave check.
+                _standRequest = _board.Standing
+                    ? StandBufferSeconds
+                    : Mathf.Max(0f, _standRequest - Time.deltaTime);
                 var alreadyStanding = StandsOnTheBoard(Pose);
+                _standSeconds = alreadyStanding ? _standSeconds + Time.deltaTime : 0f;
                 Pose = RiderPoseSolver.Select(
                     _board.Speed,
                     _board.Steer,
                     _rideTimer >= RideConfirmSeconds,
                     _board.Sitting,
-                    _board.PaddleEffort > 0.05f,
-                    _board.Standing,
-                    alreadyStanding);
+                    _standRequest > 0f,
+                    alreadyStanding,
+                    _standSeconds);
+
+                // The request is spent the moment it lands, so one press is one
+                // take-off: a rider knocked prone mid-buffer has to ask again.
+                if (StandsOnTheBoard(Pose))
+                {
+                    _standRequest = 0f;
+                }
 
                 // A fall in progress outlives the pose that started it. A bore
                 // running the board down drops the pose to prone the moment it
@@ -174,6 +238,10 @@ namespace GnarShredder.WaveLab
                         _board.Steer,
                         _board.Speed)
                     : 0f;
+                if (Pose == RiderPose.PopUp)
+                {
+                    Stress *= CrouchStressRelief;
+                }
                 Balance = WipeoutSolver.Step(Balance, Stress, Time.deltaTime);
                 if (Balance <= 0f && footed)
                 {
@@ -256,6 +324,8 @@ namespace GnarShredder.WaveLab
             Stress = 0f;
             Pose = RiderPose.Prone;
             _rideTimer = 0f;
+            _standRequest = 0f;
+            _standSeconds = 0f;
             transform.SetParent(_mount, worldPositionStays: false);
             transform.localPosition = _mountPosition;
             transform.localRotation = _mountRotation;
@@ -283,15 +353,20 @@ namespace GnarShredder.WaveLab
             head.name = "Head";
             Destroy(head.GetComponent<Collider>());
             head.GetComponent<MeshRenderer>().sharedMaterial = _material;
-            head.transform.SetParent(_chest, false);
-            head.transform.localPosition = new Vector3(0f, 0.62f, 0f);
-            head.transform.localScale = Vector3.one * 0.22f;
+            _head = head.transform;
+            _head.SetParent(_chest, false);
+            _head.localPosition = new Vector3(0f, 0.62f, 0f);
+            // Longer front to back than side to side. A sphere is the same
+            // shape from every angle, so the neck could turn all it liked and
+            // nothing on screen would move; this is the least geometry that
+            // makes the gaze readable.
+            _head.localScale = new Vector3(0.2f, 0.23f, 0.26f);
 
-            _armLeft = Limb("Arm L", _chest, new Vector3(-0.2f, 0.45f, 0f), 0.55f, 0.09f, up: false);
-            _armRight = Limb("Arm R", _chest, new Vector3(0.2f, 0.45f, 0f), 0.55f, 0.09f, up: false);
-            _thighLeft = Limb("Thigh L", _pelvis, new Vector3(-0.11f, 0f, 0f), ThighLength, 0.11f, up: false);
+            _armLeft = Limb("Arm L", _chest, new Vector3(-ShoulderHalfWidth, ShoulderHeight, 0f), ArmLength, 0.09f, up: false);
+            _armRight = Limb("Arm R", _chest, new Vector3(ShoulderHalfWidth, ShoulderHeight, 0f), ArmLength, 0.09f, up: false);
+            _thighLeft = Limb("Thigh L", _pelvis, new Vector3(-HipHalfWidth, 0f, 0f), ThighLength, 0.11f, up: false);
             _shinLeft = Limb("Shin L", _thighLeft, new Vector3(0f, -ThighLength, 0f), ShinLength, 0.09f, up: false);
-            _thighRight = Limb("Thigh R", _pelvis, new Vector3(0.11f, 0f, 0f), ThighLength, 0.11f, up: false);
+            _thighRight = Limb("Thigh R", _pelvis, new Vector3(HipHalfWidth, 0f, 0f), ThighLength, 0.11f, up: false);
             _shinRight = Limb("Shin R", _thighRight, new Vector3(0f, -ThighLength, 0f), ShinLength, 0.09f, up: false);
 
             ApplyPose(RiderPose.Prone, 1f);
@@ -318,46 +393,27 @@ namespace GnarShredder.WaveLab
         {
             GetPoseTargets(
                 pose,
+                Stance,
                 out var pelvisPosition,
                 out var pelvisEuler,
                 out var armLeftEuler,
                 out var armRightEuler,
                 out var thighEuler,
                 out var shinEuler);
+            var chestEuler = Vector3.zero;
 
             if (_board != null)
             {
-                var shift = _board.WeightShift;
-                // Longitudinal weight shift: lean forward into glide or back onto tail
-                pelvisPosition.z += shift.y * 0.16f;
-                pelvisPosition.y += shift.y > 0f ? -shift.y * 0.04f : 0f;
-                // Lateral weight shift: bank hips and twist torso into the carve
-                pelvisPosition.x += shift.x * 0.16f;
-                pelvisEuler.z += -shift.x * 24f;
-                pelvisEuler.y += -shift.x * 18f;
-
-                if (StandsOnTheBoard(pose))
-                {
-                    // Athletic crouch into carves: lower hips and flex knees
-                    var carveAmount = Mathf.Abs(shift.x);
-                    pelvisPosition.y -= carveAmount * 0.07f;
-                    thighEuler.x -= carveAmount * 14f;
-                    shinEuler.x += carveAmount * 18f;
-
-                    // Counterbalance arms: inside arm reaches toward water/face, outside arm swings across
-                    var lateral = shift.x;
-                    armLeftEuler.x += lateral * 22f;
-                    armLeftEuler.z += -lateral * 26f;
-                    armLeftEuler.y += lateral * 16f;
-
-                    armRightEuler.x += -lateral * 22f;
-                    armRightEuler.z += -lateral * 26f;
-                    armRightEuler.y += lateral * 16f;
-
-                    // Pumping longitudinal drive: reach arms forward in trim, flare on stall
-                    armLeftEuler.x += shift.y * 14f;
-                    armRightEuler.x += shift.y * 14f;
-                }
+                ApplyWeightShift(
+                    pose,
+                    _board.WeightShift,
+                    ref pelvisPosition,
+                    ref pelvisEuler,
+                    ref chestEuler,
+                    ref armLeftEuler,
+                    ref armRightEuler,
+                    ref thighEuler,
+                    ref shinEuler);
             }
 
             // Feet last: the pose's pelvis height and the weight shift are both
@@ -369,15 +425,107 @@ namespace GnarShredder.WaveLab
 
             _pelvis.localPosition = Vector3.Lerp(_pelvis.localPosition, pelvisPosition, blend);
             BlendJoint(_pelvis, pelvisEuler, blend);
+            BlendJoint(_chest, chestEuler, blend);
+            BlendRotation(_head, HeadRotation(pelvisEuler, chestEuler), blend);
             BlendJoint(_armLeft, armLeftEuler, blend);
             BlendJoint(_armRight, armRightEuler, blend);
-            // Right thigh mirrors left across the board so the sitting straddle
-            // hangs one leg down each rail; standing poses have z = 0 and are
-            // unaffected.
+            // The right leg is the left leg reflected across the board, which is
+            // what hangs the sitting straddle one leg down each rail. The shin
+            // takes the same reflection as the thigh: it carries no yaw or roll
+            // in any pose authored so far, but a pose that gave it one would
+            // otherwise splay a single knee and read as a broken joint.
             BlendJoint(_thighLeft, thighEuler, blend);
-            BlendJoint(_thighRight, new Vector3(thighEuler.x, -thighEuler.y, -thighEuler.z), blend);
+            BlendJoint(_thighRight, Reflected(thighEuler), blend);
             BlendJoint(_shinLeft, shinEuler, blend);
-            BlendJoint(_shinRight, shinEuler, blend);
+            BlendJoint(_shinRight, Reflected(shinEuler), blend);
+        }
+
+        /// <summary>Folds the board's weight shift into an authored pose.
+        ///
+        /// Static and public because the stance symmetry lives in this
+        /// arithmetic rather than in the rig: a goofy rider under a given lean
+        /// has to come out as the exact mirror of a regular rider under the
+        /// opposite lean, and the test that pins that has to drive the same
+        /// numbers the rig does. It holds here even though the offsets land on
+        /// an already-mirrored pose, because every lateral term is odd in the
+        /// shift and the two arms carry equal and opposite ones — flip the
+        /// lean, flip the offset, and the reflection puts it back.</summary>
+        public static void ApplyWeightShift(
+            RiderPose pose,
+            Vector2 shift,
+            ref Vector3 pelvisPosition,
+            ref Vector3 pelvisEuler,
+            ref Vector3 chestEuler,
+            ref Vector3 armLeftEuler,
+            ref Vector3 armRightEuler,
+            ref Vector3 thighEuler,
+            ref Vector3 shinEuler)
+        {
+            // Longitudinal weight shift: lean forward into glide or back onto tail
+            pelvisPosition.z += shift.y * 0.16f;
+            pelvisPosition.y += shift.y > 0f ? -shift.y * 0.04f : 0f;
+            // Lateral weight shift: bank hips and twist torso into the carve
+            pelvisPosition.x += shift.x * 0.16f;
+            pelvisEuler.z += -shift.x * 24f;
+            pelvisEuler.y += -shift.x * 18f;
+
+            if (!StandsOnTheBoard(pose))
+            {
+                return;
+            }
+
+            // Athletic crouch into carves: lower hips and flex knees
+            var carveAmount = Mathf.Abs(shift.x);
+            pelvisPosition.y -= carveAmount * 0.07f;
+            thighEuler.x -= carveAmount * 14f;
+            shinEuler.x += carveAmount * 18f;
+
+            // Hip and shoulder separation. A surfer's chest leads the hips into
+            // a turn and stays open toward the wave instead of travelling with
+            // the pelvis; a spine welded straight is the clearest tell that a
+            // figure is being carried by the board rather than riding it.
+            chestEuler.y += -shift.x * 20f;
+            chestEuler.z += shift.x * 8f;
+
+            // Counterbalance arms: inside arm reaches toward water/face, outside arm swings across
+            var lateral = shift.x;
+            armLeftEuler.x += lateral * 22f;
+            armLeftEuler.z += -lateral * 26f;
+            armLeftEuler.y += lateral * 16f;
+
+            armRightEuler.x += -lateral * 22f;
+            armRightEuler.z += -lateral * 26f;
+            armRightEuler.y += lateral * 16f;
+
+            // Pumping longitudinal drive: reach arms forward in trim, flare on stall
+            armLeftEuler.x += shift.y * 14f;
+            armRightEuler.x += shift.y * 14f;
+        }
+
+        /// <summary>An euler reflected across the board's long axis: the pitch
+        /// survives, the yaw and the roll flip. It is the whole of what a goofy
+        /// stance is, and the same reflection is what hangs the right leg down
+        /// the opposite rail from the left.</summary>
+        public static Vector3 Reflected(Vector3 euler) => new Vector3(euler.x, -euler.y, -euler.z);
+
+        /// <summary>How much of the torso's rotation the neck takes back.</summary>
+        public const float HeadFreedom = 0.7f;
+
+        /// <summary>The head's local rotation: a partial inverse of everything
+        /// the spine below it is doing. The head is the one part of a surfer
+        /// that does not travel with the body — it levels out of the paddling
+        /// arch instead of driving into the deck, and once the stance yaw
+        /// appears it swings from facing across the board to looking down the
+        /// line. Welded to the chest it reads as a mannequin the board is
+        /// carrying.
+        ///
+        /// A partial inverse rather than a negated euler, because the negation
+        /// is only the inverse for one axis at a time. Both forms mirror the
+        /// same way, so the goofy rider looks down his own line.</summary>
+        public static Quaternion HeadRotation(Vector3 pelvisEuler, Vector3 chestEuler)
+        {
+            var spine = Quaternion.Euler(pelvisEuler) * Quaternion.Euler(chestEuler);
+            return Quaternion.Slerp(Quaternion.identity, Quaternion.Inverse(spine), HeadFreedom);
         }
 
         /// <summary>How far below the pelvis the sole ends up, in rider-root
@@ -417,8 +565,62 @@ namespace GnarShredder.WaveLab
             joint.localRotation = Quaternion.Slerp(joint.localRotation, Quaternion.Euler(targetEuler), blend);
         }
 
+        private static void BlendRotation(Transform joint, Quaternion target, float blend)
+        {
+            joint.localRotation = Quaternion.Slerp(joint.localRotation, target, blend);
+        }
+
+        /// <summary>Which foot goes forward. Only mirrors the authored pose —
+        /// the weight shift the board feeds in below stays in board space,
+        /// because banking left is banking left whichever way the rider
+        /// stands.</summary>
+        public RiderStance Stance { get; set; } = RiderStance.Regular;
+
+        /// <summary>The authored targets reflected across the board's long
+        /// axis for a goofy-footer. A reflection negates the y and z of every
+        /// euler and swaps the limbs it maps onto each other; the thighs and
+        /// shins are left alone because the rig already builds the right thigh
+        /// as the mirror of the left, so the pair is its own reflection. The
+        /// pitch components survive untouched, which is what keeps
+        /// <see cref="GroundedPelvisHeight"/> giving the same answer in either
+        /// stance.</summary>
+        public static void GetPoseTargets(
+            RiderPose pose,
+            RiderStance stance,
+            out Vector3 pelvisPosition,
+            out Vector3 pelvisEuler,
+            out Vector3 armLeftEuler,
+            out Vector3 armRightEuler,
+            out Vector3 thighEuler,
+            out Vector3 shinEuler)
+        {
+            GetPoseTargets(
+                pose, out pelvisPosition, out pelvisEuler,
+                out armLeftEuler, out armRightEuler, out thighEuler, out shinEuler);
+            if (stance != RiderStance.Goofy)
+            {
+                return;
+            }
+
+            pelvisPosition.x = -pelvisPosition.x;
+            pelvisEuler = new Vector3(pelvisEuler.x, -pelvisEuler.y, -pelvisEuler.z);
+            var left = new Vector3(armRightEuler.x, -armRightEuler.y, -armRightEuler.z);
+            var right = new Vector3(armLeftEuler.x, -armLeftEuler.y, -armLeftEuler.z);
+            armLeftEuler = left;
+            armRightEuler = right;
+        }
+
         /// <summary>Authored joint targets per pose. Public so the foot-on-deck
-        /// test drives the same numbers the rig does.</summary>
+        /// test drives the same numbers the rig does.
+        ///
+        /// Two signs in here read backwards and were both wrong until measured
+        /// rather than eyeballed. The pelvis yaw is positive for a regular
+        /// footer: it swings the rider's left hip toward the nose, which is
+        /// what "left foot forward" means, and puts his back to the left rail.
+        /// The arm roll opens an arm away from the body when it is negative on
+        /// the left and positive on the right; authored the other way round,
+        /// as all five poses were, both hands swing across the chest and past
+        /// the opposite hip. <see cref="HandOffset"/> is the way to check.</summary>
         public static void GetPoseTargets(
             RiderPose pose,
             out Vector3 pelvisPosition,
@@ -431,51 +633,84 @@ namespace GnarShredder.WaveLab
             switch (pose)
             {
                 case RiderPose.PopUp:
-                    pelvisPosition = new Vector3(0f, 0.42f, 0f);
-                    pelvisEuler = new Vector3(22f, -70f, 0f);
-                    armLeftEuler = new Vector3(35f, 0f, 55f);
-                    armRightEuler = new Vector3(35f, 0f, -55f);
-                    thighEuler = new Vector3(-70f, 0f, 0f);
-                    shinEuler = new Vector3(85f, 0f, 0f);
+                    // The compressed crouch, hands down to the rails. The knee
+                    // fold is what makes this read, not the authored height:
+                    // GroundedPelvisHeight lifts every standing pose to keep
+                    // its soles on the deck, so the authored y is slack and the
+                    // summed pitches set where the pelvis actually lands. At a
+                    // 85 degree knee the crouch sat at 0.63 against carving's
+                    // 0.77 — fourteen centimetres, which read as "hard to see".
+                    // Folding to 112 drops it to 0.49, twice the separation.
+                    pelvisPosition = new Vector3(0f, 0.30f, 0f);
+                    pelvisEuler = new Vector3(34f, 70f, 0f);
+                    armLeftEuler = new Vector3(72f, 0f, -28f);
+                    armRightEuler = new Vector3(72f, 0f, 28f);
+                    thighEuler = new Vector3(-95f, 0f, 0f);
+                    shinEuler = new Vector3(112f, 0f, 0f);
                     break;
                 case RiderPose.Riding:
                     pelvisPosition = new Vector3(0f, 0.62f, 0f);
-                    pelvisEuler = new Vector3(8f, -70f, 0f);
-                    armLeftEuler = new Vector3(0f, 0f, 62f);
-                    armRightEuler = new Vector3(0f, 0f, -62f);
+                    pelvisEuler = new Vector3(8f, 70f, 0f);
+                    armLeftEuler = new Vector3(0f, 0f, -62f);
+                    armRightEuler = new Vector3(0f, 0f, 62f);
                     thighEuler = new Vector3(-28f, 0f, 0f);
                     shinEuler = new Vector3(34f, 0f, 0f);
                     break;
                 case RiderPose.Carving:
                     pelvisPosition = new Vector3(0f, 0.5f, 0f);
-                    pelvisEuler = new Vector3(18f, -70f, 0f);
-                    armLeftEuler = new Vector3(-15f, 0f, 78f);
-                    armRightEuler = new Vector3(15f, 0f, -78f);
+                    pelvisEuler = new Vector3(18f, 70f, 0f);
+                    armLeftEuler = new Vector3(-15f, 0f, -78f);
+                    armRightEuler = new Vector3(15f, 0f, 78f);
                     thighEuler = new Vector3(-44f, 0f, 0f);
                     shinEuler = new Vector3(52f, 0f, 0f);
                     break;
                 case RiderPose.Sitting:
                     // Astride the board, torso upright facing the nose, legs
                     // dangling one off each rail — the pivot-and-wait stance.
-                    pelvisPosition = new Vector3(0f, 0.4f, -0.15f);
+                    // The seat height is the deck, not a guess: sitting is the
+                    // one pose GroundedPelvisHeight leaves alone, so nothing
+                    // downstream corrects it. At the authored 0.4 the hip rode
+                    // 0.37 m over the deck — near three times the prone hip —
+                    // and once the legs stopped splaying backwards and started
+                    // hanging, that gap read as a rider levitating over his own
+                    // board. A straddled hip sits about where a prone one does.
+                    pelvisPosition = new Vector3(0f, 0.17f, -0.15f);
                     pelvisEuler = new Vector3(5f, 0f, 0f);
-                    armLeftEuler = new Vector3(10f, 0f, 28f);
-                    armRightEuler = new Vector3(10f, 0f, -28f);
-                    thighEuler = new Vector3(55f, 0f, 35f);
-                    shinEuler = new Vector3(30f, 0f, 0f);
+                    armLeftEuler = new Vector3(10f, 0f, -28f);
+                    armRightEuler = new Vector3(10f, 0f, 28f);
+                    // Rolled out over the rails, not across them. A positive
+                    // roll on the left thigh swings that knee toward +x, which
+                    // is the board's right — authored that way, the straddle
+                    // came out with the legs crossed and each shin hanging down
+                    // the wrong rail. The thigh barely pitches back: the legs
+                    // hang, and the knee bend is what trails the shins into the
+                    // water rather than sticking them off the tail.
+                    thighEuler = new Vector3(10f, 0f, -40f);
+                    shinEuler = new Vector3(15f, 0f, 40f);
                     break;
                 default: // Prone — paddling flat on the deck, head toward the nose.
                     pelvisPosition = new Vector3(0f, 0.16f, -0.25f);
                     pelvisEuler = new Vector3(82f, 0f, 0f);
-                    armLeftEuler = new Vector3(-40f, 0f, 75f);
-                    armRightEuler = new Vector3(-40f, 0f, -75f);
+                    armLeftEuler = new Vector3(-40f, 0f, -75f);
+                    armRightEuler = new Vector3(-40f, 0f, 75f);
                     thighEuler = new Vector3(-4f, 0f, 0f);
                     shinEuler = new Vector3(6f, 0f, 0f);
                     break;
             }
         }
 
-        public static Material CreateMaterial(Color color)
+        public static Material CreateMaterial(Color color) => CreateMaterial(color, 0f);
+
+        /// <summary>
+        /// <paramref name="emission"/> is what makes a surface survive the neon
+        /// look. Water, lip and sparks are all unlit there, so the only light
+        /// the board ever gets is the blacklight key — a violet lamp on a
+        /// yellow deck, which is very nearly black, and is why the board reads
+        /// as missing rather than dark. Emission bypasses the light entirely,
+        /// so the board carries its own colour under the blacklight and is
+        /// simply washed out by the sun in daylight.
+        /// </summary>
+        public static Material CreateMaterial(Color color, float emission)
         {
             // Shader.Find and the pipeline's defaultMaterial return null in player
             // builds; the shipped Resources asset is the only reliable source.
@@ -499,6 +734,13 @@ namespace GnarShredder.WaveLab
             }
 
             material.SetColor("_BaseColor", color);
+            if (emission > 0f)
+            {
+                material.EnableKeyword("_EMISSION");
+                material.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+                material.SetColor("_EmissionColor", color * emission);
+            }
+
             return material;
         }
     }

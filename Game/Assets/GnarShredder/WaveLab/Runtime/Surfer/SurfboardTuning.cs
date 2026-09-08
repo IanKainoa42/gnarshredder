@@ -48,8 +48,11 @@ namespace GnarShredder.WaveLab
         [Tooltip("Extra lateral grip per m/s of along-board speed (N·s²/m²). The rail bites harder the faster the board moves, so turns carve instead of drifting.")]
         public float CarveGrip;
 
-        [Tooltip("Extra steer torque per m/s of along-board speed (N·m·s/m) — rail pressure grows with speed.")]
+        [Tooltip("Extra steer torque per m/s of along-board speed (N·m·s/m) — rail pressure grows with speed, saturating at CarveSpeedReference.")]
         public float CarveSteer;
+
+        [Tooltip("Speed at which rail pressure is half saturated (m/s). Past a few m/s a board holds a tighter line rather than turning faster.")]
+        public float CarveSpeedReference;
 
         [Tooltip("Max longitudinal displacement of rider center of mass along the board (m). Positive = nose/glide, negative = tail/pivot.")]
         public float MaxLongitudinalShift;
@@ -81,18 +84,18 @@ namespace GnarShredder.WaveLab
             // ≈ 0.10 m — the deck rides awash instead of hiding under the surface.
             BuoyancyStrength = 300f,
             ProbeSubmersionRange = 0.18f,
-            VerticalDamping = 120f,
+            VerticalDamping = 140f,
             LateralGrip = 220f,
             ForwardDrag = 45f,
             RollerPush = 1200f,
             // Terminal paddle speed = PaddleThrust / ForwardDrag ≈ 1.9 m/s, a strong
             // surfer's sprint paddle, reached in ~1.6 s (tau = mass/ForwardDrag).
-            PaddleThrust = 85f,
+            PaddleThrust = 75f,
             SteerTorque = 115f,
-            RightingTorque = 150f,
+            RightingTorque = 175f,
             PlaningLift = 6f,
-            // Sprint terminal speed ≈ 1.8 × 1.9 ≈ 3.4 m/s — a burst, not a cruise.
-            SprintThrust = 1.8f,
+            // Sprint terminal speed ≈ 1.4 × 1.66 ≈ 2.3 m/s — strong sprint paddle, not a speedboat.
+            SprintThrust = 1.4f,
             SitPivotBoost = 2.5f,
             // Tau = mass/SitDrag ≈ 0.8 s: sitting sheds way quickly, which is
             // exactly what makes the pivot feel planted.
@@ -100,11 +103,12 @@ namespace GnarShredder.WaveLab
             // At 4 m/s these roughly double both grip and steer authority.
             CarveGrip = 40f,
             CarveSteer = 28f,
-            MaxLongitudinalShift = 0.35f,
-            MaxLateralShift = 0.15f,
+            CarveSpeedReference = 2.5f,
+            MaxLongitudinalShift = 0.10f,
+            MaxLateralShift = 0.08f,
             WeightShiftRate = 12f,
             PlaningDragRelief = 0.55f,
-            RailCarveForce = 32f,
+            RailCarveForce = 24f,
             TailPivotBoost = 3.5f,
             TailDrag = 65f,
             WaveNormalAlignment = 0.85f

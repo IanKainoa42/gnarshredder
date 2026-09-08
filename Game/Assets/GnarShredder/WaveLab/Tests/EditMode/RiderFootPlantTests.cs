@@ -83,5 +83,21 @@ namespace GnarShredder.WaveLab.Tests
             Assert.That(StickRider.FootDrop(20f, -50f, 30f),
                 Is.EqualTo(StickRider.FootDrop(0f, -30f, 30f)).Within(1e-5f));
         }
+
+        /// <summary>The visual lift raises the board and the rider by the same
+        /// amount, so the plane the feet stand on is unmoved in rider-local
+        /// space. If the two ever drift apart the rider walks through the deck
+        /// or hovers over it, and neither shows up in a lift constant read on
+        /// its own.</summary>
+        [Test]
+        public void VisualLiftMovesTheBoardAndTheRiderTogether()
+        {
+            var deck = SurferRig.DeckCentreHeight + SurferRig.VisualLift;
+            var rider = SurferRig.RiderRootHeight + SurferRig.VisualLift;
+            Assert.That(
+                deck + SurferRig.DeckThickness * 0.5f - rider,
+                Is.EqualTo(SurferRig.DeckTopAboveRider).Within(1e-5f),
+                "the lift moved the deck out from under the rider's feet");
+        }
     }
 }

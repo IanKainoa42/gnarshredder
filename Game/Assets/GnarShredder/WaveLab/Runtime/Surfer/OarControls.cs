@@ -65,12 +65,12 @@ namespace GnarShredder.WaveLab
         /// <summary>Longer than this and the thumb is an oar in the water, not
         /// a stroke. Set past a comfortable tap but well short of a deliberate
         /// hold, so neither gesture has to be performed carefully.</summary>
-        public const float HoldSeconds = 0.26f;
+        public static float HoldSeconds => ControlTuning.OarHoldSeconds;
 
         /// <summary>How long a pop-up request stays asserted. Only long enough
         /// for the pose solver to see it — <see cref="StickRider"/> remembers
         /// the pose from there, so nothing needs a toggle.</summary>
-        public const float StandHoldSeconds = 0.6f;
+        public static float StandHoldSeconds => ControlTuning.OarStandHoldSeconds;
 
         /// <summary>Stroke interval that counts as flat out. Measured
         /// release to release, and deliberately clear of
@@ -133,11 +133,11 @@ namespace GnarShredder.WaveLab
 
         /// <summary>Cadence above which the stroke is a sprint. Only reachable
         /// by alternating near <see cref="FastStrokeSeconds"/>.</summary>
-        public const float SprintThrust = 0.9f;
+        public static float SprintThrust => ControlTuning.OarSprintThrust;
 
         /// <summary>How fast the pivot builds. Instant would snap the board
         /// (and the chase camera with it) the moment a thumb landed.</summary>
-        public const float SteerRatePerSecond = 7f;
+        public static float SteerRatePerSecond => ControlTuning.OarSteerRate;
 
         /// <summary>Hands off this long with the board stopped and the rider
         /// sits up on their own.</summary>
@@ -341,7 +341,7 @@ namespace GnarShredder.WaveLab
             var resting = !anyDown && time - _lastActivityTime >= IdleSitSeconds;
 
             var weightX = _steer;
-            var weightY = bothHold ? -1f : Mathf.Clamp(_thrust * 1.2f, -1f, 1f);
+            var weightY = bothHold ? -1f : Mathf.Clamp(_thrust * 0.35f, -1f, 1f);
 
             return new OarCommand
             {

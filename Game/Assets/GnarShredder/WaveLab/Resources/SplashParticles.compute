@@ -6,6 +6,8 @@
 #pragma kernel EmitLip
 #pragma kernel Update
 
+#include "../Runtime/Rendering/WaveSurfaceDisplacement.hlsl"
+
 struct Splash
 {
     float3 position;
@@ -89,6 +91,47 @@ float SampleEta(int2 cell)
     return _Hydrodynamics[clamped].w;
 }
 
+// Where the drawn surface sits, relative to the raw cell. WaterSurface.shader
+// slides every water vertex before drawing it, so a crest on screen is not at
+// the cell that owns it; a spark born at the raw cell is born off the face it
+// is supposed to be leaving. This puts it back on the water you can see.
+//
+// Two of the vertex stage's three terms are mirrored. The face remap is not:
+// it needs the world z *after* the nudge, the lip builder's per-column face row
+// and its own slope gain, it only fires under the barrel, and no capture we can
+// run reaches a barrel to check it against - so it would be the most expensive
+// and most coupled term with the least evidence behind it. Passing
+// remapWeight = 0 is also what makes the chop term here match a column the
+// remap is not touching, which is every wave outside the tube.
+//
+// The samples differ even where the math does not: this point-loads by integer
+// index where the vertex stage takes bilinear taps a fraction of a cell away.
+// What is left is a sub-cell offset, not the metre-scale one this removes.
+float3 SurfaceOffset(int2 cell, float eta)
+{
+    int2 lo = int2(0, 0);
+    int2 hi = _GridSize - int2(1, 1);
+    int2 l = clamp(cell - int2(1, 0), lo, hi);
+    int2 r = clamp(cell + int2(1, 0), lo, hi);
+    int2 b = clamp(cell - int2(0, 1), lo, hi);
+    int2 f = clamp(cell + int2(0, 1), lo, hi);
+
+    // The same five-tap cross the vertex stage blurs the roller with: the raw
+    // per-cell values stamp the bore into 0.3 m squares, and the lip nudge is
+    // gated on this, so an unblurred read would gate differently.
+    float roller = 0.4 * _RollerEnergy[cell] + 0.15 * (
+        _RollerEnergy[l] + _RollerEnergy[r] + _RollerEnergy[b] + _RollerEnergy[f]);
+
+    float4 breaker = _BreakerState[cell];
+    float3 offset = WaveLipNudge(eta, breaker.x, breaker.zw, roller);
+
+    float2 etaGrad;
+    offset.xz += WaveChopOffset(
+        eta, _Hydrodynamics[l].w, _Hydrodynamics[r].w, _Hydrodynamics[b].w, _Hydrodynamics[f].w,
+        _CellSize.xy, 0.0, etaGrad);
+    return offset;
+}
+
 void Spawn(Splash p)
 {
     uint slot;
@@ -113,6 +156,7 @@ void Emit(uint3 id : SV_DispatchThreadID)
     float4 breaker = _BreakerState[cell];
     float2 flow = hydro.yz / max(hydro.x, 0.05);
     float2 breakDir = breaker.zw;
+    float3 surface = SurfaceOffset(cell, hydro.w);
     for (uint k = 0u; k < count; k++)
     {
         uint seed = key + k * 7331u;
@@ -120,9 +164,9 @@ void Emit(uint3 id : SV_DispatchThreadID)
         float rz = Rand(seed + 2u) - 0.5;
         Splash p;
         p.position = float3(
-            _GridOrigin.x + (id.x + rx) * _CellSize.x,
-            hydro.w + 0.1,
-            _GridOrigin.y + (id.y + rz) * _CellSize.y);
+            _GridOrigin.x + (id.x + rx) * _CellSize.x + surface.x,
+            hydro.w + surface.y + 0.1,
+            _GridOrigin.y + (id.y + rz) * _CellSize.y + surface.z);
         float up = 2.0 + 4.0 * strength * Rand(seed + 3u);
         float2 jitter = float2(Rand(seed + 4u) - 0.5, Rand(seed + 7u) - 0.5) * 2.0;
         float2 planar = flow * 0.6 + breakDir * (1.5 + 2.5 * strength) + jitter;
@@ -193,14 +237,15 @@ void EmitCrest(uint3 id : SV_DispatchThreadID)
     float celerity = sqrt(9.81 * max(depth, 0.05));
     float throwSpeed = celerity * (1.0 + 0.5 * strength);
     float2 crestLine = float2(-dir.y, dir.x);
-    float2 world = _GridOrigin.xy + float2(id.xy) * _CellSize.xy;
+    float3 surface = SurfaceOffset(cell, eta);
+    float2 world = _GridOrigin.xy + float2(id.xy) * _CellSize.xy + surface.xz;
     for (uint k = 0u; k < count; k++)
     {
         uint seed = key + k * 7331u;
         float along = (Rand(seed + 1u) - 0.5) * cellLength * 1.5;
         float2 origin = world + crestLine * along;
         Splash p;
-        p.position = float3(origin.x, eta + 0.05 + 0.25 * Rand(seed + 2u), origin.y);
+        p.position = float3(origin.x, eta + surface.y + 0.05 + 0.25 * Rand(seed + 2u), origin.y);
         // Enough to rise about a third of the face it came off, so a tall
         // wave throws its sheet high and a small one barely lifts it.
         float lift = sqrt(2.0 * 9.81 * 0.35 * faceHeight) * (0.6 + 0.6 * Rand(seed + 3u));
@@ -237,14 +282,36 @@ void EmitLip(uint3 id : SV_DispatchThreadID)
 
     float faceHeight = max(0.3, e.eta - e.troughEta);
     float fallTime = sqrt(2.0 * faceHeight / 9.81);
-    float b = clamp(faceHeight * 0.85, 0.25, 4.2);
-    float a = clamp(e.faceLength * 1.75, b * 1.6, b * 6.0);
+    // Mirrors BarrelLipBuilder.RadiusPerFace / ThrowFraction / MinAspect /
+    // MaxAspect — the sparks ride the same ellipse the lip mesh is built on,
+    // so changing one side alone tears the sheet off the tube.
+    float b = clamp(faceHeight * 0.5, 0.25, 4.2);
+    float a = clamp(e.faceLength * 0.58, b * 1.6, b * 2.2);
     float centreForward = 0.92;
 
     float2 centreXZ = float2(e.x, e.crestZ) + dir * (a * centreForward);
     float centreY = e.troughEta + b;
 
-    float speed = a / max(fallTime, 0.2);
+    // Throw speed and tube length used to be one number (a / fallTime), so
+    // every trim of MaxAspect also slowed the sparks until they fell behind
+    // the crest — which is why the tube could not be shortened past an aspect
+    // of about 2.4. They are two requirements, so they are now two numbers:
+    //   fallSpeed  - fall geometry, scales with the ellipse the sheet rides;
+    //   throwSpeed - must at least match wave celerity or the wave overtakes
+    //                its own spray.
+    // Celerity comes off the *trough* depth: the crest cell's total depth
+    // includes the crest itself and would overstate it by exactly the height
+    // that makes the wave look like it is breaking.
+    int2 lipCell = clamp(
+        int2(round((float2(e.x, e.crestZ) - _GridOrigin.xy) / _CellSize.xy)),
+        int2(0, 0), _GridSize - int2(1, 1));
+    float4 lipHydro = _Hydrodynamics[lipCell];
+    float stillDepth = max(0.05, lipHydro.x - lipHydro.w);
+    float troughDepth = max(0.05, stillDepth + e.troughEta);
+    float celerity = sqrt(9.81 * troughDepth);
+
+    float fallSpeed = a / max(fallTime, 0.2);
+    float throwSpeed = max(fallSpeed, celerity);
     float3 pivot = float3(e.x, e.eta, e.crestZ);
     float curlScale = saturate(e.curl);
 
@@ -253,10 +320,10 @@ void EmitLip(uint3 id : SV_DispatchThreadID)
         uint seed = key + k * 7331u + 99u;
         float along = (Rand(seed + 1u) - 0.5) * _CellSize.x;
 
-        // Emit from the shredding / plunging zone of the lip (t in [0.70, 0.95])
-        // exactly matching where the solid mesh dissolves!
-        float t = 0.70 + 0.25 * Rand(seed + 2u);
-        float theta = (200.0 - t * 260.0) * (3.1415926535 / 180.0);
+        // Emit from the plunge impact line of the lip (t in [0.93, 1.0])
+        // where the continuous grid curtain strikes the trough water surface!
+        float t = 0.93 + 0.07 * Rand(seed + 2u);
+        float theta = (200.0 - t * 290.0) * (3.1415926535 / 180.0);
         float cosTheta = cos(theta);
         float sinTheta = sin(theta);
 
@@ -268,18 +335,14 @@ void EmitLip(uint3 id : SV_DispatchThreadID)
         // Interpolate about the crest pivot matching BarrelLipBuilder
         p.position = pivot + (full - pivot) * curlScale;
 
-        // Curving downward and forward trajectory matching the curling lip sheet
-        float lift = -abs(cosTheta) * speed * 0.5 + (Rand(seed + 3u) - 0.5) * 0.4;
-        float2 spread = float2(Rand(seed + 4u) - 0.5, Rand(seed + 5u) - 0.5) * 0.4;
-        p.velocity = float3(dir.x * (speed * 0.92) + spread.x, lift, dir.y * (speed * 0.92) + spread.y);
+        // Surface impact foam: forward hydraulic surge across the trough, low vertical bounce
+        float lift = 0.35 + 0.45 * Rand(seed + 3u);
+        float2 spread = float2(Rand(seed + 4u) - 0.5, Rand(seed + 5u) - 0.5) * 0.8;
+        p.velocity = float3(dir.x * (throwSpeed * 0.45) + spread.x, lift, dir.y * (throwSpeed * 0.45) + spread.y);
 
-        // Physics flight time to trough + linger as white impact foam
-        float distY = max(0.05, p.position.y - e.troughEta);
-        float vyDown = max(0.0, -p.velocity.y);
-        float flightTime = (vyDown + sqrt(vyDown * vyDown + 2.0 * 9.81 * distY)) / 9.81;
-        flightTime = clamp(flightTime, 0.2, 0.7);
-        float lingerTime = 0.22 + 0.10 * Rand(seed + 6u);
-        float initialLife = flightTime + lingerTime;
+        // Churns on the trough water as non-emitting surface froth
+        float lingerTime = 0.32 + 0.15 * Rand(seed + 6u);
+        float initialLife = 0.10 + lingerTime;
 
         p.life = initialLife;
         // seed >= 2.0 flags lip/crest; seed - 2.0 encodes initialLife

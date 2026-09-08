@@ -12,7 +12,17 @@ namespace GnarShredder.WaveLab
     /// </summary>
     public sealed class BarrelLipRenderer : IDisposable
     {
-        private const float GrowRate = 6f;
+        /// <summary>Fast attack, slow release. The curl ramps in over about a
+        /// twentieth of a second and relaxes over a third of one: a lip that
+        /// eased in as slowly as it eases out spent most of a breaker's whole
+        /// <see cref="BreakerParameters.ActiveDuration"/> — a quarter second —
+        /// still growing, so it was always a stub of the tube it should have
+        /// been and always arrived after the crest had already thrown. The
+        /// slow release is the half that stops the tube popping off. Flicker
+        /// between neighbouring columns is handled in space by the two
+        /// <c>SmoothAlongCrest</c> passes, not by this envelope, which is why
+        /// the attack can be this quick without the barrel chattering.</summary>
+        private const float GrowRate = 20f;
         private const float DecayRate = 3f;
 
         /// <summary>A target crest further than this from the column's current
@@ -30,6 +40,7 @@ namespace GnarShredder.WaveLab
         private readonly List<Vector3> _vertices = new List<Vector3>();
         private readonly List<Vector3> _normals = new List<Vector3>();
         private readonly List<Vector2> _uvs = new List<Vector2>();
+        private readonly List<Vector2> _uv2s = new List<Vector2>();
         private readonly List<int> _triangles = new List<int>();
         private readonly Color[] _facePixels;
 
@@ -105,11 +116,26 @@ namespace GnarShredder.WaveLab
         /// drawn, feathered to zero over the last columns of a strip.</summary>
         public float DrawnCurl(int x) => _facePixels[x].b;
 
+        private static float _globalMeshVisible = 1f;
+
+        public static float MeshVisibleValue
+        {
+            get => _globalMeshVisible;
+            set => _globalMeshVisible = value;
+        }
+
+        public static bool GlobalMeshVisible
+        {
+            get => _globalMeshVisible >= 0.5f;
+            set => _globalMeshVisible = value ? 1f : 0f;
+        }
+
         /// <summary>Show or hide the lip mesh. The face-column texture keeps
         /// updating either way, so the water still stands its face up under a
         /// lip that something else is drawing.</summary>
         public void SetMeshVisible(bool visible)
         {
+            GlobalMeshVisible = visible;
             if (_meshRenderer != null)
             {
                 _meshRenderer.enabled = visible;
@@ -172,9 +198,14 @@ namespace GnarShredder.WaveLab
                     if (!current.HasLip || Mathf.Abs(target.CrestZ - current.CrestZ) > NewCrestJump)
                     {
                         // New crest column (or another breaker took the column):
-                        // snap geometry, ramp the curl in from zero.
+                        // snap geometry, ramp the curl in from the draw
+                        // threshold. Seeding at zero cost a frame or two below
+                        // BarrelLipBuilder.MinCurl in which the column was not
+                        // drawn at all, so the lip appeared a beat behind the
+                        // break that made it; starting level with the threshold
+                        // draws the smallest visible tube on the first frame.
                         current = target;
-                        current.Curl = 0f;
+                        current.Curl = Mathf.Min(target.Curl, BarrelLipBuilder.MinCurl);
                     }
 
                     // Carry the column with the crest before easing onto the
@@ -227,11 +258,12 @@ namespace GnarShredder.WaveLab
                 }
             }
 
-            BarrelLipBuilder.BuildMesh(_grid, _smoothedTwice, _vertices, _normals, _uvs, _triangles);
+            BarrelLipBuilder.BuildMesh(_grid, _smoothedTwice, _vertices, _normals, _uvs, _triangles, _uv2s);
             _mesh.Clear();
             _mesh.SetVertices(_vertices);
             _mesh.SetNormals(_normals);
             _mesh.SetUVs(0, _uvs);
+            _mesh.SetUVs(1, _uv2s);
             _mesh.SetTriangles(_triangles, 0);
             _mesh.RecalculateBounds();
 
@@ -244,6 +276,11 @@ namespace GnarShredder.WaveLab
                 _material.SetVector("_GridOrigin", new Vector4(_grid.Origin.x, _grid.Origin.y, 0f, 0f));
                 _material.SetVector("_GridExtent", new Vector4(_grid.Size.x, _grid.Size.y, 0f, 0f));
                 _material.SetVector("_GridSize", new Vector4(_grid.Width, _grid.Height, 0f, 0f));
+            }
+
+            if (_meshRenderer != null && _meshRenderer.enabled != GlobalMeshVisible)
+            {
+                _meshRenderer.enabled = GlobalMeshVisible;
             }
         }
 
@@ -288,14 +325,17 @@ namespace GnarShredder.WaveLab
 
         private const float Gravity = 9.81f;
 
-        /// <summary>Shallow-water crest speed at the column's crest, √(g·(d+η))
-        /// over the still depth there — what a breaking crest or a bore
-        /// travels at, near enough to lead a lip by.</summary>
+        /// <summary>Shallow-water crest speed at the column's crest. Accounts for
+        /// finite-amplitude bore celerity √(g·d·(1 + 1.35·η/d)) so the lip on
+        /// steepening shorebreak and small shallow waves does not lag behind
+        /// the moving crest.</summary>
         private float CrestSpeed(WaveFieldCache cache, int x, in LipColumn column)
         {
             var cell = _grid.WorldToCell(new Vector2(_grid.CellToWorld(x, 0).x, column.CrestZ));
             var still = cache.Bathymetry[cell.y * _grid.Width + cell.x];
-            return Mathf.Sqrt(Gravity * Mathf.Max(0.05f, still + column.Eta));
+            var depth = Mathf.Max(0.05f, still);
+            var relativeHeight = Mathf.Clamp(column.Eta / depth, 0f, 2f);
+            return Mathf.Sqrt(Gravity * depth * (1f + 1.35f * relativeHeight));
         }
 
         // A single column dropping out of the classifier for a frame shreds the

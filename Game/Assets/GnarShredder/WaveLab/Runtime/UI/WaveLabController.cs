@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace GnarShredder.WaveLab
 {
@@ -46,11 +47,41 @@ namespace GnarShredder.WaveLab
         /// <summary>Neon wireframe look: the wave reads by its shape, not its
         /// shading. WAVELAB_NEON=0/1 overrides at launch.</summary>
         [SerializeField] private bool neonGrid = true;
+
+        /// <summary>Which foot the rider puts forward. Mirrors the stance only
+        /// — the wave still peels the way the bathymetry says it does, so on a
+        /// right-hand point a goofy-footer rides it backside.
+        /// WAVELAB_STANCE=regular/goofy overrides at launch.</summary>
+        [SerializeField] private bool goofyStance;
         private static readonly int NeonProperty = Shader.PropertyToID("_WaveLabNeon");
         private static readonly Color NeonBackground = new Color(0.01f, 0.015f, 0.04f, 1f);
         private Color _daylightBackground;
         private Color _daylightFog;
         private bool _daylightCaptured;
+
+        /// <summary>Neon's key light and fill. A blacklight, near enough: a dim
+        /// violet key and a violet ambient, so the only things that carry colour
+        /// are the ones emitting it.</summary>
+        private static readonly Color NeonAmbient = new Color(0.17f, 0.13f, 0.28f, 1f);
+        private static readonly Color NeonSun = new Color(0.8f, 0.62f, 1f, 1f);
+
+        /// <summary>Dim, but not off. The rider, board and gauge poles emit nothing
+        /// of their own, so the key is the only thing keeping them from going to a
+        /// flat black cutout — which is the same failure as the stripped URP Lit
+        /// pass, just reached by lighting instead of by build target. 0.45 with a
+        /// heavily blue key did exactly that: the rider's red suit reflects almost
+        /// nothing of a violet light, so he rendered as a hole in the water. Note
+        /// the neon itself costs nothing here — water, lip and sparks are all
+        /// emissive and the sun never touches them — so this dial only ever trades
+        /// against how well the rider reads.</summary>
+        private const float NeonSunIntensity = 0.85f;
+        private Light _sun;
+        private AmbientMode _daylightAmbientMode;
+        private Color _daylightAmbient;
+        private bool _ambientCaptured;
+        private Color _daylightSunColor;
+        private float _daylightSunIntensity;
+        private bool _sunCaptured;
 
         [Header("Surfer")]
         // On by default: the rideable wave is the milestone's whole point, and
@@ -141,6 +172,10 @@ namespace GnarShredder.WaveLab
 
         public bool NeonGrid => neonGrid;
 
+        public RiderStance Stance => goofyStance ? RiderStance.Goofy : RiderStance.Regular;
+
+        public bool GoofyStance => goofyStance;
+
         public SurfboardBody Surfer { get; private set; }
 
         /// <summary>The rider riding <see cref="Surfer"/>, so the HUD can read
@@ -156,6 +191,21 @@ namespace GnarShredder.WaveLab
 
         public void Awake()
         {
+            // Before anything spawns a board: the tuning a developer left on
+            // the phone last session is the feel this session starts from, and
+            // SurfboardBody reads the registry on its first tick.
+            // WAVELAB_TUNING=stock ignores the saved set, which is the only way
+            // a capture run or a bug report gets shipped behaviour back without
+            // hunting the Reset button.
+            if (System.Environment.GetEnvironmentVariable("WAVELAB_TUNING") == "stock")
+            {
+                ControlTuning.ResetToDefaults();
+            }
+            else
+            {
+                ControlTuning.Load();
+            }
+
             Hud = GetComponent<WaveLabHUD>() ?? gameObject.AddComponent<WaveLabHUD>();
             Diagnostics = GetComponent<WaveDiagnostics>() ?? gameObject.AddComponent<WaveDiagnostics>();
             CameraRig = FindFirstObjectByType<WaveLabCamera>();
@@ -165,6 +215,13 @@ namespace GnarShredder.WaveLab
             {
                 neonGrid = neonOverride == "1";
             }
+
+            var stanceOverride = System.Environment.GetEnvironmentVariable("WAVELAB_STANCE");
+            if (stanceOverride == "regular" || stanceOverride == "goofy")
+            {
+                goofyStance = stanceOverride == "goofy";
+            }
+
             ApplyNeon();
             WaveLabFrameCapture.AttachIfRequested(gameObject);
             if (Application.isMobilePlatform)
@@ -255,7 +312,7 @@ namespace GnarShredder.WaveLab
         /// the field has nothing to say, so an unsampled cell never lifts the
         /// shot.
         /// </summary>
-        private float SampleSurfaceHeight(Vector2 position)
+        public float SampleSurfaceHeight(Vector2 position)
         {
             if (_query != null && _query.TrySample(position, out var sample) && sample.IsValid)
             {
@@ -682,13 +739,26 @@ namespace GnarShredder.WaveLab
             ApplyNeon();
         }
 
-        /// <summary>The water shader reads the global; the camera and fog
+        /// <summary>Switches the rider's stance live. The rig re-poses every
+        /// frame from the authored targets, so setting it is the whole of the
+        /// change — no respawn, and the board never moves.</summary>
+        public void SetGoofyStance(bool value)
+        {
+            goofyStance = value;
+            if (_rider != null)
+            {
+                _rider.Stance = Stance;
+            }
+        }
+
+        /// <summary>The water shader reads the global; the camera, fog and lights
         /// follow so the sky goes dark with the water.</summary>
         private void ApplyNeon()
         {
             Shader.SetGlobalFloat(NeonProperty, neonGrid ? 1f : 0f);
             // The lip mesh carries the throwing barrel profile in both daylight and neon grid modes.
             _barrelRenderer?.SetMeshVisible(true);
+            ApplyNeonLighting();
             var camera = CameraRig == null ? null : CameraRig.Camera;
             if (camera == null)
             {
@@ -704,6 +774,48 @@ namespace GnarShredder.WaveLab
 
             camera.backgroundColor = neonGrid ? NeonBackground : _daylightBackground;
             RenderSettings.fogColor = neonGrid ? NeonBackground : _daylightFog;
+        }
+
+        /// <summary>Drops the scene to a blacklight while neon is on. The grid, the
+        /// lip and the sparks emit their own colour, so daylight was only ever
+        /// washing them out; everything that does not emit — rider, board, gauge
+        /// poles — falls into UV shadow, which is the point. Ambient has to be
+        /// forced to <see cref="AmbientMode.Flat"/> to be worth setting at all:
+        /// the scene ships in Skybox mode, where <see cref="RenderSettings.ambientLight"/>
+        /// is ignored and the default skybox supplies the fill. Daylight values are
+        /// captured on the first pass and put back verbatim, so toggling neon off
+        /// restores exactly what <c>WaveLabSceneBuilder</c> built.</summary>
+        private void ApplyNeonLighting()
+        {
+            if (_sun == null)
+            {
+                _sun = RenderSettings.sun != null ? RenderSettings.sun : FindFirstObjectByType<Light>();
+            }
+
+            if (!_ambientCaptured)
+            {
+                _daylightAmbientMode = RenderSettings.ambientMode;
+                _daylightAmbient = RenderSettings.ambientLight;
+                _ambientCaptured = true;
+            }
+
+            if (_sun != null && !_sunCaptured)
+            {
+                _daylightSunColor = _sun.color;
+                _daylightSunIntensity = _sun.intensity;
+                _sunCaptured = true;
+            }
+
+            RenderSettings.ambientMode = neonGrid ? AmbientMode.Flat : _daylightAmbientMode;
+            RenderSettings.ambientLight = neonGrid ? NeonAmbient : _daylightAmbient;
+
+            if (!_sunCaptured)
+            {
+                return;
+            }
+
+            _sun.color = neonGrid ? NeonSun : _daylightSunColor;
+            _sun.intensity = neonGrid ? NeonSunIntensity : _daylightSunIntensity;
         }
 
         public void SetSurferEnabled(bool value)
@@ -800,7 +912,8 @@ namespace GnarShredder.WaveLab
                 firstOrder: FirstOrderRequested,
                 limiterTheta: FloatFromEnvironment("WAVELAB_LIMITER_THETA", GpuNearshoreSolver.DefaultLimiterTheta, 1f, 2f),
                 filterStrength: FloatFromEnvironment("WAVELAB_FILTER", 0f, 0f, 1f));
-            _clock = new SimulationClock(fixedDeltaTime);
+            var maxCatchUp = Application.isMobilePlatform ? 1 : SimulationClock.MaximumCatchUpTicks;
+            _clock = new SimulationClock(fixedDeltaTime, maxCatchUp);
 
             var shader = waterSurfaceMaterial == null
                 ? Shader.Find("GnarShredder/WaveLab/WaterSurface")
@@ -850,7 +963,7 @@ namespace GnarShredder.WaveLab
                 return;
             }
 
-            Surfer = SurferRig.Build(transform, _query, preset, Grid);
+            Surfer = SurferRig.Build(transform, _query, preset, Grid, Stance);
             _surferObject = Surfer.gameObject;
             _rider = Surfer.GetComponentInChildren<StickRider>();
             CameraRig?.SetFollowTarget(Surfer.transform);

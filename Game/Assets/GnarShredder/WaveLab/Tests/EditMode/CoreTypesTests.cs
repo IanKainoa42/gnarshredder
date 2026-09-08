@@ -48,6 +48,18 @@ namespace GnarShredder.WaveLab.Tests
         }
 
         [Test]
+        public void ClockCapsCatchUpToOneTickWhenConfigured()
+        {
+            var clock = new SimulationClock(1f / 60f, maxCatchUpTicks: 1);
+
+            var ticks = clock.Advance(1f, 1f);
+
+            Assert.That(ticks, Is.EqualTo(1));
+            Assert.That(clock.Tick, Is.EqualTo(1));
+            Assert.That(clock.MaxCatchUpTicks, Is.EqualTo(1));
+        }
+
+        [Test]
         public void GridWorldToCellClampsAtDomainEdges()
         {
             var grid = new WaveGridDescriptor(5, 9, new Vector2(40f, 80f));

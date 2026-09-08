@@ -21,7 +21,7 @@ namespace GnarShredder.WaveLab
         /// <summary>Where the sprint stops. Matched to the pose solver's own
         /// threshold: an unbounded sprint reaches 3.4 m/s on flat water, which
         /// would stand the rider up with no wave under them.</summary>
-        public const float ReleaseSpeed = RiderPoseSolver.PopUpSpeed;
+        public static float ReleaseSpeed => RiderPoseSolver.PopUpSpeed;
 
         /// <summary>Seaward wave height that counts as a set worth digging for.</summary>
         public const float CatchWaveHeight = AutoSurferLogic.CatchWaveHeight;

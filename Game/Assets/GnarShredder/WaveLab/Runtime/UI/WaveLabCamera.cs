@@ -580,12 +580,21 @@ namespace GnarShredder.WaveLab
             return required;
         }
 
-        /// <summary>Paddling shot: this far seaward of the rider, along the
-        /// board, and this high. Steep enough that nothing on the water can
-        /// stand between the eye and the surfer — the wave passes under the
-        /// shot, not in front of it.</summary>
-        private const float OverheadBack = 4.5f;
-        private const float OverheadHeight = 11f;
+        /// <summary>Paddling shot: this far SHOREWARD of the rider, and this
+        /// high. Shoreward in world terms, not along the board: offsetting
+        /// along the board's heading flips the shot every time the rider spins
+        /// to take off, so the eye swaps sides of the wave mid-paddle. Held on
+        /// the shore side, the incoming set is always beyond the rider in
+        /// frame, and the shot never has to cross the wave to become the
+        /// riding shot. The old shot sat 11 m up and 4.5 m out because it had
+        /// to clear a wave standing between the eye and the rider; from the
+        /// shore side that wave is beyond the surfer and never occludes, and
+        /// 68 degrees down is a plan view you cannot read an approaching swell
+        /// from — which is most of "I don't know why none of them came up".
+        /// Further out and lower puts the eye at swell height, so a set
+        /// standing up reads as a set standing up.</summary>
+        private const float OverheadShoreward = 8f;
+        private const float OverheadHeight = 6f;
         private const float OverheadAimAhead = 2f;
 
         /// <summary>Riding shot: this far ahead of the rider, shoreward and
@@ -621,11 +630,40 @@ namespace GnarShredder.WaveLab
         /// water in front of the wave rather than inside the pocket — the
         /// whole point of the shot is that the face, and the rider on it, are
         /// what you are looking at.</summary>
+        /// <summary>Paddling shot. Shoreward-dominant and only shaded by the
+        /// board, exactly as <see cref="RideShot"/> is: a pure chase offset
+        /// swaps the eye to the ocean side the moment the rider turns to take
+        /// off, so the camera crosses the wave in the same second the wave
+        /// arrives. Blending +Z with a minority of the heading keeps the world
+        /// turning under a carve without ever letting the shot end up seaward
+        /// of the surfer, and holds the swell in frame beyond them.</summary>
+        public static (Vector3 Eye, Vector3 Aim) PaddleShot(Vector3 rider, Vector3 heading, float lift)
+        {
+            var front = ShoreFront(heading);
+            return (
+                rider + front * OverheadShoreward +
+                    Vector3.up * (OverheadHeight + lift * RiseGain),
+                // Aimed seaward past them, so the set they are waiting for
+                // sits above them rather than behind the camera.
+                rider - front * OverheadAimAhead + Vector3.up * ChestHeight);
+        }
+
+        /// <summary>Shoreward, shaded by where the board points. The heading
+        /// weight is deliberately under 1 so the sum can never turn seaward.</summary>
+        private static Vector3 ShoreFront(Vector3 heading)
+        {
+            var front = Vector3.forward + heading * HeadingShade;
+            front.y = 0f;
+            return front.sqrMagnitude > 1e-4f ? front.normalized : Vector3.forward;
+        }
+
+        /// <summary>How much of the board's heading colours the shoreward
+        /// shots.</summary>
+        private const float HeadingShade = 0.6f;
+
         public static (Vector3 Eye, Vector3 Aim) RideShot(Vector3 rider, Vector3 heading, float lift)
         {
-            var front = Vector3.forward + heading * 0.6f;
-            front.y = 0f;
-            front = front.sqrMagnitude > 1e-4f ? front.normalized : Vector3.forward;
+            var front = ShoreFront(heading);
             return (
                 rider + front * RideAhead + Vector3.up * (RideHeight + lift * 0.5f),
                 rider - front * RideAimBehind + Vector3.up * RideAimHeight);
@@ -642,6 +680,51 @@ namespace GnarShredder.WaveLab
             var forward = followTarget.forward;
             var flat = new Vector3(forward.x, 0f, forward.z);
             return flat.sqrMagnitude > 1e-4f ? flat.normalized : Vector3.forward;
+        }
+
+        /// <summary>How far downwave of the rider the eye is held once they are
+        /// up. Waves run toward +Z, so the face is the +Z side and anything
+        /// upwave of the rider is the back of their own wave.</summary>
+        public const float FrontStandoff = 3.5f;
+
+        /// <summary>How far into the swing the floor reaches full standoff.
+        /// A fifth: the stand-up arc is 0.7 s out of a shot 4.5 m seaward, and
+        /// a floor that only binds at the end of it spends the whole
+        /// transition — the part actually being watched — behind the crest.
+        /// </summary>
+        private const float SwingFloorReach = 0.2f;
+
+        /// <summary>
+        /// Keeps the riding eye on the face side of the wave. The shot itself
+        /// already aims downwave, but three separate paths walk it back over
+        /// the crest: the high paddling shot it swings out of sits upwave by
+        /// definition, the glide lags a fast ride, and a pose that flickers in
+        /// and out of standing parks the swing half way between the two. All
+        /// three land the eye behind the wave, so the guarantee is a floor on
+        /// how far downwave it may sit rather than a fourth shot.
+        /// </summary>
+        /// <param name="swing">0 leaves the eye exactly where it was, so the
+        /// paddling and spectator shots are untouched; the floor only arrives
+        /// with the ride. It is faded in from the eye's own position rather
+        /// than from the rider's, because a floor scaled straight off the
+        /// standoff still sits at the rider's own z at swing 0 — which would
+        /// shove the paddling shot downwave the moment it was asked.</param>
+        public static Vector3 FrontOfTheWave(Vector3 eye, Vector3 rider, float swing)
+        {
+            // Ramped, not lerped straight off the swing. The swing itself is a
+            // 0.7 s arc out of a shot 4.5 m seaward, so a floor that only
+            // reaches full standoff at swing 1 sits behind the rider for the
+            // whole transition — which is the part of the ride Ian is watching
+            // when he stands up. Full standoff by a fifth of the swing keeps
+            // the paddling shot untouched at exactly zero and still binds
+            // before the eye has crossed the crest.
+            // Mathf.SmoothStep(a, b, t) interpolates BETWEEN a and b — it is not
+            // the shader smoothstep that maps two edges onto 0..1 — so the ramp
+            // is written as an explicit remap.
+            var ramp = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(swing / SwingFloorReach));
+            var floor = Mathf.Lerp(eye.z, rider.z + FrontStandoff, ramp);
+            eye.z = Mathf.Max(eye.z, floor);
+            return eye;
         }
 
         /// <summary>The two-shot follow camera. Prone or sitting, the eye
@@ -677,16 +760,20 @@ namespace GnarShredder.WaveLab
 
             // The set still lifts the high shot in full: that rise is how a
             // paddler is told a wave is coming before it reaches them.
-            var overhead = rider - heading * OverheadBack + Vector3.up * (OverheadHeight + lift * RiseGain);
-            var overheadAim = rider + heading * OverheadAimAhead + Vector3.up * ChestHeight;
+            var (overhead, overheadAim) = PaddleShot(rider, heading, lift);
 
             var (ride, rideAim) = RideShot(rider, heading, lift);
 
             // A straight lerp of the two offsets passes over the rider's head
             // at mid-swing, which is the arc the shot wants.
-            var desired = ClearWater(Vector3.Lerp(overhead, ride, swing), AnchorPosition());
+            var blended = FrontOfTheWave(Vector3.Lerp(overhead, ride, swing), rider, swing);
+            var desired = ClearWater(blended, AnchorPosition());
             var aim = Vector3.Lerp(overheadAim, rideAim, swing);
-            var position = Glide(desired, responsiveness);
+            // Clamped again after the glide: the desired shot being legal only
+            // means the eye is heading for the front side, not that it is there
+            // yet, and the lag on a 7 m/s ride is the whole of the transient
+            // the "camera is behind the wave" report is describing.
+            var position = FrontOfTheWave(Glide(desired, responsiveness), rider, swing);
             transform.SetPositionAndRotation(position, Turn(aim - position, responsiveness));
         }
 
