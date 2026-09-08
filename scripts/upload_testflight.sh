@@ -3,7 +3,15 @@
 set -euo pipefail
 
 readonly repo_root=${0:A:h:h}
-readonly build_num=$(sed -n 's/.*iPhone: \([0-9]*\)/\1/p' "$repo_root/Game/ProjectSettings/ProjectSettings.asset" | head -n 1)
+readonly build_num=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$repo_root/Game/Builds/iOS/Info.plist")
+# CFBundleVersion in the Unity export is rewritten mid-archive; a stale or
+# non-numeric read once named every artifact after the bundle id (build 26,
+# 2026-09-08). Fail loudly rather than shipping into a garbage directory.
+if [[ ! "$build_num" =~ ^[0-9]+$ ]]; then
+  print -u2 "upload_testflight: build number is not numeric: '$build_num'"
+  exit 1
+fi
+
 readonly key_id="8APDGY74BZ"
 readonly issuer="7642a25e-aca7-402d-8b7d-de18dfef1756"
 readonly key_path="$HOME/.appstoreconnect/private_keys/AuthKey_${key_id}.p8"
