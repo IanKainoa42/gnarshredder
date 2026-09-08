@@ -11,21 +11,30 @@ namespace GnarShredder.WaveLab
         public const int MaximumCatchUpTicks = 2;
 
         private readonly double _fixedDeltaTime;
+        private readonly int _maxCatchUpTicks;
         private double _accumulator;
 
-        public SimulationClock(float fixedDeltaTime)
+        public SimulationClock(float fixedDeltaTime, int maxCatchUpTicks = MaximumCatchUpTicks)
         {
             if (!IsFinitePositive(fixedDeltaTime))
             {
                 throw new ArgumentOutOfRangeException(nameof(fixedDeltaTime));
             }
 
+            if (maxCatchUpTicks < 1)
+            {
+                throw new ArgumentOutOfRangeException(nameof(maxCatchUpTicks));
+            }
+
             _fixedDeltaTime = fixedDeltaTime;
+            _maxCatchUpTicks = maxCatchUpTicks;
         }
 
         public long Tick { get; private set; }
 
         public float FixedDeltaTime => (float)_fixedDeltaTime;
+
+        public int MaxCatchUpTicks => _maxCatchUpTicks;
 
         public float Remainder => (float)_accumulator;
 
@@ -47,7 +56,7 @@ namespace GnarShredder.WaveLab
 
             var tolerance = _fixedDeltaTime * 1e-6;
             var availableTicks = (long)Math.Floor((_accumulator + tolerance) / _fixedDeltaTime);
-            var emittedTicks = (int)Math.Min(availableTicks, MaximumCatchUpTicks);
+            var emittedTicks = (int)Math.Min(availableTicks, _maxCatchUpTicks);
 
             if (emittedTicks == 0)
             {

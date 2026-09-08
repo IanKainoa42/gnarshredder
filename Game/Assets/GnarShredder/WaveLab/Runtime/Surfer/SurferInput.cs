@@ -52,6 +52,7 @@ namespace GnarShredder.WaveLab
 
         private SurfboardBody _board;
         private AutoSurfer _brain;
+        private StickRider _rider;
         private WaterQueryService _query;
 
         private float _steer;
@@ -60,6 +61,16 @@ namespace GnarShredder.WaveLab
         private bool _sprintOverride;
         private bool _sit;
         private bool _stand;
+        private readonly DeviceTilt _tilt = new DeviceTilt();
+        private bool _tiltEnabled = true;
+
+        public bool TiltEnabled
+        {
+            get => _tiltEnabled;
+            set => _tiltEnabled = value;
+        }
+
+        public DeviceTilt Tilt => _tilt;
 
         private readonly OarPaddle _oars = new OarPaddle();
         private Rect _guiSafe;
@@ -91,6 +102,7 @@ namespace GnarShredder.WaveLab
         {
             _board = board;
             _brain = brain;
+            _rider = board != null ? board.GetComponentInChildren<StickRider>() : null;
         }
 
         /// <summary>Optional: lets the assist see the wave astern so it can
@@ -172,10 +184,20 @@ namespace GnarShredder.WaveLab
             sitKey = KeyHeld(keyboard, Key.S, KeyCode.S) || KeyHeld(keyboard, Key.DownArrow, KeyCode.DownArrow);
             standKey = KeyHeld(keyboard, Key.Space, KeyCode.Space);
 
-            var steer = (right ? 1f : 0f) - (left ? 1f : 0f);
+            if (_rider == null && _board != null)
+            {
+                _rider = _board.GetComponentInChildren<StickRider>();
+            }
+
+            var standing = _rider != null
+                ? StickRider.StandsOnTheBoard(_rider.Pose)
+                : (_board != null && _board.Speed > RiderPoseSolver.PopUpSpeed);
+
+            var keyboardSteer = (right ? 1f : 0f) - (left ? 1f : 0f);
             var paddle = paddleKey ? 1f : 0f;
             var oarSit = false;
             var touched = false;
+            var oarSteer = 0f;
             var oarWeight = Vector2.zero;
 
             // Longitudinal weight shift on keyboard:
@@ -209,8 +231,6 @@ namespace GnarShredder.WaveLab
                 }
             }
 
-            var weightShift = new Vector2(steer, longitudinal);
-
             if (WaveLabPlatform.HasTouch)
             {
                 // Wall clock, not scaled time: a paddling rhythm is measured
@@ -221,7 +241,7 @@ namespace GnarShredder.WaveLab
                 var oars = _oars.Step(
                     now, Time.unscaledDeltaTime, boardSpeed);
 
-                steer = Mathf.Clamp(steer + oars.Steer, -1f, 1f);
+                oarSteer = oars.Steer;
                 paddle = Mathf.Max(paddle, oars.Paddle);
                 sprint |= oars.Sprint;
                 oarSit = oars.Sit;
@@ -230,12 +250,31 @@ namespace GnarShredder.WaveLab
                 oarWeight = oars.WeightShift;
             }
 
-            if (touched)
+            var paddling = !standing || touched || paddle > 0f;
+
+            var tiltShift = Vector2.zero;
+            var tilted = false;
+            // Device tilt is restricted strictly to riding/standing. When paddling or sitting,
+            // tilt is disabled so the board remains 100% calm, stable, and flat.
+            if (_tiltEnabled && WaveLabPlatform.HasTouch && standing)
             {
-                weightShift = new Vector2(
-                    Mathf.Clamp(weightShift.x + oarWeight.x, -1f, 1f),
-                    Mathf.Clamp(weightShift.y + oarWeight.y, -1f, 1f));
+                var accel = Input.acceleration;
+                if (accel.sqrMagnitude > 0.1f)
+                {
+                    tiltShift = _tilt.Step(accel, Input.deviceOrientation, Time.unscaledDeltaTime);
+                    tilted = tiltShift.sqrMagnitude > 0.02f;
+                }
             }
+            else
+            {
+                _tilt.ResetFilter();
+            }
+
+            var steer = Mathf.Clamp(keyboardSteer + oarSteer + tiltShift.x, -1f, 1f);
+
+            var weightX = Mathf.Clamp(keyboardSteer + (touched ? oarWeight.x : 0f) + tiltShift.x, -1f, 1f);
+            var weightY = Mathf.Clamp(longitudinal + (touched ? oarWeight.y : 0f) + tiltShift.y, -1f, 1f);
+            var weightShift = new Vector2(weightX, weightY);
 
             _steer = steer;
             _paddle = paddle;
@@ -245,7 +284,7 @@ namespace GnarShredder.WaveLab
             _stand = standKey;
 
             if (Mode == SurferControlMode.Auto &&
-                (left || right || paddleKey || sitKey || standKey || sprint || touched))
+                (left || right || paddleKey || sitKey || standKey || sprint || touched || tilted))
             {
                 SetMode(SurferControlMode.Manual);
             }

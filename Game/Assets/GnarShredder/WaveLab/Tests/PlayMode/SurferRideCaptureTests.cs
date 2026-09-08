@@ -57,13 +57,43 @@ namespace GnarShredder.WaveLab.Tests
             var aspect = (float)width / height;
             var renderTexture = new RenderTexture(width, height, 24);
             var texture = new Texture2D(width, height, TextureFormat.RGB24, false);
+
+            // Sampled every frame, not every capture. A frame every two seconds
+            // cannot see the pop-up transition, which is exactly the window the
+            // eye is reported to sit behind the wave: the swing takes 0.7 s out
+            // of a shot 4.5 m seaward. The minimum of cam.z - rider.z over a
+            // whole ride is the number that says whether the front-side floor
+            // ever has anything to do.
+            var worstStandoff = float.PositiveInfinity;
+            var worstSwing = -1f;
+            var sawStanding = false;
+
             for (var frame = 0; frame < 24; frame++)
             {
                 var elapsed = 0f;
                 while (elapsed < 2f)
                 {
                     elapsed += Time.deltaTime;
+
+                    // AutoSurfer paddles and steers but never presses stand —
+                    // committing to the wave is a player input by design, so a
+                    // capture with no input rides the whole wave lying down and
+                    // can say nothing about the standing camera or the board
+                    // under a standing rider. Hold the button down whenever the
+                    // brain says it is on a wave.
+                    root.Surfer.SetStanding(brain.Phase == SurferPhase.Riding);
                     yield return null;
+
+                    var blend = root.CameraRig.StandBlend;
+                    if (blend <= 0f) { continue; }
+
+                    sawStanding = true;
+                    var standoff = camera.transform.position.z - root.Surfer.transform.position.z;
+                    if (standoff < worstStandoff)
+                    {
+                        worstStandoff = standoff;
+                        worstSwing = blend;
+                    }
                 }
 
                 // The phone's lens, not the editor window's: ApplyFraming only
@@ -110,6 +140,11 @@ namespace GnarShredder.WaveLab.Tests
                     $"sub={root.Surfer.SubmergedFraction:0.00} " +
                     $"deckPx=({deckScreen.x:0},{deckScreen.y:0})");
             }
+
+            Debug.Log(sawStanding
+                ? $"RideCapture[{folder}] worstStandoff={worstStandoff:0.00} atSwing={worstSwing:0.00} " +
+                  $"(front floor engages below {WaveLabCamera.FrontStandoff:0.00})"
+                : $"RideCapture[{folder}] worstStandoff=n/a (the rider never stood up)");
 
             Object.Destroy(renderTexture);
             Object.Destroy(texture);

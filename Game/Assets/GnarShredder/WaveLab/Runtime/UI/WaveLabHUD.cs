@@ -9,7 +9,7 @@ namespace GnarShredder.WaveLab
         {
             "Preset", "Swell Height", "Swell Period", "Direction", "Tide",
             "Group Interval", "Pause", "Step", "Speed", "Reset", "Replay", "Surfer", "Control", "View",
-            "Experiments"
+            "Experiments", "Tuning"
         };
 
         private GUIStyle _panelStyle;
@@ -27,6 +27,28 @@ namespace GnarShredder.WaveLab
         /// <summary>The surfer bracket lives behind Experiments: off by
         /// default, switched on there when a phone reports "no surfer".</summary>
         private static bool _surferMarker;
+
+        /// <summary>The control tuning sheet. Mutually exclusive with
+        /// Experiments rather than stacked on it — on a landscape handset both
+        /// open at once is two panels fighting for the same corner.</summary>
+        private static bool _tuningOpen;
+
+        private static Vector2 _tuningScroll;
+
+        /// <summary>What the last Copy or Reset did, shown briefly so the
+        /// button has an answer. A clipboard write is otherwise completely
+        /// silent and reads as a dead control.</summary>
+        private static string _tuningNotice = string.Empty;
+
+        private static float _tuningNoticeUntil;
+
+        /// <summary>Row pitch shared by every stacked button and by the sizing
+        /// that has to leave room for them.</summary>
+        private const float ButtonRow = 56f;
+
+        /// <summary>One dial: its readout, its slider, and the gap under it.
+        /// Matches <see cref="DrawSlider"/> so the two panels scroll alike.</summary>
+        private const float DialRow = 52f;
 
         public IReadOnlyList<string> ControlNames => ApprovedControlNames;
 
@@ -57,8 +79,39 @@ namespace GnarShredder.WaveLab
             }
 
             var width = Mathf.Min(340f, Screen.width - 24f);
-            var height = WaveLabPlatform.HasKeyboard ? 322f : 442f;
+            // Derived from the number of buttons, then clamped to the screen.
+            // Every widget in here is anchored to yMax, so a hard-coded height
+            // that someone forgets to grow pushes Close off the bottom edge and
+            // the panel can only be dismissed by the key a phone does not have;
+            // a landscape handset is only ~390 points tall. The explanatory body
+            // takes whatever is left, down to nothing.
+            var height = Mathf.Min(
+                ExperimentsHeaderHeight + (WaveLabPlatform.HasKeyboard ? 112f : 176f) +
+                ExperimentsButtons * ButtonRow,
+                Screen.height - 24f);
             // Opens opposite the main panel so it never covers the sliders.
+            return Portrait
+                ? new Rect(12f, Mathf.Min(MainPanel().yMax + 12f, Screen.height - height - 12f), width, height)
+                : new Rect(12f, 12f, width, height);
+        }
+
+        /// <summary>Title row plus its gap.</summary>
+        private const float ExperimentsHeaderHeight = 42f;
+
+        /// <summary>Neon, stance, tilt-or-marker, tuning, close.</summary>
+        private const int ExperimentsButtons = 5;
+
+        private static Rect TuningPanel()
+        {
+            if (!_tuningOpen)
+            {
+                return Rect.zero;
+            }
+
+            var width = Mathf.Min(400f, Screen.width - 24f);
+            var height = Mathf.Min(600f, Screen.height - 24f);
+            // Same corner as Experiments, which is why only one of them is ever
+            // open: opposite the main panel, so it never covers the sliders.
             return Portrait
                 ? new Rect(12f, Mathf.Min(MainPanel().yMax + 12f, Screen.height - height - 12f), width, height)
                 : new Rect(12f, 12f, width, height);
@@ -69,7 +122,8 @@ namespace GnarShredder.WaveLab
         /// controls read the raw touch stream and would otherwise take a slider
         /// drag for a paddle stroke.</summary>
         public static bool PanelBlocks(Vector2 guiPoint) =>
-            (_menuOpen ? MainPanel() : MenuButton()).Contains(guiPoint) || ExperimentsPanel().Contains(guiPoint);
+            (_menuOpen ? MainPanel() : MenuButton()).Contains(guiPoint) ||
+            ExperimentsPanel().Contains(guiPoint) || TuningPanel().Contains(guiPoint);
 
         /// <summary>The one control that stays on screen when the menu is
         /// closed. Sits in the panel's own corner so opening it grows the
@@ -89,6 +143,14 @@ namespace GnarShredder.WaveLab
             }
 
             EnsureStyles();
+
+            // Lower depth draws in front. WaveDiagnostics has its own OnGUI and
+            // its telemetry block owns the same top-left corner as the tuning
+            // sheet, so without this the readout sits on top of the first two
+            // rows of dials — over a panel the developer is dragging. Claimed
+            // only while that sheet is open, so nothing else re-layers.
+            GUI.depth = _tuningOpen ? -10 : 0;
+
             if (!_menuOpen)
             {
                 if (GUI.Button(MenuButton(), Localization.Get(Localization.Key.ButtonMenu), _buttonStyle))
@@ -234,6 +296,7 @@ namespace GnarShredder.WaveLab
             }
 
             DrawExperiments(controller);
+            DrawTuning();
             DrawSurferMarker(controller);
         }
 
@@ -349,18 +412,26 @@ namespace GnarShredder.WaveLab
             var body = WaveLabPlatform.HasKeyboard
                 ? Localization.Key.ExperimentsDesktop
                 : Localization.Key.ExperimentsTouch;
-            GUI.Label(new Rect(x, y, inner, panel.yMax - 228f - y), Localization.Get(body), _labelStyle);
+            // The stack grows upward from the bottom edge and the body takes
+            // what is left, so a screen too short to hold both loses paragraph
+            // rather than losing the Close button.
+            var stackTop = panel.yMax - 12f - ExperimentsButtons * ButtonRow + 8f;
+            GUI.Label(
+                new Rect(x, y, inner, Mathf.Max(0f, stackTop - y)),
+                Localization.Get(body), _labelStyle);
 
+            var row = stackTop;
             if (GUI.Button(
-                    new Rect(x, panel.yMax - 228f, inner, 48f),
+                    new Rect(x, row, inner, 48f),
                     Localization.Get(controller.NeonGrid ? Localization.Key.ButtonNeonOn : Localization.Key.ButtonNeonOff),
                     _buttonStyle))
             {
                 controller.SetNeonGrid(!controller.NeonGrid);
             }
+            row += ButtonRow;
 
             if (GUI.Button(
-                    new Rect(x, panel.yMax - 172f, inner, 48f),
+                    new Rect(x, row, inner, 48f),
                     Localization.Get(controller.GoofyStance
                         ? Localization.Key.ButtonStanceGoofy
                         : Localization.Key.ButtonStanceRegular),
@@ -368,22 +439,149 @@ namespace GnarShredder.WaveLab
             {
                 controller.SetGoofyStance(!controller.GoofyStance);
             }
+            row += ButtonRow;
 
-            if (GUI.Button(
-                    new Rect(x, panel.yMax - 116f, inner, 48f),
-                    Localization.Get(_surferMarker ? Localization.Key.ButtonSurferMarkerOn : Localization.Key.ButtonSurferMarkerOff),
-                    _buttonStyle))
+            var surferInput = controller.Surfer == null ? null : controller.Surfer.GetComponent<SurferInput>();
+            if (WaveLabPlatform.HasTouch && surferInput != null)
+            {
+                var tiltKey = surferInput.TiltEnabled ? Localization.Key.ButtonTiltOn : Localization.Key.ButtonTiltOff;
+                if (GUI.Button(new Rect(x, row, inner, 48f), Localization.Get(tiltKey), _buttonStyle))
+                {
+                    surferInput.TiltEnabled = !surferInput.TiltEnabled;
+                    if (surferInput.TiltEnabled)
+                    {
+                        surferInput.Tilt.Calibrate(Input.acceleration, Input.deviceOrientation);
+                    }
+                }
+            }
+            else if (GUI.Button(
+                         new Rect(x, row, inner, 48f),
+                         Localization.Get(_surferMarker ? Localization.Key.ButtonSurferMarkerOn : Localization.Key.ButtonSurferMarkerOff),
+                         _buttonStyle))
             {
                 _surferMarker = !_surferMarker;
             }
+            row += ButtonRow;
 
             if (GUI.Button(
-                    new Rect(x, panel.yMax - 60f, inner, 48f),
+                    new Rect(x, row, inner, 48f),
+                    Localization.Get(Localization.Key.ButtonTuning),
+                    _buttonStyle))
+            {
+                // Exclusive: two sheets in one corner on a handset is one sheet
+                // the player cannot reach the buttons of.
+                _experimentsOpen = false;
+                _tuningOpen = true;
+            }
+            row += ButtonRow;
+
+            if (GUI.Button(
+                    new Rect(x, row, inner, 48f),
                     Localization.Get(Localization.Key.ButtonClose),
                     _buttonStyle))
             {
                 _experimentsOpen = false;
             }
+        }
+
+        // Every dial the board and rider answer input with, on live sliders.
+        // The panel is a developer instrument: it is reached from Experiments,
+        // it writes straight into ControlTuning while the wave is running, and
+        // Copy is the half that makes it a workflow rather than a toy — a tuned
+        // feel is only worth having if the numbers can leave the phone.
+        private void DrawTuning()
+        {
+            if (!_tuningOpen)
+            {
+                return;
+            }
+
+            var panel = TuningPanel();
+            GUI.Box(panel, GUIContent.none, _panelStyle);
+
+            var x = panel.x + 14f;
+            var inner = panel.width - 28f;
+            GUI.Label(new Rect(x, panel.y + 12f, inner - 128f, 24f), Localization.Get(Localization.Key.TuningTitle), _labelStyle);
+            if (GUI.Button(new Rect(x + inner - 120f, panel.y + 8f, 120f, 36f), Localization.Get(Localization.Key.ButtonClose), _buttonStyle))
+            {
+                _tuningOpen = false;
+                // Only on the way out. A slider drag is hundreds of frames and
+                // the disk flush is the expensive half of PlayerPrefs.
+                ControlTuning.Save();
+            }
+
+            // Footer first: Reset and Copy are pinned to the bottom edge and the
+            // scroll view takes what is left, so no length of dial list can push
+            // them off a short screen.
+            var changed = ControlTuning.ChangedCount;
+            var footer = panel.yMax - 12f - 48f;
+            var half = (inner - 8f) / 2f;
+            if (GUI.Button(new Rect(x, footer, half, 48f), Localization.Get(Localization.Key.ButtonTuningReset), _buttonStyle))
+            {
+                ControlTuning.ResetToDefaults();
+                ControlTuning.Forget();
+                Notify(Localization.Get(Localization.Key.TuningStock));
+            }
+            if (GUI.Button(new Rect(x + half + 8f, footer, half, 48f), Localization.Get(Localization.Key.ButtonTuningCopy), _buttonStyle))
+            {
+                var text = ControlTuning.Describe();
+                GUIUtility.systemCopyBuffer = text;
+                Notify(Localization.Format(
+                    Localization.Key.TuningCopied,
+                    changed == 1 ? "1 dial" : changed + " dials"));
+            }
+
+            var status = Time.unscaledTime < _tuningNoticeUntil && _tuningNotice.Length > 0
+                ? _tuningNotice
+                : changed > 0
+                    ? Localization.Format(Localization.Key.TuningChanged, changed == 1 ? "1 dial" : changed + " dials")
+                    : Localization.Get(Localization.Key.TuningStock);
+            GUI.Label(new Rect(x, footer - 24f, inner, 22f), status, _labelStyle);
+
+            var viewport = new Rect(x, panel.y + 46f, inner, Mathf.Max(0f, footer - 26f - (panel.y + 46f)));
+            var content = new Rect(0f, 0f, inner - 20f, ContentHeight());
+            _tuningScroll = GUI.BeginScrollView(viewport, _tuningScroll, content);
+
+            var y = 0f;
+            var group = string.Empty;
+            foreach (var dial in ControlTuning.Dials)
+            {
+                if (dial.Group != group)
+                {
+                    group = dial.Group;
+                    GUI.Label(new Rect(0f, y, content.width, 22f), group.ToUpperInvariant(), _labelStyle);
+                    y += 26f;
+                }
+
+                var value = dial.Get();
+                GUI.Label(
+                    new Rect(0f, y, content.width, 20f),
+                    dial.Label + "  " + value.ToString(dial.Format),
+                    _labelStyle);
+                var next = GUI.HorizontalSlider(new Rect(0f, y + 24f, content.width, 22f), value, dial.Minimum, dial.Maximum);
+                if (Mathf.Abs(next - value) > 0.0001f)
+                {
+                    dial.Set(next);
+                }
+
+                y += DialRow;
+            }
+
+            GUI.EndScrollView();
+        }
+
+        private static float ContentHeight()
+        {
+            var height = ControlTuning.Groups.Count * 26f;
+            return height + ControlTuning.Dials.Count * DialRow;
+        }
+
+        private static void Notify(string text)
+        {
+            _tuningNotice = text;
+            // Unscaled: the sim can be paused while tuning, and a notice that
+            // never expires because time is stopped is a notice that lies.
+            _tuningNoticeUntil = Time.unscaledTime + 3f;
         }
 
         private static float DrawSlider(

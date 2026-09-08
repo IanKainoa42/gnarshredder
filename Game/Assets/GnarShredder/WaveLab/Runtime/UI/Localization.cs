@@ -65,7 +65,16 @@ namespace GnarShredder.WaveLab
             ButtonSurferMarkerOn,
             ButtonSurferMarkerOff,
             ButtonStanceRegular,
-            ButtonStanceGoofy
+            ButtonStanceGoofy,
+            ButtonTiltOn,
+            ButtonTiltOff,
+            ButtonTuning,
+            TuningTitle,
+            TuningChanged,
+            TuningStock,
+            ButtonTuningReset,
+            ButtonTuningCopy,
+            TuningCopied
         }
 
         private static readonly Dictionary<Key, string> English = new()
@@ -110,11 +119,9 @@ namespace GnarShredder.WaveLab
             },
             {
                 Key.SurfHintTouch,
-                "SURF [{0}]  {1} m/s    thumbs are oars  ·  tap to paddle, faster = quicker  ·  " +
-                "tap one side only and you arc the other way  ·  hold one to drag that hand and pivot  ·  " +
-                "hold both to stop  ·  hold one then the other to sit and spin  ·  " +
-                "swipe a thumb UP the band to pop up, once you have the wave  ·  " +
-                "standing, hold a thumb to lean and turn that way  ·  gauge bands = 0.5 m"
+                "SURF [{0}]  {1} m/s    tilt device to carve & glide  ·  thumbs paddle oars (faster = quicker)  ·  " +
+                "hold one thumb to drag hand and pivot  ·  hold both to stop  ·  " +
+                "swipe UP to pop up once on the wave  ·  gauge bands = 0.5 m"
             },
             { Key.StandCue, "▲  SWIPE UP TO STAND" },
             { Key.SurfModeManual, "MANUAL" },
@@ -123,8 +130,8 @@ namespace GnarShredder.WaveLab
             { Key.TouchOarRight, "RIGHT OAR" },
             { Key.ButtonExperiments, "Experiments" },
             { Key.ButtonControls, "Controls" },
-            { Key.ButtonNeonOn, "Neon grid: On" },
-            { Key.ButtonNeonOff, "Neon grid: Off" },
+            { Key.ButtonNeonOn, "Neon Grid: ON" },
+            { Key.ButtonNeonOff, "Neon Grid: OFF" },
             { Key.ExperimentsTitle, "EXPERIMENTS  /  CONTROLS" },
             {
                 Key.ExperimentsDesktop,
@@ -137,24 +144,16 @@ namespace GnarShredder.WaveLab
             },
             {
                 Key.ExperimentsTouch,
-                "Your thumbs are oars.\n\n" +
+                "Surf the phone:\n" +
+                "Tilt forward to glide down the face.\n" +
+                "Tilt back to stall or brake on the tail.\n" +
+                "Tilt left/right to bank and carve the rails.\n\n" +
+                "Thumbs are oars:\n" +
                 "Tap left, right, left to paddle.\n" +
                 "Faster taps dig harder.\n" +
-                "Tap one side only and you arc\n" +
-                "away from it, still prone.\n\n" +
-                "Hold one thumb to drag that hand\n" +
-                "and pivot that way.\n" +
+                "Hold one thumb to drag that hand and pivot.\n" +
                 "Hold both to stop.\n" +
-                "Hold one, then the other, over and\n" +
-                "over to sit up and spin.\n\n" +
-                "Swipe a thumb UP the band to\n" +
-                "pop up. It only works once you\n" +
-                "have the wave and the speed —\n" +
-                "SWIPE UP TO STAND appears when\n" +
-                "the board is ready.\n\n" +
-                "On your feet, hold a thumb to\n" +
-                "lean on that rail and turn that\n" +
-                "way. Let go to run straight.\n\n" +
+                "Swipe a thumb UP the band to pop up.\n\n" +
                 "Rest and you sit up."
             },
             { Key.ButtonClose, "Close" },
@@ -162,7 +161,16 @@ namespace GnarShredder.WaveLab
             { Key.ButtonSurferMarkerOn, "Surfer marker: ON" },
             { Key.ButtonSurferMarkerOff, "Surfer marker: OFF" },
             { Key.ButtonStanceRegular, "Stance: REGULAR" },
-            { Key.ButtonStanceGoofy, "Stance: GOOFY" }
+            { Key.ButtonStanceGoofy, "Stance: GOOFY" },
+            { Key.ButtonTiltOn, "Device Tilt: ON" },
+            { Key.ButtonTiltOff, "Device Tilt: OFF" },
+            { Key.ButtonTuning, "Tuning" },
+            { Key.TuningTitle, "CONTROL TUNING" },
+            { Key.TuningChanged, "{0} changed — Copy hands the list to a developer" },
+            { Key.TuningStock, "Everything at its shipped default" },
+            { Key.ButtonTuningReset, "Reset All" },
+            { Key.ButtonTuningCopy, "Copy" },
+            { Key.TuningCopied, "Copied {0} to the clipboard" }
         };
 
         public static string Get(Key key) => English[key];

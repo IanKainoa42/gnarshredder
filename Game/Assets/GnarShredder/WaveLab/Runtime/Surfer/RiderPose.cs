@@ -15,12 +15,12 @@ namespace GnarShredder.WaveLab
     public static class RiderPoseSolver
     {
         // Above what a released board keeps after paddling — a wave has taken over.
-        public const float PopUpSpeed = 2.6f;
+        public static float PopUpSpeed => ControlTuning.PopUpSpeed;
         /// <summary>Below this the ride is over and the rider goes back down.
         /// Well under <see cref="PopUpSpeed"/> on purpose: the gap between the
         /// two is the hysteresis that lets a rider ride a wave out instead of
         /// being dropped by one slow frame.</summary>
-        public const float DropSpeed = 1.2f;
+        public static float DropSpeed => ControlTuning.DropSpeed;
 
         public const float RideSpeed = 3.4f;
         public const float CarveSteer = 0.35f;
@@ -30,7 +30,7 @@ namespace GnarShredder.WaveLab
         /// Standing up is two movements — a crouch with the hands still on the
         /// rails, then the legs — and a fast takeoff used to skip straight past
         /// the first one because the crouch was selected by speed alone.</summary>
-        public const float CrouchSeconds = 0.6f;
+        public static float CrouchSeconds => ControlTuning.CrouchSeconds;
 
         /// <param name="ridingWave">True only when the board is moving with the wave's
         /// travel direction — paddling out fast must never pop the rider up.</param>

@@ -31,7 +31,7 @@ namespace GnarShredder.WaveLab
         /// is timed, and without a buffer that press lands on a tick where the
         /// speed or wave check has not passed yet and is silently thrown away.
         /// The player reads that as a broken button.</summary>
-        private const float StandBufferSeconds = 0.4f;
+        private static float StandBufferSeconds => ControlTuning.StandBufferSeconds;
 
         /// <summary>How much of the wipeout stress a rider still folded in the
         /// crouch takes. A deep crouch is the most stable stance there is, so

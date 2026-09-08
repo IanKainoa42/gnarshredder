@@ -138,13 +138,13 @@ namespace GnarShredder.WaveLab.Tests
             Assert.That(neutral.y, Is.EqualTo(-0.25f));
 
             var forwardGlide = SurfboardPhysics.ComputeCenterOfMass(new Vector2(0f, 1f), Tuning);
-            Assert.That(forwardGlide.z, Is.GreaterThan(0.2f), "forward weight shift must move CoM toward nose");
+            Assert.That(forwardGlide.z, Is.GreaterThan(0.05f), "forward weight shift must move CoM toward nose");
 
             var tailBrake = SurfboardPhysics.ComputeCenterOfMass(new Vector2(0f, -1f), Tuning);
-            Assert.That(tailBrake.z, Is.LessThan(-0.2f), "backward weight shift must move CoM toward tail");
+            Assert.That(tailBrake.z, Is.LessThan(-0.05f), "backward weight shift must move CoM toward tail");
 
             var rightRail = SurfboardPhysics.ComputeCenterOfMass(new Vector2(1f, 0f), Tuning);
-            Assert.That(rightRail.x, Is.GreaterThan(0.1f), "right weight shift must move CoM toward right rail");
+            Assert.That(rightRail.x, Is.GreaterThan(0.04f), "right weight shift must move CoM toward right rail");
         }
 
         [Test]

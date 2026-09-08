@@ -19,8 +19,6 @@ namespace GnarShredder.WaveLab
             new Vector3(0.24f, -0.15f, 0f)   // right rail
         };
 
-        [SerializeField] private SurfboardTuning tuning = SurfboardTuning.Default;
-
         private Rigidbody _body;
         private WaterQueryService _query;
         private Material _ownedMaterial;
@@ -159,6 +157,12 @@ namespace GnarShredder.WaveLab
                 return;
             }
 
+            // Read once per tick from the live registry rather than held in a
+            // serialized field. The developer tuning panel writes there mid-ride,
+            // and a copy taken at spawn would leave every slider inert until the
+            // surfer was toggled off and on again.
+            var tuning = ControlTuning.Board;
+
             _currentWeightShift = Vector2.MoveTowards(
                 _currentWeightShift,
                 _targetWeightShift,
@@ -191,7 +195,8 @@ namespace GnarShredder.WaveLab
                 SubmergedFraction,
                 tuning);
             _body.AddForce(hydro);
-            _body.AddForce(SurfboardPhysics.PlaningLift(center, _body.linearVelocity, SubmergedFraction, tuning));
+            var lift = SurfboardPhysics.PlaningLift(center, _body.linearVelocity, SubmergedFraction, tuning);
+            _body.AddForceAtPosition(lift, transform.TransformPoint(new Vector3(0f, -0.15f, 0.20f)));
 
             if (SubmergedFraction > 0f)
             {

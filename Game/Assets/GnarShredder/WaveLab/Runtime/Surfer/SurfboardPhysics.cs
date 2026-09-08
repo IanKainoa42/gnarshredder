@@ -114,18 +114,18 @@ namespace GnarShredder.WaveLab
 
             var speedAlong = Mathf.Abs(Vector3.Dot(bodyVelocity, forward));
 
-            // Planing drag relief: as speed builds toward trim speed (~3.5 m/s),
-            // dynamic planing lifts the hull, reducing wetted area and freeing up glide.
-            var planing = Mathf.Clamp01(speedAlong / 3.5f);
+            // Planing drag relief: engages as speed exceeds paddle speed (> 2.2 m/s)
+            // when the wave picks up and planes the hull toward trim speed (~3.5 m/s).
+            // Prevents paddle strokes on flat water from artificially hydroplaning.
+            var planing = Mathf.Clamp01((speedAlong - 2.2f) / 1.3f);
             var forwardDragCoeff = tuning.ForwardDrag * (1f - tuning.PlaningDragRelief * planing);
 
             // Longitudinal weight shift modifies along-axis resistance:
-            // Leaning forward (weightShift.y > 0) trims the nose down into the wave trough,
-            // streamlining the glide. Leaning back (weightShift.y < 0) sinks the tail,
-            // inducing deliberate rocker/tail braking.
+            // Leaning forward (weightShift.y > 0) streamlines the entry glide on the wave face.
+            // Leaning back (weightShift.y < 0) sinks the tail, inducing deliberate rocker/tail braking.
             if (weightShift.y > 0f)
             {
-                forwardDragCoeff *= (1f - 0.25f * Mathf.Clamp01(weightShift.y));
+                forwardDragCoeff *= (1f - 0.25f * Mathf.Clamp01(weightShift.y) * Mathf.Max(0.2f, planing));
             }
             else if (weightShift.y < 0f)
             {

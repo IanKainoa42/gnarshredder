@@ -685,7 +685,14 @@ namespace GnarShredder.WaveLab
         /// <summary>How far downwave of the rider the eye is held once they are
         /// up. Waves run toward +Z, so the face is the +Z side and anything
         /// upwave of the rider is the back of their own wave.</summary>
-        private const float FrontStandoff = 3.5f;
+        public const float FrontStandoff = 3.5f;
+
+        /// <summary>How far into the swing the floor reaches full standoff.
+        /// A fifth: the stand-up arc is 0.7 s out of a shot 4.5 m seaward, and
+        /// a floor that only binds at the end of it spends the whole
+        /// transition — the part actually being watched — behind the crest.
+        /// </summary>
+        private const float SwingFloorReach = 0.2f;
 
         /// <summary>
         /// Keeps the riding eye on the face side of the wave. The shot itself
@@ -711,7 +718,11 @@ namespace GnarShredder.WaveLab
             // when he stands up. Full standoff by a fifth of the swing keeps
             // the paddling shot untouched at exactly zero and still binds
             // before the eye has crossed the crest.
-            var floor = Mathf.Lerp(eye.z, rider.z + FrontStandoff, Mathf.SmoothStep(0f, 0.2f, swing));
+            // Mathf.SmoothStep(a, b, t) interpolates BETWEEN a and b — it is not
+            // the shader smoothstep that maps two edges onto 0..1 — so the ramp
+            // is written as an explicit remap.
+            var ramp = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(swing / SwingFloorReach));
+            var floor = Mathf.Lerp(eye.z, rider.z + FrontStandoff, ramp);
             eye.z = Mathf.Max(eye.z, floor);
             return eye;
         }

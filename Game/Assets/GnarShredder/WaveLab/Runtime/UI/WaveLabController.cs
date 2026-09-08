@@ -191,6 +191,21 @@ namespace GnarShredder.WaveLab
 
         public void Awake()
         {
+            // Before anything spawns a board: the tuning a developer left on
+            // the phone last session is the feel this session starts from, and
+            // SurfboardBody reads the registry on its first tick.
+            // WAVELAB_TUNING=stock ignores the saved set, which is the only way
+            // a capture run or a bug report gets shipped behaviour back without
+            // hunting the Reset button.
+            if (System.Environment.GetEnvironmentVariable("WAVELAB_TUNING") == "stock")
+            {
+                ControlTuning.ResetToDefaults();
+            }
+            else
+            {
+                ControlTuning.Load();
+            }
+
             Hud = GetComponent<WaveLabHUD>() ?? gameObject.AddComponent<WaveLabHUD>();
             Diagnostics = GetComponent<WaveDiagnostics>() ?? gameObject.AddComponent<WaveDiagnostics>();
             CameraRig = FindFirstObjectByType<WaveLabCamera>();
@@ -897,7 +912,8 @@ namespace GnarShredder.WaveLab
                 firstOrder: FirstOrderRequested,
                 limiterTheta: FloatFromEnvironment("WAVELAB_LIMITER_THETA", GpuNearshoreSolver.DefaultLimiterTheta, 1f, 2f),
                 filterStrength: FloatFromEnvironment("WAVELAB_FILTER", 0f, 0f, 1f));
-            _clock = new SimulationClock(fixedDeltaTime);
+            var maxCatchUp = Application.isMobilePlatform ? 1 : SimulationClock.MaximumCatchUpTicks;
+            _clock = new SimulationClock(fixedDeltaTime, maxCatchUp);
 
             var shader = waterSurfaceMaterial == null
                 ? Shader.Find("GnarShredder/WaveLab/WaterSurface")

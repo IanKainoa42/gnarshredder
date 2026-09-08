@@ -656,5 +656,30 @@ namespace GnarShredder.WaveLab.Tests
             // asks for, and the floor is a maximum, not a target.
             Assert.That(WaveLabCamera.FrontOfTheWave(far, rider, 1f), Is.EqualTo(far));
         }
+
+        /// <summary>The transition is the part Ian is watching. The swing takes
+        /// 0.7 s out of a shot 4.5 m seaward, so a floor that only reaches full
+        /// standoff at swing 1 spends the whole stand-up behind the crest. This
+        /// is the test that a mid-swing eye is already out front.</summary>
+        [Test]
+        public void FrontFloorBindsDuringTheStandUpNotJustAfterIt()
+        {
+            var rider = new Vector3(-6f, 0.7f, 48.6f);
+            var behind = new Vector3(-6f, 11f, 44f);
+
+            for (var swing = 0.25f; swing <= 1f; swing += 0.25f)
+            {
+                Assert.That(
+                    WaveLabCamera.FrontOfTheWave(behind, rider, swing).z,
+                    Is.GreaterThanOrEqualTo(rider.z + WaveLabCamera.FrontStandoff - 1e-4f),
+                    $"swing {swing} left the eye short of the standoff");
+            }
+
+            // And still moving off the eye's own position at the very bottom,
+            // so nothing snaps the instant the rider twitches into a stand.
+            Assert.That(
+                WaveLabCamera.FrontOfTheWave(behind, rider, 0.02f).z,
+                Is.LessThan(rider.z + WaveLabCamera.FrontStandoff));
+        }
     }
 }

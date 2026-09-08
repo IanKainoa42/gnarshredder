@@ -19,7 +19,7 @@ namespace GnarShredder.WaveLab.Tests
             {
                 "Preset", "Swell Height", "Swell Period", "Direction", "Tide",
                 "Group Interval", "Pause", "Step", "Speed", "Reset", "Replay", "Surfer", "Control", "View",
-                "Experiments"
+                "Experiments", "Tuning"
             }));
             Assert.That(root.IsReady, Is.True);
         }
