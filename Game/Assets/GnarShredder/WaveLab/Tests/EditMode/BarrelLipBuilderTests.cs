@@ -228,9 +228,33 @@ namespace GnarShredder.WaveLab.Tests
             // Then it lands forward of the crest, a hand above the trough —
             // that pocket is the barrel.
             var a = BarrelLipBuilder.HorizontalRadius(columns[2]);
-            Assert.That(lipEnd.z, Is.GreaterThan(0.5f + a), "the lip must land forward of the crest");
+            Assert.That(lipEnd.z, Is.GreaterThan(0.5f + a * (BarrelLipBuilder.CentreForward - 0.05f)), "the lip must land forward of the crest");
             Assert.That(lipEnd.y, Is.InRange(0f, 0.15f), "the lip must plunge to the trough");
             Assert.That(maxForward, Is.GreaterThan(lipEnd.z), "the throw reaches past the plunge point");
+        }
+
+        [Test]
+        public void BuildMeshPopulatesUV2WithGridCrestCoordinates()
+        {
+            var columns = new LipColumn[Grid.Width];
+            for (var x = 2; x <= 5; x++)
+            {
+                columns[x] = FullCurlColumn(crestZ: 0.5f, radius: 0.5f);
+            }
+
+            var vertices = new List<Vector3>();
+            var normals = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var uv2s = new List<Vector2>();
+            var triangles = new List<int>();
+            BarrelLipBuilder.BuildMesh(Grid, columns, vertices, normals, uvs, triangles, uv2s);
+
+            Assert.That(uv2s.Count, Is.EqualTo(vertices.Count));
+            for (var i = 0; i < uv2s.Count; i++)
+            {
+                Assert.That(float.IsNaN(uv2s[i].x), Is.False);
+                Assert.That(float.IsNaN(uv2s[i].y), Is.False);
+            }
         }
 
         [Test]

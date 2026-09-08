@@ -169,6 +169,55 @@ namespace GnarShredder.WaveLab
             return Vector3.up * Mathf.Min(lift, 450f);
         }
 
+        /// <summary>
+        /// Hydrodynamic restoring and damping yaw torque produced by surfboard fins at the tail.
+        /// When the board yaws or drifts at an angle to the water flow, the fins generate a weathervane
+        /// restoring torque that aligns the board with the wave. When spinning, the fins damp the yaw
+        /// rate so the board carves in a controlled arc without spinning out.
+        /// </summary>
+        public static Vector3 ComputeFinTorque(
+            Vector3 boardForward,
+            Vector3 bodyVelocity,
+            Vector3 angularVelocity,
+            in WaveSample sample,
+            float submergedFraction,
+            in SurfboardTuning tuning,
+            float tailLeverArm = 0.70f)
+        {
+            if (!sample.IsValid || submergedFraction <= 0f)
+            {
+                return Vector3.zero;
+            }
+
+            var forward = new Vector3(boardForward.x, 0f, boardForward.z);
+            if (forward.sqrMagnitude < 1e-6f)
+            {
+                return Vector3.zero;
+            }
+            forward.Normalize();
+
+            // Relative horizontal water velocity
+            var water = new Vector3(sample.HorizontalVelocity.x, 0f, sample.HorizontalVelocity.y);
+            var relativeVelocity = water - bodyVelocity;
+            relativeVelocity.y = 0f;
+
+            var speedAlong = Mathf.Abs(Vector3.Dot(bodyVelocity, forward));
+
+            // Fin effectiveness scales with speed along the hull
+            var finGrip = (tuning.LateralGrip * 0.45f + tuning.CarveGrip * speedAlong);
+
+            // 1. Weathervaning restoring torque: aligns board forward with relative water flow
+            var flowAlignment = Vector3.Cross(forward, relativeVelocity).y;
+            var restoringTorque = flowAlignment * finGrip * tailLeverArm;
+
+            // 2. Yaw rate damping: tail sweeps sideways at omega_yaw * tailLeverArm,
+            // producing a strong counter-torque against rapid spinning.
+            var dampingTorque = -angularVelocity.y * finGrip * (tailLeverArm * tailLeverArm);
+
+            var netYawTorque = (restoringTorque + dampingTorque) * submergedFraction;
+            return Vector3.up * netYawTorque;
+        }
+
         public static bool IsBrokenWater(BreakerPhase phase)
         {
             return phase == BreakerPhase.Active || phase == BreakerPhase.Collapsing || phase == BreakerPhase.Bore;

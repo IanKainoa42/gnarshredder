@@ -198,6 +198,34 @@ namespace GnarShredder.WaveLab.Tests
                 "right-banked rail must generate centripetal hydrodynamic force to the right (+X)");
         }
 
+        [Test]
+        public void FinTorqueDampsRapidYawSpin()
+        {
+            var sample = MakeSample(surfaceHeight: 0f);
+            // Board spinning clockwise (positive Y angular velocity)
+            var angularVel = new Vector3(0f, 2f, 0f);
+            var finTorque = SurfboardPhysics.ComputeFinTorque(
+                Vector3.forward, Vector3.forward * 3f, angularVel, sample, 1f, Tuning);
+
+            Assert.That(finTorque.y, Is.LessThan(0f),
+                "fins must produce counter-torque opposing the clockwise spin");
+            Assert.That(Mathf.Abs(finTorque.y), Is.GreaterThan(50f),
+                "fin damping torque must be substantial enough to arrest spin-outs");
+        }
+
+        [Test]
+        public void FinTorqueRestoresAlignmentToRelativeWaterFlow()
+        {
+            var sample = MakeSample(surfaceHeight: 0f);
+            // Board is pointed along +Z, but drifting to the right (+X), so relative water is from front-right to back-left (-X)
+            var bodyVel = new Vector3(2f, 0f, 3f);
+            var finTorque = SurfboardPhysics.ComputeFinTorque(
+                Vector3.forward, bodyVel, Vector3.zero, sample, 1f, Tuning);
+
+            Assert.That(finTorque.y, Is.LessThan(0f),
+                "fins at tail must push against rightward drift, turning the nose left (-X) into relative flow");
+        }
+
         private static WaveSample MakeSample(float surfaceHeight)
         {
             return new WaveSample(

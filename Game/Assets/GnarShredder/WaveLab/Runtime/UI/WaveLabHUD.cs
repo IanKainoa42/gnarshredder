@@ -12,9 +12,12 @@ namespace GnarShredder.WaveLab
             "Experiments", "Tuning"
         };
 
-        private GUIStyle _panelStyle;
-        private GUIStyle _buttonStyle;
-        private GUIStyle _labelStyle;
+        private static GUIStyle _panelStyle;
+        private static GUIStyle _buttonStyle;
+        private static GUIStyle _labelStyle;
+        private static GUIStyle _headerStyle;
+        private static GUIStyle _sliderStyle;
+        private static GUIStyle _sliderThumbStyle;
 
         // Static because SurferInput asks about it from Update, and there is
         // exactly one HUD.
@@ -47,8 +50,10 @@ namespace GnarShredder.WaveLab
         private const float ButtonRow = 56f;
 
         /// <summary>One dial: its readout, its slider, and the gap under it.
-        /// Matches <see cref="DrawSlider"/> so the two panels scroll alike.</summary>
-        private const float DialRow = 52f;
+        /// Expanded on touch devices so sliders and values are easy to grab.</summary>
+        private static float DialRow => WaveLabPlatform.HasTouch ? 76f : 52f;
+
+        private static float HeaderRow => WaveLabPlatform.HasTouch ? 36f : 26f;
 
         public IReadOnlyList<string> ControlNames => ApprovedControlNames;
 
@@ -108,8 +113,12 @@ namespace GnarShredder.WaveLab
                 return Rect.zero;
             }
 
-            var width = Mathf.Min(400f, Screen.width - 24f);
-            var height = Mathf.Min(600f, Screen.height - 24f);
+            var width = WaveLabPlatform.HasTouch
+                ? Mathf.Min(580f, Screen.width - 24f)
+                : Mathf.Min(420f, Screen.width - 24f);
+            var height = Portrait
+                ? Mathf.Min(600f, Screen.height - 24f)
+                : Screen.height - 24f;
             // Same corner as Experiments, which is why only one of them is ever
             // open: opposite the main panel, so it never covers the sliders.
             return Portrait
@@ -501,8 +510,9 @@ namespace GnarShredder.WaveLab
 
             var x = panel.x + 14f;
             var inner = panel.width - 28f;
-            GUI.Label(new Rect(x, panel.y + 12f, inner - 128f, 24f), Localization.Get(Localization.Key.TuningTitle), _labelStyle);
-            if (GUI.Button(new Rect(x + inner - 120f, panel.y + 8f, 120f, 36f), Localization.Get(Localization.Key.ButtonClose), _buttonStyle))
+            var isTouch = WaveLabPlatform.HasTouch;
+            GUI.Label(new Rect(x, panel.y + 12f, inner - 128f, 26f), Localization.Get(Localization.Key.TuningTitle), _labelStyle);
+            if (GUI.Button(new Rect(x + inner - 120f, panel.y + 8f, 120f, isTouch ? 44f : 36f), Localization.Get(Localization.Key.ButtonClose), _buttonStyle))
             {
                 _tuningOpen = false;
                 // Only on the way out. A slider drag is hundreds of frames and
@@ -538,33 +548,40 @@ namespace GnarShredder.WaveLab
                     : Localization.Get(Localization.Key.TuningStock);
             GUI.Label(new Rect(x, footer - 24f, inner, 22f), status, _labelStyle);
 
-            var viewport = new Rect(x, panel.y + 46f, inner, Mathf.Max(0f, footer - 26f - (panel.y + 46f)));
-            var content = new Rect(0f, 0f, inner - 20f, ContentHeight());
+            var topOffset = isTouch ? 56f : 46f;
+            var viewport = new Rect(x, panel.y + topOffset, inner, Mathf.Max(0f, footer - 26f - (panel.y + topOffset)));
+            var content = new Rect(0f, 0f, inner - (isTouch ? 12f : 20f), ContentHeight());
             _tuningScroll = GUI.BeginScrollView(viewport, _tuningScroll, content);
 
             var y = 0f;
             var group = string.Empty;
+            var rowHeight = DialRow;
+            var headerHeight = HeaderRow;
+            var sliderHeight = isTouch ? 44f : 22f;
+
             foreach (var dial in ControlTuning.Dials)
             {
                 if (dial.Group != group)
                 {
                     group = dial.Group;
-                    GUI.Label(new Rect(0f, y, content.width, 22f), group.ToUpperInvariant(), _labelStyle);
-                    y += 26f;
+                    GUI.Label(new Rect(0f, y, content.width, 24f), group.ToUpperInvariant(), _headerStyle ?? _labelStyle);
+                    y += headerHeight;
                 }
 
                 var value = dial.Get();
                 GUI.Label(
-                    new Rect(0f, y, content.width, 20f),
+                    new Rect(0f, y, content.width, 22f),
                     dial.Label + "  " + value.ToString(dial.Format),
                     _labelStyle);
-                var next = GUI.HorizontalSlider(new Rect(0f, y + 24f, content.width, 22f), value, dial.Minimum, dial.Maximum);
+                var next = _sliderStyle != null && _sliderThumbStyle != null
+                    ? GUI.HorizontalSlider(new Rect(0f, y + 24f, content.width, sliderHeight), value, dial.Minimum, dial.Maximum, _sliderStyle, _sliderThumbStyle)
+                    : GUI.HorizontalSlider(new Rect(0f, y + 24f, content.width, sliderHeight), value, dial.Minimum, dial.Maximum);
                 if (Mathf.Abs(next - value) > 0.0001f)
                 {
                     dial.Set(next);
                 }
 
-                y += DialRow;
+                y += rowHeight;
             }
 
             GUI.EndScrollView();
@@ -572,7 +589,7 @@ namespace GnarShredder.WaveLab
 
         private static float ContentHeight()
         {
-            var height = ControlTuning.Groups.Count * 26f;
+            var height = ControlTuning.Groups.Count * HeaderRow;
             return height + ControlTuning.Dials.Count * DialRow;
         }
 
@@ -595,11 +612,15 @@ namespace GnarShredder.WaveLab
             System.Action<float> setter,
             string format)
         {
+            var isTouch = WaveLabPlatform.HasTouch;
+            var sliderHeight = isTouch ? 36f : 22f;
             var x = Screen.width > Screen.height
                 ? Screen.width - Mathf.Min(370f, Screen.width - 24f) - 12f + 14f
                 : 26f;
-            GUI.Label(new Rect(x, y, width, 20f), Localization.Format(labelKey, value.ToString(format)), GUI.skin.label);
-            var next = GUI.HorizontalSlider(new Rect(x, y + 24f, width, 22f), value, minimum, maximum);
+            GUI.Label(new Rect(x, y, width, 20f), Localization.Format(labelKey, value.ToString(format)), _labelStyle ?? GUI.skin.label);
+            var next = _sliderStyle != null && _sliderThumbStyle != null
+                ? GUI.HorizontalSlider(new Rect(x, y + 22f, width, sliderHeight), value, minimum, maximum, _sliderStyle, _sliderThumbStyle)
+                : GUI.HorizontalSlider(new Rect(x, y + 22f, width, sliderHeight), value, minimum, maximum);
             if (Mathf.Abs(next - value) > 0.0001f)
             {
                 setter(next);
@@ -642,20 +663,47 @@ namespace GnarShredder.WaveLab
                 return;
             }
 
+            var isTouch = WaveLabPlatform.HasTouch;
+            var thumbSize = isTouch ? 44f : 24f;
+            var trackHeight = isTouch ? 12f : 6f;
+
             _panelStyle = new GUIStyle(GUI.skin.box)
             {
-                normal = { background = MakeTexture(new Color(0.015f, 0.045f, 0.07f, 0.92f)) },
-                padding = new RectOffset(12, 12, 12, 12)
+                normal = { background = MakeTexture(new Color(0.015f, 0.045f, 0.07f, 0.94f)) },
+                padding = new RectOffset(14, 14, 14, 14)
             };
             _buttonStyle = new GUIStyle(GUI.skin.button)
             {
-                fontSize = 17,
+                fontSize = isTouch ? 18 : 17,
                 fixedHeight = 48f
             };
             _labelStyle = new GUIStyle(GUI.skin.label)
             {
-                fontSize = 16,
+                fontSize = isTouch ? 17 : 16,
                 normal = { textColor = Color.white }
+            };
+            _headerStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = isTouch ? 18 : 16,
+                fontStyle = FontStyle.Bold,
+                normal = { textColor = new Color(0.35f, 0.85f, 1f, 1f) }
+            };
+
+            var thumbTex = MakeThumbTexture(32, new Color(0.95f, 0.98f, 1f, 1f), new Color(0.2f, 0.65f, 0.95f, 1f));
+            var trackTex = MakeTrackTexture(4, 4, new Color(0.12f, 0.22f, 0.32f, 0.95f));
+
+            _sliderStyle = new GUIStyle(GUI.skin.horizontalSlider)
+            {
+                normal = { background = trackTex },
+                fixedHeight = trackHeight,
+                margin = new RectOffset(0, 0, (int)((thumbSize - trackHeight) * 0.5f), 0)
+            };
+
+            _sliderThumbStyle = new GUIStyle(GUI.skin.horizontalSliderThumb)
+            {
+                normal = { background = thumbTex },
+                fixedWidth = thumbSize,
+                fixedHeight = thumbSize
             };
         }
 
@@ -663,6 +711,51 @@ namespace GnarShredder.WaveLab
         {
             var texture = new Texture2D(1, 1);
             texture.SetPixel(0, 0, color);
+            texture.Apply();
+            return texture;
+        }
+
+        private static Texture2D MakeThumbTexture(int size, Color fill, Color border)
+        {
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            var r = size * 0.5f;
+            for (var y = 0; y < size; y++)
+            {
+                for (var x = 0; x < size; x++)
+                {
+                    var dx = x - r + 0.5f;
+                    var dy = y - r + 0.5f;
+                    var dist = Mathf.Sqrt(dx * dx + dy * dy);
+                    if (dist > r)
+                    {
+                        texture.SetPixel(x, y, Color.clear);
+                    }
+                    else if (dist > r - 2.5f)
+                    {
+                        texture.SetPixel(x, y, border);
+                    }
+                    else
+                    {
+                        texture.SetPixel(x, y, fill);
+                    }
+                }
+            }
+
+            texture.Apply();
+            return texture;
+        }
+
+        private static Texture2D MakeTrackTexture(int width, int height, Color fill)
+        {
+            var texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
+            for (var y = 0; y < height; y++)
+            {
+                for (var x = 0; x < width; x++)
+                {
+                    texture.SetPixel(x, y, fill);
+                }
+            }
+
             texture.Apply();
             return texture;
         }

@@ -124,5 +124,19 @@ namespace GnarShredder.WaveLab.Tests
             }
             Assert.That(tilt.FilteredShift.y, Is.GreaterThan(0.30f), "filter should smoothly converge toward 1:1 target");
         }
+
+        [Test]
+        public void ScreenOrientationLandscapeRightProducesCorrectRollAndPitch()
+        {
+            var tilt = new DeviceTilt();
+            // In LandscapeRight: screenX = accel.y, screenY = -accel.x
+            // Tilting right edge down: accel.y = +0.25f -> screenX = +0.25f (carve right)
+            // Neutral pitch: accel.x = +0.60f -> screenY = -0.60f (neutral pitch)
+            var rawAccel = new Vector3(0.60f, 0.25f, -0.8f);
+            var shift = tilt.Sample(rawAccel, ScreenOrientation.LandscapeRight);
+
+            Assert.That(shift.x, Is.GreaterThan(0.15f), "right roll in LandscapeRight must produce right rail shift");
+            Assert.That(shift.y, Is.EqualTo(0f).Within(1e-4f), "resting pitch in LandscapeRight must produce zero trim");
+        }
     }
 }

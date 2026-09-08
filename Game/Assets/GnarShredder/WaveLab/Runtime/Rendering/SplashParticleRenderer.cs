@@ -71,19 +71,57 @@ namespace GnarShredder.WaveLab
 
         public bool IsReady => _compute != null && _material != null;
 
-        /// <summary>Particles per second from one fully breaking cell.</summary>
-        public float EmitRate { get; set; } = 10f;
+        public const float DefaultEmitRate = 10f;
+        public const float DefaultLipRate = 0f;
+        public const float DefaultCrestRate = 0f;
+        public const bool DefaultShowParticles = true;
 
-        /// <summary>Particles per second from one lip column at full curl.
-        /// Paired with the droplet size in SplashParticles.shader: these rates
-        /// were cut while every spark was a dark 18 cm smudge and one was one too
-        /// many. Now that a spark is 4 cm and glows, the same sheet of spray needs
-        /// far more of them. Change either and re-judge both.</summary>
-        public float LipRate { get; set; } = 140f;
+        public static float GlobalEmitRate = DefaultEmitRate;
+        public static float GlobalLipRate = DefaultLipRate;
+        public static float GlobalCrestRate = DefaultCrestRate;
+        private static float _showParticles = 1f;
+
+        public static float ShowParticlesValue
+        {
+            get => _showParticles;
+            set => _showParticles = value;
+        }
+
+        public static bool ShowParticles
+        {
+            get => _showParticles >= 0.5f;
+            set => _showParticles = value ? 1f : 0f;
+        }
+
+        public static void ResetToDefaults()
+        {
+            GlobalEmitRate = DefaultEmitRate;
+            GlobalLipRate = DefaultLipRate;
+            GlobalCrestRate = DefaultCrestRate;
+            ShowParticles = DefaultShowParticles;
+        }
+
+        /// <summary>Particles per second from one fully breaking cell.</summary>
+        public float EmitRate
+        {
+            get => GlobalEmitRate;
+            set => GlobalEmitRate = value;
+        }
+
+        /// <summary>Particles per second from one lip column at full curl.</summary>
+        public float LipRate
+        {
+            get => GlobalLipRate;
+            set => GlobalLipRate = value;
+        }
 
         /// <summary>Particles per second from one crest cell at full strength.
         /// Override with WAVELAB_CREST_RATE.</summary>
-        public float CrestRate { get; set; } = 14f;
+        public float CrestRate
+        {
+            get => GlobalCrestRate;
+            set => GlobalCrestRate = value;
+        }
 
         /// <summary>Froude number a crest reaches before it throws anything.
         /// Deliberately under the classifier's onset so the curl starts while
@@ -104,7 +142,7 @@ namespace GnarShredder.WaveLab
         /// <param name="lip">Whose columns throw the curtain; null for none.</param>
         public void Render(WaveFieldSnapshot snapshot, Camera camera, float deltaTime, BarrelLipRenderer lip = null)
         {
-            if (_disposed || !IsReady || !snapshot.IsValid)
+            if (_disposed || !IsReady || !snapshot.IsValid || !ShowParticles)
             {
                 return;
             }
@@ -118,33 +156,40 @@ namespace GnarShredder.WaveLab
                 _compute.SetInt("_Capacity", Capacity);
                 _compute.SetFloat("_DeltaTime", Mathf.Min(deltaTime, 0.1f));
                 _compute.SetInt("_Frame", (int)_frame);
-                _compute.SetFloat("_EmitRate", EmitRate);
-                _compute.SetFloat("_RollerThreshold", 0.01f);
-                _compute.SetFloat("_DryDepth", GpuNearshoreSolver.DryDepth);
 
-                _compute.SetBuffer(_emitKernel, "_Particles", _particles);
-                _compute.SetBuffer(_emitKernel, "_Counter", _counter);
-                _compute.SetTexture(_emitKernel, "_Hydrodynamics", snapshot.Hydrodynamics);
-                _compute.SetTexture(_emitKernel, "_BreakerState", snapshot.BreakerState);
-                _compute.SetTexture(_emitKernel, "_RollerEnergy", snapshot.RollerEnergy);
-                _compute.Dispatch(_emitKernel, (Grid.Width + 7) / 8, (Grid.Height + 7) / 8, 1);
+                if (EmitRate > 0f)
+                {
+                    _compute.SetFloat("_EmitRate", EmitRate);
+                    _compute.SetFloat("_RollerThreshold", 0.01f);
+                    _compute.SetFloat("_DryDepth", GpuNearshoreSolver.DryDepth);
 
-                _compute.SetFloat("_CrestRate", CrestRate);
-                _compute.SetFloat("_CrestFroude", CrestFroude);
-                _compute.SetFloat("_CrestMinEta", CrestMinEta);
-                _compute.SetFloat("_CrestMinFace", CrestMinFace);
-                _compute.SetInt("_CrestEdgeCells", CrestEdgeCells);
-                _compute.SetBuffer(_emitCrestKernel, "_Particles", _particles);
-                _compute.SetBuffer(_emitCrestKernel, "_Counter", _counter);
-                _compute.SetTexture(_emitCrestKernel, "_Hydrodynamics", snapshot.Hydrodynamics);
-                // Breaker and roller are what SurfaceOffset needs to land a spark
-                // on the drawn surface instead of the raw cell; unbound they read
-                // as zero, which silently puts the spray back where it was.
-                _compute.SetTexture(_emitCrestKernel, "_BreakerState", snapshot.BreakerState);
-                _compute.SetTexture(_emitCrestKernel, "_RollerEnergy", snapshot.RollerEnergy);
-                _compute.Dispatch(_emitCrestKernel, (Grid.Width + 7) / 8, (Grid.Height + 7) / 8, 1);
+                    _compute.SetBuffer(_emitKernel, "_Particles", _particles);
+                    _compute.SetBuffer(_emitKernel, "_Counter", _counter);
+                    _compute.SetTexture(_emitKernel, "_Hydrodynamics", snapshot.Hydrodynamics);
+                    _compute.SetTexture(_emitKernel, "_BreakerState", snapshot.BreakerState);
+                    _compute.SetTexture(_emitKernel, "_RollerEnergy", snapshot.RollerEnergy);
+                    _compute.Dispatch(_emitKernel, (Grid.Width + 7) / 8, (Grid.Height + 7) / 8, 1);
+                }
 
-                if (lip != null && lip.IsReady)
+                if (CrestRate > 0f)
+                {
+                    _compute.SetFloat("_CrestRate", CrestRate);
+                    _compute.SetFloat("_CrestFroude", CrestFroude);
+                    _compute.SetFloat("_CrestMinEta", CrestMinEta);
+                    _compute.SetFloat("_CrestMinFace", CrestMinFace);
+                    _compute.SetInt("_CrestEdgeCells", CrestEdgeCells);
+                    _compute.SetBuffer(_emitCrestKernel, "_Particles", _particles);
+                    _compute.SetBuffer(_emitCrestKernel, "_Counter", _counter);
+                    _compute.SetTexture(_emitCrestKernel, "_Hydrodynamics", snapshot.Hydrodynamics);
+                    // Breaker and roller are what SurfaceOffset needs to land a spark
+                    // on the drawn surface instead of the raw cell; unbound they read
+                    // as zero, which silently puts the spray back where it was.
+                    _compute.SetTexture(_emitCrestKernel, "_BreakerState", snapshot.BreakerState);
+                    _compute.SetTexture(_emitCrestKernel, "_RollerEnergy", snapshot.RollerEnergy);
+                    _compute.Dispatch(_emitCrestKernel, (Grid.Width + 7) / 8, (Grid.Height + 7) / 8, 1);
+                }
+
+                if (LipRate > 0f && lip != null && lip.IsReady)
                 {
                     PackLip(lip);
                     _lipColumns.SetData(_lipData);

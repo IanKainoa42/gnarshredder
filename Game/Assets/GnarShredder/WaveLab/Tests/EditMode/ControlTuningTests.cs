@@ -139,6 +139,29 @@ namespace GnarShredder.WaveLab.Tests
         }
 
         [Test]
+        public void TheWaveLipDialsReachBarrelLipBuilder()
+        {
+            SetByKey("lipThrow", 0.85f);
+            Assert.That(BarrelLipBuilder.ThrowFraction, Is.EqualTo(0.85f).Within(1e-4f));
+
+            SetByKey("lipMaxAspect", 3.0f);
+            Assert.That(BarrelLipBuilder.MaxAspect, Is.EqualTo(3.0f).Within(1e-4f));
+
+            SetByKey("lipMinAspect", 1.2f);
+            Assert.That(BarrelLipBuilder.MinAspect, Is.EqualTo(1.2f).Within(1e-4f));
+
+            SetByKey("lipHeight", 0.65f);
+            Assert.That(BarrelLipBuilder.RadiusPerFace, Is.EqualTo(0.65f).Within(1e-4f));
+
+            SetByKey("lipCurlAngle", 290f);
+            Assert.That(BarrelLipBuilder.MaxSweepDegrees, Is.EqualTo(290f).Within(1e-4f));
+            Assert.That(BarrelLipBuilder.MaxSweep, Is.EqualTo(290f * Mathf.Deg2Rad).Within(1e-4f));
+
+            SetByKey("lipRunLength", 14f);
+            Assert.That(BarrelLipBuilder.RunTaperEnd, Is.EqualTo(14f).Within(1e-4f));
+        }
+
+        [Test]
         public void MovingADialActuallyChangesWhatThePoseSolverDecides()
         {
             // The point of the whole panel: a number moved here has to land in

@@ -66,12 +66,12 @@ Shader "GnarShredder/WaveLab/WaterSurface"
             // photoreal shading for the neon wireframe below.
             float _WaveLabNeon;
 
-            // Neon wireframe: near-black water with glowing grid lines every
+            // Neon wireframe: deep obsidian liquid with glowing grid lines every
             // four solver cells riding the displaced surface, so the wave
             // reads by its shape alone. Lines run cyan in the troughs through
             // magenta at the crests and go white where the roller runs; a
-            // faint fill keeps the face legible between lines.
-            float3 NeonGrid(float2 uv, float eta, float roller, float foamGate)
+            // faint obsidian fill keeps the face legible between lines.
+            float3 NeonGrid(float2 uv, float3 normalWS, float eta, float roller, float foamGate)
             {
                 float2 cell = uv * (_GridSize.xy - 1.0) * 0.25;
                 float2 distanceToLine = abs(frac(cell + 0.5) - 0.5);
@@ -87,9 +87,14 @@ Shader "GnarShredder/WaveLab/WaterSurface"
                 float foam = smoothstep(0.004, 0.06, roller);
                 foam = max(foam, 0.5 * saturate(eta * 2.0) * foamGate);
                 lineColor = lerp(lineColor, float3(1.0, 1.0, 1.0), foam * 0.6);
-                float3 background = float3(0.01, 0.02, 0.06);
-                float3 fill = background + lineColor * (0.05 + 0.08 * height) + float3(0.06, 0.06, 0.08) * foam;
-                return lerp(fill, lineColor * (1.0 + 0.5 * foam), wire * fade);
+
+                // Unified obsidian liquid background matching BarrelLip.shader:
+                float3 background = float3(0.003, 0.005, 0.008);
+                float3 lightDir = normalize(float3(-0.35, 0.85, -0.3));
+                float NdotL = saturate(dot(normalize(normalWS), lightDir));
+                float lightShade = NdotL * 0.35 + 0.65;
+                float3 fill = background + lineColor * (0.04 + 0.06 * height) * lightShade + lineColor * (foam * 0.18);
+                return lerp(fill, lineColor * (1.0 + 0.4 * foam), wire * fade);
             }
 
             struct Attributes
@@ -128,6 +133,17 @@ Shader "GnarShredder/WaveLab/WaterSurface"
                 float rightHeight = SAMPLE_TEXTURE2D_LOD(_Hydrodynamics, sampler_Hydrodynamics, simulationUV + float2(texel.x, 0), 0).w;
                 float backHeight = SAMPLE_TEXTURE2D_LOD(_Hydrodynamics, sampler_Hydrodynamics, simulationUV - float2(0, texel.y), 0).w;
                 float frontHeight = SAMPLE_TEXTURE2D_LOD(_Hydrodynamics, sampler_Hydrodynamics, simulationUV + float2(0, texel.y), 0).w;
+
+                // Wide-tap smoothing for silky continuous surface normal (filters micro-jitter)
+                float leftWide = SAMPLE_TEXTURE2D_LOD(_Hydrodynamics, sampler_Hydrodynamics, simulationUV - float2(texel.x * 2.0, 0), 0).w;
+                float rightWide = SAMPLE_TEXTURE2D_LOD(_Hydrodynamics, sampler_Hydrodynamics, simulationUV + float2(texel.x * 2.0, 0), 0).w;
+                float backWide = SAMPLE_TEXTURE2D_LOD(_Hydrodynamics, sampler_Hydrodynamics, simulationUV - float2(0, texel.y * 2.0), 0).w;
+                float frontWide = SAMPLE_TEXTURE2D_LOD(_Hydrodynamics, sampler_Hydrodynamics, simulationUV + float2(0, texel.y * 2.0), 0).w;
+
+                leftHeight = leftHeight * 0.7 + leftWide * 0.3;
+                rightHeight = rightHeight * 0.7 + rightWide * 0.3;
+                backHeight = backHeight * 0.7 + backWide * 0.3;
+                frontHeight = frontHeight * 0.7 + frontWide * 0.3;
 
                 float3 world = float3(
                     _GridOrigin.x + simulationUV.x * _GridExtent.x,
@@ -283,7 +299,7 @@ Shader "GnarShredder/WaveLab/WaterSurface"
 
                 if (_WaveLabNeon > 0.5)
                 {
-                    finalColor = NeonGrid(input.uv, eta, roller, breakerFoamGate);
+                    finalColor = NeonGrid(input.uv, input.normalWS, eta, roller, breakerFoamGate);
                 }
 
                 return half4(finalColor, 1.0);

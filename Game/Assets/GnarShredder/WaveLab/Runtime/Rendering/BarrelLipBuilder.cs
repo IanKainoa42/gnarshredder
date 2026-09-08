@@ -50,16 +50,37 @@ namespace GnarShredder.WaveLab
     /// </summary>
     public static class BarrelLipBuilder
     {
-        public const int ProfileSteps = 12;
+        public const int ProfileSteps = 20;
+
+        public const float DefaultMaxSweepDegrees = 290f;
+        public const float DefaultThrowFraction = 0.58f;
+        public const float DefaultMaxAspect = 2.2f;
+        public const float DefaultMinAspect = 1.6f;
+        public const float DefaultRadiusPerFace = 0.5f;
+        public const float DefaultRunTaperEnd = 9f;
 
         /// <summary>Ellipse angle where the lip roots: 200°, on the face just
         /// below and behind the plateau edge, so the seam hides under the crest.</summary>
         public const float RootAngle = 200f * Mathf.Deg2Rad;
 
+        private static float _maxSweepDegrees = DefaultMaxSweepDegrees;
+
         /// <summary>How far around the ellipse a fully thrown lip sweeps from
-        /// the root: 260°, over the top and down to -60° — the plunge point
-        /// forward of the crest, a hand above the trough.</summary>
-        public const float MaxSweep = 260f * Mathf.Deg2Rad;
+        /// the root in degrees (default 290°). Sets <see cref="MaxSweep"/>.</summary>
+        public static float MaxSweepDegrees
+        {
+            get => _maxSweepDegrees;
+            set
+            {
+                _maxSweepDegrees = value;
+                MaxSweep = value * Mathf.Deg2Rad;
+            }
+        }
+
+        /// <summary>How far around the ellipse a fully thrown lip sweeps from
+        /// the root: 290° by default, over the top and down to -90° — plunging
+        /// directly into the water surface of the trough.</summary>
+        public static float MaxSweep = DefaultMaxSweepDegrees * Mathf.Deg2Rad;
 
         /// <summary>Tube centre sits this many horizontal semi-axes ahead of
         /// the plateau edge. With the 200° root that buries the root ~0.2 a
@@ -75,26 +96,13 @@ namespace GnarShredder.WaveLab
         /// the wave on it, so tying the throw tightly to it lets a long gentle
         /// face fling a lip half the pool long. Kept well under 1 so the slope
         /// only shades the throw the wave height already sets.</summary>
-        public const float ThrowFraction = 0.58f;
+        public static float ThrowFraction = DefaultThrowFraction;
 
         /// <summary>Bounds on the horizontal semi-axis relative to the vertical
         /// one: never rounder than 1.6:1, heaving out to 3.35:1 for cavernous
-        /// barrels. A plunging lip throws on the order of its own wave height,
-        /// and past about 3:1 the tube reads as a tunnel laid across the pool
-        /// rather than a lip pitching off a crest. It is also a floor, not just
-        /// a ceiling: <c>EmitLip</c> throws its sparks at <c>a / fallTime</c>,
-        /// so squeezing the semi-axis much below this drops them under the
-        /// wave's own celerity and the crest overtakes its spray. The ceiling
-        /// came down from 6 to 4 to 3.35 to 3.1 to 2.2 across four rounds of
-        /// "still too long". The first four trims were small because the spark
-        /// throw was a / fallTime — length and keep-up-with-the-crest were one
-        /// number, and below an aspect near 2.4 the spray fell behind the wave.
-        /// EmitLip now floors the forward throw at wave celerity independently,
-        /// so length is free again and this is a real dial rather than one end
-        /// of a tug of war. Mirrored in SplashParticles.compute (EmitLip) —
-        /// change both or the spark sheet tears off the mesh.</summary>
-        public const float MinAspect = 1.6f;
-        public const float MaxAspect = 2.2f;
+        /// barrels.</summary>
+        public static float MinAspect = DefaultMinAspect;
+        public static float MaxAspect = DefaultMaxAspect;
 
         /// <summary>Crest z jumps beyond this between neighbor columns split the strip.
         /// Kept tight: bridging bigger offsets builds shear walls running down the
@@ -149,13 +157,23 @@ namespace GnarShredder.WaveLab
         /// the pocket from a bore that has been running across the shelf.</summary>
         public const float RunTaperStart = 3f;
 
-        public const float RunTaperEnd = 9f;
+        public static float RunTaperEnd = DefaultRunTaperEnd;
 
         /// <summary>Vertical semi-axis per metre of face. The tube stands two
         /// radii off the trough, so this is half the height the lip reaches:
         /// 0.5 puts the top of the throw level with the crest that threw it.
         /// Anything larger draws a lip taller than its own wave.</summary>
-        public const float RadiusPerFace = 0.5f;
+        public static float RadiusPerFace = DefaultRadiusPerFace;
+
+        public static void ResetToDefaults()
+        {
+            MaxSweepDegrees = DefaultMaxSweepDegrees;
+            ThrowFraction = DefaultThrowFraction;
+            MinAspect = DefaultMinAspect;
+            MaxAspect = DefaultMaxAspect;
+            RadiusPerFace = DefaultRadiusPerFace;
+            RunTaperEnd = DefaultRunTaperEnd;
+        }
 
         /// <summary>Solver crests are flat-topped: eta holds near the peak for
         /// meters shoreward before the face drops. The lip must hang from the
@@ -260,12 +278,14 @@ namespace GnarShredder.WaveLab
             List<Vector3> vertices,
             List<Vector3> normals,
             List<Vector2> uvs,
-            List<int> triangles)
+            List<int> triangles,
+            List<Vector2> uv2s = null)
         {
             vertices.Clear();
             normals.Clear();
             uvs.Clear();
             triangles.Clear();
+            uv2s?.Clear();
 
             var stripStart = -1;
             for (var x = 0; x <= columns.Length; x++)
@@ -285,7 +305,7 @@ namespace GnarShredder.WaveLab
 
                 if (stripStart >= 0)
                 {
-                    EmitStrip(grid, columns, stripStart, x - 1, vertices, normals, uvs, triangles);
+                    EmitStrip(grid, columns, stripStart, x - 1, vertices, normals, uvs, triangles, uv2s);
                 }
 
                 stripStart = splits ? x : -1;
@@ -295,10 +315,12 @@ namespace GnarShredder.WaveLab
         /// <summary>Horizontal semi-axis of a column's tube.</summary>
         public static float HorizontalRadius(in LipColumn column)
         {
+            var min = Mathf.Min(MinAspect, MaxAspect);
+            var max = Mathf.Max(MinAspect, MaxAspect);
             return Mathf.Clamp(
                 column.FaceLength * ThrowFraction,
-                column.Radius * MinAspect,
-                column.Radius * MaxAspect);
+                column.Radius * min,
+                column.Radius * max);
         }
 
         /// <summary>
@@ -364,7 +386,8 @@ namespace GnarShredder.WaveLab
             List<Vector3> vertices,
             List<Vector3> normals,
             List<Vector2> uvs,
-            List<int> triangles)
+            List<int> triangles,
+            List<Vector2> uv2s = null)
         {
             if (last - first + 1 < MinStripColumns)
             {
@@ -377,9 +400,15 @@ namespace GnarShredder.WaveLab
             {
                 var column = columns[x];
                 var forward = new Vector3(column.Direction.x, 0f, column.Direction.y);
-                var a = HorizontalRadius(column);
-                var b = column.Radius;
                 var worldX = grid.CellToWorld(x, 0).x;
+                var along = (x - first) / (float)Mathf.Max(1, last - first);
+                // Subtle organic fluid undulation so the lip doesn't read as a lathe/extrusion
+                var organicWobble = 1.0f + 0.035f * Mathf.Sin(along * Mathf.PI * 3.5f + worldX * 0.4f);
+                var a = HorizontalRadius(column) * organicWobble;
+                var b = column.Radius * organicWobble;
+                var cellX = (worldX - grid.Origin.x) / Mathf.Max(grid.Size.x, 1e-4f) * (grid.Width - 1f) * 0.25f;
+                var crestCellY = (column.CrestZ - grid.Origin.y) / Mathf.Max(grid.Size.y, 1e-4f) * (grid.Height - 1f) * 0.25f;
+
                 // Tube centre: ahead of the plateau edge, bottom resting on the trough.
                 var centre = new Vector3(worldX, column.TroughEta + b, column.CrestZ)
                              + forward * (a * CentreForward);
@@ -391,7 +420,6 @@ namespace GnarShredder.WaveLab
                 // crest: the "triangles off the peak", one at each strip end.
                 var pivot = new Vector3(worldX, column.Eta, column.CrestZ);
                 var scale = Mathf.Clamp01(column.Curl);
-                var along = (x - first) / (float)Mathf.Max(1, last - first);
                 for (var row = 0; row < rows; row++)
                 {
                     var t = row / (float)ProfileSteps;
@@ -400,9 +428,14 @@ namespace GnarShredder.WaveLab
                     var sin = Mathf.Sin(theta);
                     var full = centre + forward * (a * cos) + Vector3.up * (b * sin);
                     vertices.Add(pivot + (full - pivot) * scale);
-                    // Outward ellipse normal: (cos/a, sin/b) up to scale.
-                    normals.Add((forward * (cos / a) + Vector3.up * (sin / b)).normalized);
+                    // Outward ellipse normal, smoothly blended with wave face normal at root (t <= 0.20)
+                    var ellipseNormal = (forward * (cos / a) + Vector3.up * (sin / b)).normalized;
+                    var rootBlend = Mathf.SmoothStep(0f, 1f, t / 0.20f);
+                    var faceNormal = Vector3.Normalize(Vector3.up * 0.85f + forward * 0.52f);
+                    var blendedNormal = Vector3.Normalize(Vector3.Lerp(faceNormal, ellipseNormal, rootBlend));
+                    normals.Add(blendedNormal);
                     uvs.Add(new Vector2(along, t));
+                    uv2s?.Add(new Vector2(cellX, crestCellY));
                 }
             }
 

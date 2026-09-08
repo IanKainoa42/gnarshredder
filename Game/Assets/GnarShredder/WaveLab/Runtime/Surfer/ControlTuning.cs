@@ -112,6 +112,23 @@ namespace GnarShredder.WaveLab
 
         private static readonly Dial[] All =
         {
+            // Wave Lip: live behavior of the pitching crest and barrel (throw,
+            // aspect/cavernous ratio, height, curl sweep, and run length).
+            new Dial("Wave Lip", "lipMeshVisible", "Lip Mesh Visible", 0f, 1f, "0",
+                () => BarrelLipRenderer.MeshVisibleValue, v => BarrelLipRenderer.MeshVisibleValue = v, 1f),
+            new Dial("Wave Lip", "lipThrow", "Lip Throw", 0.1f, 1.5f, "0.00",
+                () => BarrelLipBuilder.ThrowFraction, v => BarrelLipBuilder.ThrowFraction = v, BarrelLipBuilder.DefaultThrowFraction),
+            new Dial("Wave Lip", "lipMaxAspect", "Lip Aspect (Tunnel)", 1.2f, 4.5f, "0.00",
+                () => BarrelLipBuilder.MaxAspect, v => BarrelLipBuilder.MaxAspect = v, BarrelLipBuilder.DefaultMaxAspect),
+            new Dial("Wave Lip", "lipMinAspect", "Lip Min Aspect", 0.8f, 2.5f, "0.00",
+                () => BarrelLipBuilder.MinAspect, v => BarrelLipBuilder.MinAspect = v, BarrelLipBuilder.DefaultMinAspect),
+            new Dial("Wave Lip", "lipHeight", "Lip Height", 0.15f, 1.0f, "0.00",
+                () => BarrelLipBuilder.RadiusPerFace, v => BarrelLipBuilder.RadiusPerFace = v, BarrelLipBuilder.DefaultRadiusPerFace),
+            new Dial("Wave Lip", "lipCurlAngle", "Lip Curl Angle", 160f, 340f, "0",
+                () => BarrelLipBuilder.MaxSweepDegrees, v => BarrelLipBuilder.MaxSweepDegrees = v, BarrelLipBuilder.DefaultMaxSweepDegrees),
+            new Dial("Wave Lip", "lipRunLength", "Lip Run Length", 3f, 25f, "0.0",
+                () => BarrelLipBuilder.RunTaperEnd, v => BarrelLipBuilder.RunTaperEnd = v, BarrelLipBuilder.DefaultRunTaperEnd),
+
             // Turning. The group Ian reaches for first: "very sharp and slows
             // you down" was every one of these compounding at once.
             new Dial("Turning", "steerTorque", "Steer Torque", 0f, 400f, "0",
@@ -190,7 +207,17 @@ namespace GnarShredder.WaveLab
             new Dial("Gestures", "oarSprintThrust", "Sprint Cadence", 0.2f, 1f, "0.00",
                 () => OarSprintThrust, v => OarSprintThrust = v, DefaultOarSprintThrust),
             new Dial("Gestures", "oarSteerRate", "Steer Ramp Rate", 0.5f, 25f, "0.0",
-                () => OarSteerRate, v => OarSteerRate = v, DefaultOarSteerRate)
+                () => OarSteerRate, v => OarSteerRate = v, DefaultOarSteerRate),
+
+            // Particles: control lip throw, crest, and whitewater particles.
+            new Dial("Particles", "lipParticles", "Lip Throw Particles", 0f, 200f, "0",
+                () => SplashParticleRenderer.GlobalLipRate, v => SplashParticleRenderer.GlobalLipRate = v, SplashParticleRenderer.DefaultLipRate),
+            new Dial("Particles", "crestParticles", "Crest Particles", 0f, 50f, "0",
+                () => SplashParticleRenderer.GlobalCrestRate, v => SplashParticleRenderer.GlobalCrestRate = v, SplashParticleRenderer.DefaultCrestRate),
+            new Dial("Particles", "whitewaterParticles", "Whitewater Particles", 0f, 50f, "0",
+                () => SplashParticleRenderer.GlobalEmitRate, v => SplashParticleRenderer.GlobalEmitRate = v, SplashParticleRenderer.DefaultEmitRate),
+            new Dial("Particles", "showParticles", "Show Particles", 0f, 1f, "0",
+                () => SplashParticleRenderer.ShowParticlesValue, v => SplashParticleRenderer.ShowParticlesValue = v, 1f)
         };
 
         public static IReadOnlyList<Dial> Dials => All;
@@ -238,6 +265,10 @@ namespace GnarShredder.WaveLab
             {
                 dial.Set(dial.Default);
             }
+
+            BarrelLipBuilder.ResetToDefaults();
+            BarrelLipRenderer.GlobalMeshVisible = true;
+            SplashParticleRenderer.ResetToDefaults();
         }
 
         private const string PrefsPrefix = "wavelab.control.";

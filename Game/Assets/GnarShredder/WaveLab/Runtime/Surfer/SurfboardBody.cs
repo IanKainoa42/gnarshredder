@@ -245,6 +245,16 @@ namespace GnarShredder.WaveLab
                     // Roll into turn combines steering input and lateral rail weight shift
                     var rollInput = Mathf.Clamp(_steer + _currentWeightShift.x, -1f, 1f);
                     _body.AddTorque(forward * (-rollInput * steerAuthority * 0.55f));
+
+                    // Fin directional stability and yaw rate damping prevents spin-outs
+                    var finTorque = SurfboardPhysics.ComputeFinTorque(
+                        transform.forward,
+                        _body.linearVelocity,
+                        _body.angularVelocity,
+                        center,
+                        SubmergedFraction,
+                        tuning);
+                    _body.AddTorque(finTorque);
                 }
             }
 

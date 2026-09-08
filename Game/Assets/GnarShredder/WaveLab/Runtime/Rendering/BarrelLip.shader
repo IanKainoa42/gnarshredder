@@ -48,6 +48,7 @@ Shader "GnarShredder/WaveLab/BarrelLip"
                 float3 positionOS : POSITION;
                 float3 normalOS : NORMAL;
                 float2 uv : TEXCOORD0;
+                float2 uv2 : TEXCOORD1;
             };
 
             struct Varyings
@@ -56,6 +57,7 @@ Shader "GnarShredder/WaveLab/BarrelLip"
                 float3 normalWS : TEXCOORD0;
                 float3 positionWS : TEXCOORD1;
                 float2 uv : TEXCOORD2;
+                float2 uv2 : TEXCOORD3;
             };
 
             Varyings Vert(Attributes input)
@@ -66,6 +68,7 @@ Shader "GnarShredder/WaveLab/BarrelLip"
                 output.positionCS = TransformWorldToHClip(world);
                 output.normalWS = TransformObjectToWorldNormal(input.normalOS);
                 output.uv = input.uv;
+                output.uv2 = input.uv2;
                 return output;
             }
 
@@ -111,23 +114,23 @@ Shader "GnarShredder/WaveLab/BarrelLip"
 
                 float3 surfaceColor = lerp(internalLuminance, skyReflection, fresnel * (facing < 0.0 ? 0.35 : 1.0)) + specGlint;
 
-                // 4. The lip aerates as it falls: from the top of the throw to
-                // the plunge it turns from pink glass into glowing whitewater.
-                float plunge = smoothstep(0.70, 0.95, input.uv.y);
+                // 4. Aeration near plunge
+                float plunge = smoothstep(0.80, 0.98, input.uv.y);
                 surfaceColor = lerp(surfaceColor, _FoamColor.rgb * (NdotL * 0.5 + 0.5), plunge * 0.85);
 
-                // 5. Procedural shredding: as the lip plunges past the apex (uv.y > 0.60),
-                // the solid sheet tears into jagged spray fingers and droplets, dissolving
-                // completely into the particle curtain before landing on the flat trough.
-                if (input.uv.y > 0.70)
+                // 5. Terminal Digital Tendril Shredding:
+                // The sheet stays 100% solid through the entire curl and drop (uv.y <= 0.88).
+                // In the final 12% before touching the trough water, horizontal rungs dissolve away
+                // and the gaps between vertical streamlines clip out, forming physical liquid tendrils.
+                if (input.uv.y > 0.88)
                 {
-                    float shredProgress = saturate((input.uv.y - 0.70) / 0.25);
-                    float2 noiseCoord = input.positionWS.xz * 6.0 + float2(0.0, input.uv.y * 12.0);
+                    float shredProgress = saturate((input.uv.y - 0.88) / 0.12);
+                    float2 noiseCoord = input.positionWS.xz * 8.0 + float2(0.0, input.uv.y * 16.0);
                     float n1 = sin(noiseCoord.x * 2.5 + noiseCoord.y * 1.8);
                     float n2 = cos(noiseCoord.x * 3.8 - noiseCoord.y * 2.2);
                     float noise = frac(sin(dot(floor(noiseCoord * 1.5), float2(12.9898, 78.233))) * 43758.5453);
                     float shredPattern = saturate((n1 * 0.5 + n2 * 0.5) * 0.45 + 0.3 + 0.25 * noise);
-                    clip(shredPattern - shredProgress);
+                    clip(shredPattern - shredProgress * 0.90);
                 }
 
                 // 6. Subtle Streamline Contours along the curl
@@ -140,34 +143,50 @@ Shader "GnarShredder/WaveLab/BarrelLip"
                     surfaceColor = lerp(surfaceColor, surfaceColor * 0.75, streamline * _StreamlineStrength);
                 }
 
-                // Neon: seamless extension of the water surface grid.
-                // Uses the exact world-to-cell projection as WaterSurface.shader
-                // so grid lines ride continuously up the wave face into the lip.
+                // Neon: Flow-aligned curvilinear grid continuation.
+                // Across-wave lines (X) match the water surface grid spacing and phase exactly.
+                // Along-flow lines (Y) follow the physical arc over the lip and stretch under gravity.
                 if (_WaveLabNeon > 0.5)
                 {
-                    float2 simUV = (input.positionWS.xz - _GridOrigin.xy) / max(_GridExtent.xy, 1e-4);
-                    float2 cell = simUV * (_GridSize.xy - 1.0) * 0.25;
+                    // Across-wave coordinate: perfectly aligned with WaterSurface.shader
+                    // input.uv2.x was computed directly from wave-grid coordinates at the crest
+                    float cellX = input.uv2.x;
+
+                    // Along-flow coordinate: begins at crestCellY and advances forward along the arc,
+                    // accelerating and stretching under gravity as it throws toward the trough
+                    float u = input.uv.y;
+                    // d(flow)/du starts at 1.0 and grows to ~3.0 as water accelerates toward the trough
+                    float flowStretch = u * (1.0 + 0.85 * u * u);
+                    float cellY = input.uv2.y + flowStretch * 8.0;
+
+                    float2 cell = float2(cellX, cellY);
                     float2 distanceToLine = abs(frac(cell + 0.5) - 0.5);
                     float2 aa = max(fwidth(cell), 1e-4);
                     float2 lineFactor = 1.0 - smoothstep(aa * 0.5, aa * 1.6, distanceToLine);
-                    float wire = max(lineFactor.x, lineFactor.y);
+
+                    // Near the trough plunge (u > 0.85), fade horizontal rungs so vertical tendrils stream down
+                    float rungFade = saturate((0.95 - u) / 0.10);
+                    float horizontalLine = lineFactor.y * rungFade;
+                    float verticalLine = lineFactor.x;
+                    float wire = max(verticalLine, horizontalLine);
+
                     float fade = saturate(1.4 - (aa.x + aa.y) * 1.2);
                     float height = saturate(input.positionWS.y * 0.6 + 0.35);
                     float3 cyan = float3(0.05, 0.95, 1.0);
                     float3 magenta = float3(1.0, 0.15, 0.85);
                     float3 lineColor = lerp(cyan, magenta, height);
-                    // Aerate toward soft seafoam, not blazing white glare
                     lineColor = lerp(lineColor, float3(0.65, 0.70, 0.75), plunge * 0.55);
 
-                    // Heavy water slab body: directional lighting sculpts the curved barrel,
-                    // casting deep shadow in the hollow interior (facing < 0) and catching light on top.
-                    // Gives the lip palpable mass and volumetric weight instead of an empty wire cage.
-                    float lightShade = facing < 0.0 ? 0.35 : (NdotL * 0.40 + 0.60);
-                    float3 background = float3(0.015, 0.025, 0.055);
-                    float3 waterBody = background + lineColor * (facing < 0.0 ? 0.06 : 0.18) * lightShade;
+                    // Deep obsidian light-blocking pocket:
+                    // Inside the barrel (facing < 0.0), the water volume is pitch-black obsidian (float3(0.003, 0.005, 0.008)),
+                    // absorbing all ambient/horizon light and turning the barrel into a dark cavern to creep into.
+                    float lightShade = facing < 0.0 ? 0.15 : (NdotL * 0.35 + 0.65);
+                    float3 background = float3(0.003, 0.005, 0.008);
+                    float3 waterBody = background + lineColor * (facing < 0.0 ? 0.02 : (0.04 + 0.06 * height)) * lightShade;
 
-                    // Clean, crisp grid lines without over-bright 1.2 multiplier
-                    surfaceColor = lerp(waterBody, lineColor * 0.85, wire * fade);
+                    // Wireframe intensity: crisp on the outside, matching water surface; subdued inside the shaded tube
+                    float wireIntensity = facing < 0.0 ? 0.45 : 1.0;
+                    surfaceColor = lerp(waterBody, lineColor * wireIntensity, wire * fade);
                 }
 
                 return half4(surfaceColor, 1.0);

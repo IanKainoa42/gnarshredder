@@ -91,6 +91,43 @@ namespace GnarShredder.WaveLab
 
         private GUIStyle _labelStyle;
         private Texture2D _zoneTexture;
+        private ScreenOrientation _lastKnownOrientation = ScreenOrientation.LandscapeLeft;
+
+        private ScreenOrientation ResolveCurrentOrientation()
+        {
+            var screen = Screen.orientation;
+            if (screen == ScreenOrientation.LandscapeLeft || screen == ScreenOrientation.LandscapeRight)
+            {
+                _lastKnownOrientation = screen;
+                return screen;
+            }
+
+            var dev = Input.deviceOrientation;
+            if (dev == DeviceOrientation.LandscapeLeft)
+            {
+                _lastKnownOrientation = ScreenOrientation.LandscapeLeft;
+                return ScreenOrientation.LandscapeLeft;
+            }
+            if (dev == DeviceOrientation.LandscapeRight)
+            {
+                _lastKnownOrientation = ScreenOrientation.LandscapeRight;
+                return ScreenOrientation.LandscapeRight;
+            }
+
+            // Fallback for flat/FaceUp: check notch position in safe area
+            if (Screen.safeArea.x > 1f)
+            {
+                _lastKnownOrientation = ScreenOrientation.LandscapeLeft;
+                return ScreenOrientation.LandscapeLeft;
+            }
+            if (Screen.width - (Screen.safeArea.x + Screen.safeArea.width) > 1f)
+            {
+                _lastKnownOrientation = ScreenOrientation.LandscapeRight;
+                return ScreenOrientation.LandscapeRight;
+            }
+
+            return _lastKnownOrientation;
+        }
 
         public SurferControlMode Mode { get; private set; }
 
@@ -261,7 +298,7 @@ namespace GnarShredder.WaveLab
                 var accel = Input.acceleration;
                 if (accel.sqrMagnitude > 0.1f)
                 {
-                    tiltShift = _tilt.Step(accel, Input.deviceOrientation, Time.unscaledDeltaTime);
+                    tiltShift = _tilt.Step(accel, ResolveCurrentOrientation(), Time.unscaledDeltaTime);
                     tilted = tiltShift.sqrMagnitude > 0.02f;
                 }
             }

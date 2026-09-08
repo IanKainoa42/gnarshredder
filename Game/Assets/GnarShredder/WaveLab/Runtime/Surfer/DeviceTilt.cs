@@ -61,23 +61,24 @@ namespace GnarShredder.WaveLab
         /// - Y: Screen top (+Y) / Screen bottom (-Y)
         /// - Z: Screen normal (out of glass toward face)
         /// </summary>
-        public static Vector3 ScreenAcceleration(Vector3 rawAcceleration, DeviceOrientation orientation)
+        public static Vector3 ScreenAcceleration(Vector3 rawAcceleration, ScreenOrientation orientation)
         {
             float sx, sy;
             switch (orientation)
             {
-                case DeviceOrientation.LandscapeRight:
+                case ScreenOrientation.LandscapeRight:
                     sx = rawAcceleration.y;
                     sy = -rawAcceleration.x;
                     break;
-                case DeviceOrientation.Portrait:
+                case ScreenOrientation.Portrait:
                     sx = rawAcceleration.x;
                     sy = rawAcceleration.y;
                     break;
-                case DeviceOrientation.PortraitUpsideDown:
+                case ScreenOrientation.PortraitUpsideDown:
                     sx = -rawAcceleration.x;
                     sy = -rawAcceleration.y;
                     break;
+                case ScreenOrientation.LandscapeLeft:
                 default:
                     sx = -rawAcceleration.y;
                     sy = rawAcceleration.x;
@@ -85,6 +86,27 @@ namespace GnarShredder.WaveLab
             }
 
             return new Vector3(sx, sy, rawAcceleration.z);
+        }
+
+        public static Vector3 ScreenAcceleration(Vector3 rawAcceleration, DeviceOrientation orientation)
+        {
+            return ScreenAcceleration(rawAcceleration, MapDeviceToScreenOrientation(orientation));
+        }
+
+        public static ScreenOrientation MapDeviceToScreenOrientation(DeviceOrientation deviceOrientation)
+        {
+            switch (deviceOrientation)
+            {
+                case DeviceOrientation.LandscapeRight:
+                    return ScreenOrientation.LandscapeRight;
+                case DeviceOrientation.Portrait:
+                    return ScreenOrientation.Portrait;
+                case DeviceOrientation.PortraitUpsideDown:
+                    return ScreenOrientation.PortraitUpsideDown;
+                case DeviceOrientation.LandscapeLeft:
+                default:
+                    return ScreenOrientation.LandscapeLeft;
+            }
         }
 
         /// <summary>
@@ -105,7 +127,7 @@ namespace GnarShredder.WaveLab
         /// <summary>
         /// Steps the filter forward in time, removing high-frequency jitters while preserving immediate response.
         /// </summary>
-        public Vector2 Step(Vector3 rawAcceleration, DeviceOrientation orientation, float deltaTime)
+        public Vector2 Step(Vector3 rawAcceleration, ScreenOrientation orientation, float deltaTime)
         {
             var screen = ScreenAcceleration(rawAcceleration, orientation);
             var target = ComputeWeightShift(screen);
@@ -116,10 +138,20 @@ namespace GnarShredder.WaveLab
             return _filteredShift;
         }
 
-        public Vector2 Sample(Vector3 rawAcceleration, DeviceOrientation orientation)
+        public Vector2 Step(Vector3 rawAcceleration, DeviceOrientation orientation, float deltaTime)
+        {
+            return Step(rawAcceleration, MapDeviceToScreenOrientation(orientation), deltaTime);
+        }
+
+        public Vector2 Sample(Vector3 rawAcceleration, ScreenOrientation orientation)
         {
             var screen = ScreenAcceleration(rawAcceleration, orientation);
             return ComputeWeightShift(screen);
+        }
+
+        public Vector2 Sample(Vector3 rawAcceleration, DeviceOrientation orientation)
+        {
+            return Sample(rawAcceleration, MapDeviceToScreenOrientation(orientation));
         }
 
         private static float ApplyDeadZone(float value, float deadZone)

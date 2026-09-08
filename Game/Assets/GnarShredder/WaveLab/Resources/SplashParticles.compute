@@ -320,10 +320,10 @@ void EmitLip(uint3 id : SV_DispatchThreadID)
         uint seed = key + k * 7331u + 99u;
         float along = (Rand(seed + 1u) - 0.5) * _CellSize.x;
 
-        // Emit from the shredding / plunging zone of the lip (t in [0.70, 0.95])
-        // exactly matching where the solid mesh dissolves!
-        float t = 0.70 + 0.25 * Rand(seed + 2u);
-        float theta = (200.0 - t * 260.0) * (3.1415926535 / 180.0);
+        // Emit from the plunge impact line of the lip (t in [0.93, 1.0])
+        // where the continuous grid curtain strikes the trough water surface!
+        float t = 0.93 + 0.07 * Rand(seed + 2u);
+        float theta = (200.0 - t * 290.0) * (3.1415926535 / 180.0);
         float cosTheta = cos(theta);
         float sinTheta = sin(theta);
 
@@ -335,18 +335,14 @@ void EmitLip(uint3 id : SV_DispatchThreadID)
         // Interpolate about the crest pivot matching BarrelLipBuilder
         p.position = pivot + (full - pivot) * curlScale;
 
-        // Curving downward and forward trajectory matching the curling lip sheet
-        float lift = -abs(cosTheta) * fallSpeed * 0.5 + (Rand(seed + 3u) - 0.5) * 0.4;
-        float2 spread = float2(Rand(seed + 4u) - 0.5, Rand(seed + 5u) - 0.5) * 0.4;
-        p.velocity = float3(dir.x * (throwSpeed * 0.92) + spread.x, lift, dir.y * (throwSpeed * 0.92) + spread.y);
+        // Surface impact foam: forward hydraulic surge across the trough, low vertical bounce
+        float lift = 0.35 + 0.45 * Rand(seed + 3u);
+        float2 spread = float2(Rand(seed + 4u) - 0.5, Rand(seed + 5u) - 0.5) * 0.8;
+        p.velocity = float3(dir.x * (throwSpeed * 0.45) + spread.x, lift, dir.y * (throwSpeed * 0.45) + spread.y);
 
-        // Physics flight time to trough + linger as white impact foam
-        float distY = max(0.05, p.position.y - e.troughEta);
-        float vyDown = max(0.0, -p.velocity.y);
-        float flightTime = (vyDown + sqrt(vyDown * vyDown + 2.0 * 9.81 * distY)) / 9.81;
-        flightTime = clamp(flightTime, 0.2, 0.7);
-        float lingerTime = 0.22 + 0.10 * Rand(seed + 6u);
-        float initialLife = flightTime + lingerTime;
+        // Churns on the trough water as non-emitting surface froth
+        float lingerTime = 0.32 + 0.15 * Rand(seed + 6u);
+        float initialLife = 0.10 + lingerTime;
 
         p.life = initialLife;
         // seed >= 2.0 flags lip/crest; seed - 2.0 encodes initialLife
