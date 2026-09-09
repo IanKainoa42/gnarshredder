@@ -5,6 +5,23 @@ namespace GnarShredder.WaveLab.Tests
 {
     public sealed class DeviceTiltTests
     {
+        [TestCase(2796f, 1290f, 460f, 180f, 63f)]
+        [TestCase(1290f, 2796f, 460f, 0f, 180f)]
+        [TestCase(2360f, 1640f, 264f, 0f, 40f)]
+        [TestCase(1640f, 2360f, 264f, 0f, 40f)]
+        public void TouchMenuFitsSafeAreaAtReadablePhysicalScale(float width, float height, float dpi, float insetX, float insetY)
+        {
+            var safe = new Rect(insetX, insetY, width - insetX * 2f, height - insetY * 2f);
+            var scale = WaveLabHUD.MenuScale(dpi, true);
+            var panel = WaveLabHUD.SafeMenuPanel(safe, height, scale);
+            Assert.That(panel.xMin * scale, Is.GreaterThanOrEqualTo(safe.xMin));
+            Assert.That(panel.xMax * scale, Is.LessThanOrEqualTo(safe.xMax));
+            Assert.That(panel.yMin * scale, Is.GreaterThanOrEqualTo(height - safe.yMax));
+            Assert.That(panel.yMax * scale, Is.LessThanOrEqualTo(height - safe.yMin));
+            Assert.That(48f * scale / dpi, Is.GreaterThanOrEqualTo(0.29f), "buttons need a finger-sized physical target");
+            Assert.That(panel.height - 76f, Is.GreaterThan(100f), "leave usable scroll space in landscape");
+        }
+
         [Test]
         public void RestingPitchProducesZeroWeightShift()
         {

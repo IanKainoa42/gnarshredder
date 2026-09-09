@@ -172,7 +172,7 @@ namespace GnarShredder.WaveLab
         /// <summary>
         /// Hydrodynamic restoring and damping yaw torque produced by surfboard fins at the tail.
         /// When the board yaws or drifts at an angle to the water flow, the fins generate a weathervane
-        /// restoring torque that aligns the board with the wave. When spinning, the fins damp the yaw
+        /// restoring torque that aligns the board with its travel through the water. When spinning, the fins damp the yaw
         /// rate so the board carves in a controlled arc without spinning out.
         /// </summary>
         public static Vector3 ComputeFinTorque(
@@ -201,13 +201,15 @@ namespace GnarShredder.WaveLab
             var relativeVelocity = water - bodyVelocity;
             relativeVelocity.y = 0f;
 
-            var speedAlong = Mathf.Abs(Vector3.Dot(bodyVelocity, forward));
+            var speedAlong = Mathf.Abs(Vector3.Dot(relativeVelocity, forward));
 
             // Fin effectiveness scales with speed along the hull
             var finGrip = (tuning.LateralGrip * 0.45f + tuning.CarveGrip * speedAlong);
 
-            // 1. Weathervaning restoring torque: aligns board forward with relative water flow
-            var flowAlignment = Vector3.Cross(forward, relativeVelocity).y;
+            // Tail drag acts behind the center of mass: r = -forward * lever.
+            // Its moment turns the nose toward travel THROUGH the water. The
+            // opposite sign amplifies small heading errors as a wave accelerates us.
+            var flowAlignment = Vector3.Cross(-forward, relativeVelocity).y;
             var restoringTorque = flowAlignment * finGrip * tailLeverArm;
 
             // 2. Yaw rate damping: tail sweeps sideways at omega_yaw * tailLeverArm,
