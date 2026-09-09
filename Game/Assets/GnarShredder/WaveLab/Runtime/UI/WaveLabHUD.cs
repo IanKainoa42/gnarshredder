@@ -57,73 +57,60 @@ namespace GnarShredder.WaveLab
 
         public IReadOnlyList<string> ControlNames => ApprovedControlNames;
 
-        private static bool Portrait => Screen.height > Screen.width;
-
         /// <summary>Where the settings panel sits. Derived on demand rather
         /// than cached from the last draw: <see cref="SurferInput"/> asks in
         /// Update, which runs before OnGUI, so a cached rect is a frame stale —
         /// and on the frame the device rotates that stale rect is on the wrong
         /// side of the screen entirely.</summary>
-        private static Rect MainPanel()
+        public static float MenuScale(float dpi, bool touch) => touch ? Mathf.Clamp(dpi / 160f, 1f, 3.5f) : 1f;
+        private static float UiScale => MenuScale(Screen.dpi, WaveLabPlatform.HasTouch);
+
+        public static Rect SafeMenuPanel(Rect safeArea, float screenHeight, float scale)
         {
-            var width = Mathf.Min(370f, Screen.width - 24f);
-            var height = Portrait ? Mathf.Min(652f, Screen.height * 0.48f) : 682f;
-            // Both orientations anchor to the top: the bottom band belongs to
-            // the touch controls (see SurferInput), and in portrait the panel
-            // used to sit right on top of them.
-            return Portrait
-                ? new Rect(12f, 12f, width, height)
-                : new Rect(Screen.width - width - 12f, 12f, width, height);
+            var safe = new Rect(safeArea.x / scale, (screenHeight - safeArea.yMax) / scale,
+                safeArea.width / scale, safeArea.height / scale);
+            var width = Mathf.Min(420f, safe.width - 24f);
+            return new Rect(safe.xMax - width - 12f, safe.y + 12f, width, safe.height - 24f);
         }
 
-        private static Rect ExperimentsPanel()
-        {
-            if (!_experimentsOpen)
-            {
-                return Rect.zero;
-            }
-
-            var width = Mathf.Min(340f, Screen.width - 24f);
-            // Derived from the number of buttons, then clamped to the screen.
-            // Every widget in here is anchored to yMax, so a hard-coded height
-            // that someone forgets to grow pushes Close off the bottom edge and
-            // the panel can only be dismissed by the key a phone does not have;
-            // a landscape handset is only ~390 points tall. The explanatory body
-            // takes whatever is left, down to nothing.
-            var height = Mathf.Min(
-                ExperimentsHeaderHeight + (WaveLabPlatform.HasKeyboard ? 112f : 176f) +
-                ExperimentsButtons * ButtonRow,
-                Screen.height - 24f);
-            // Opens opposite the main panel so it never covers the sliders.
-            return Portrait
-                ? new Rect(12f, Mathf.Min(MainPanel().yMax + 12f, Screen.height - height - 12f), width, height)
-                : new Rect(12f, 12f, width, height);
-        }
-
-        /// <summary>Title row plus its gap.</summary>
-        private const float ExperimentsHeaderHeight = 42f;
-
-        /// <summary>Neon, stance, tilt-or-marker, tuning, close.</summary>
+        private static Rect MainPanel() => SafeMenuPanel(Screen.safeArea, Screen.height, UiScale);
+        private static Rect ExperimentsPanel() => _experimentsOpen ? MainPanel() : Rect.zero;
+        private static Rect TuningPanel() => _tuningOpen ? MainPanel() : Rect.zero;
         private const int ExperimentsButtons = 5;
+        private static Vector2 _menuScroll;
+        private static Vector2 _experimentsScroll;
+        private Vector2 _scrollStart;
+        private bool _scrollPressed;
+        private bool _scrollDragging;
 
-        private static Rect TuningPanel()
+        // IMGUI scroll views support a wheel, but do not pan their content on a
+        // finger drag. Claim vertical drags while leaving horizontal sliders alone.
+        private void DragScroll(Rect viewport, ref Vector2 scroll, float contentHeight)
         {
-            if (!_tuningOpen)
+            var e = Event.current;
+            if (e.type == EventType.MouseDown && viewport.Contains(e.mousePosition))
             {
-                return Rect.zero;
+                _scrollStart = e.mousePosition;
+                _scrollPressed = true;
+                _scrollDragging = false;
             }
-
-            var width = WaveLabPlatform.HasTouch
-                ? Mathf.Min(580f, Screen.width - 24f)
-                : Mathf.Min(420f, Screen.width - 24f);
-            var height = Portrait
-                ? Mathf.Min(600f, Screen.height - 24f)
-                : Screen.height - 24f;
-            // Same corner as Experiments, which is why only one of them is ever
-            // open: opposite the main panel, so it never covers the sliders.
-            return Portrait
-                ? new Rect(12f, Mathf.Min(MainPanel().yMax + 12f, Screen.height - height - 12f), width, height)
-                : new Rect(12f, 12f, width, height);
+            if (e.rawType == EventType.MouseDrag && _scrollPressed)
+            {
+                var travel = e.mousePosition - _scrollStart;
+                if (!_scrollDragging && Mathf.Abs(travel.y) > 8f && Mathf.Abs(travel.y) > Mathf.Abs(travel.x))
+                    _scrollDragging = true;
+                if (_scrollDragging)
+                {
+                    scroll.y = Mathf.Clamp(scroll.y - e.delta.y, 0f, Mathf.Max(0f, contentHeight - viewport.height));
+                    GUIUtility.hotControl = 0;
+                    e.Use();
+                }
+            }
+            if (e.rawType == EventType.MouseUp)
+            {
+                if (_scrollDragging) { GUIUtility.hotControl = 0; e.Use(); }
+                _scrollPressed = _scrollDragging = false;
+            }
         }
 
         /// <summary>True where a finger belongs to the HUD rather than to the
@@ -131,8 +118,7 @@ namespace GnarShredder.WaveLab
         /// controls read the raw touch stream and would otherwise take a slider
         /// drag for a paddle stroke.</summary>
         public static bool PanelBlocks(Vector2 guiPoint) =>
-            (_menuOpen ? MainPanel() : MenuButton()).Contains(guiPoint) ||
-            ExperimentsPanel().Contains(guiPoint) || TuningPanel().Contains(guiPoint);
+            (_menuOpen || _experimentsOpen || _tuningOpen ? MainPanel() : MenuButton()).Contains(guiPoint / UiScale);
 
         /// <summary>The one control that stays on screen when the menu is
         /// closed. Sits in the panel's own corner so opening it grows the
@@ -158,9 +144,13 @@ namespace GnarShredder.WaveLab
             // sheet, so without this the readout sits on top of the first two
             // rows of dials — over a panel the developer is dragging. Claimed
             // only while that sheet is open, so nothing else re-layers.
-            GUI.depth = _tuningOpen ? -10 : 0;
+            GUI.depth = _menuOpen || _experimentsOpen || _tuningOpen ? -10 : 0;
 
-            if (!_menuOpen)
+            var previousMatrix = GUI.matrix;
+            GUI.matrix = Matrix4x4.Scale(Vector3.one * UiScale);
+            if (_tuningOpen) DrawTuning();
+            else if (_experimentsOpen) DrawExperiments(controller);
+            else if (!_menuOpen)
             {
                 if (GUI.Button(MenuButton(), Localization.Get(Localization.Key.ButtonMenu), _buttonStyle))
                 {
@@ -172,24 +162,30 @@ namespace GnarShredder.WaveLab
                 DrawMenu(controller);
             }
 
-            DrawOverlay(controller);
+            GUI.matrix = previousMatrix;
+            if (!_menuOpen && !_experimentsOpen && !_tuningOpen) DrawOverlay(controller);
         }
 
         private void DrawMenu(WaveLabController controller)
         {
-            var portrait = Portrait;
             var panel = MainPanel();
             GUI.Box(panel, GUIContent.none, _panelStyle);
 
             var x = panel.x + 14f;
             var y = panel.y + 12f;
             var width = panel.width - 28f;
-            GUI.Label(new Rect(x, y, width - 128f, 28f), Localization.Get(Localization.Key.HeaderTitle), _labelStyle);
-            if (GUI.Button(new Rect(x + width - 120f, y - 4f, 120f, 36f), Localization.Get(Localization.Key.ButtonClose), _buttonStyle))
+            GUI.Label(new Rect(x, y, width - 128f, 44f), Localization.Get(Localization.Key.HeaderTitle), _labelStyle);
+            if (GUI.Button(new Rect(x + width - 120f, y - 4f, 120f, 48f), Localization.Get(Localization.Key.ButtonClose), _buttonStyle))
             {
                 _menuOpen = false;
             }
-            y += 34f;
+            var viewport = new Rect(x, panel.y + 64f, width, Mathf.Max(1f, panel.height - 76f));
+            var content = new Rect(0f, 0f, width - 22f, 24f + 56f + 5f * DialRow + 4f * ButtonRow + DialRow);
+            DragScroll(viewport, ref _menuScroll, content.height);
+            _menuScroll = GUI.BeginScrollView(viewport, _menuScroll, content);
+            x = 0f;
+            y = 0f;
+            width = content.width;
 
             GUI.Label(new Rect(x, y, width, 20f), Localization.Get(Localization.Key.PresetSectionLabel), _labelStyle);
             y += 24f;
@@ -205,11 +201,6 @@ namespace GnarShredder.WaveLab
             y = DrawSlider(controller, Localization.Key.SliderDirection, controller.DirectionDegrees, WaveSimulationSettings.MinimumDirectionDegrees, WaveSimulationSettings.MaximumDirectionDegrees, y, width, controller.SetDirection, "0°");
             y = DrawSlider(controller, Localization.Key.SliderTide, controller.Tide, WaveSimulationSettings.MinimumTide, WaveSimulationSettings.MaximumTide, y, width, controller.SetTide, "0.00 m");
             y = DrawSlider(controller, Localization.Key.SliderGroupInterval, controller.GroupInterval, WaveSimulationSettings.MinimumGroupInterval, WaveSimulationSettings.MaximumGroupInterval, y, width, controller.SetGroupInterval, "0.0 s");
-
-            if (portrait)
-            {
-                y = panel.y + panel.height - 224f;
-            }
 
             var half = (width - 8f) / 2f;
             var pauseKey = controller.IsPaused ? Localization.Key.ButtonResume : Localization.Key.ButtonPause;
@@ -267,11 +258,12 @@ namespace GnarShredder.WaveLab
             }
             y += 56f;
             GUI.Label(new Rect(x, y, width, 20f), Localization.Format(Localization.Key.SpeedLabel, controller.Speed.ToString("0.00")), _labelStyle);
-            var speed = GUI.HorizontalSlider(new Rect(x, y + 26f, width, 22f), controller.Speed, 0f, 4f);
+            var speed = GUI.HorizontalSlider(new Rect(x, y + 26f, width, 44f), controller.Speed, 0f, 4f, _sliderStyle, _sliderThumbStyle);
             if (Mathf.Abs(speed - controller.Speed) > 0.001f)
             {
                 controller.SetSpeed(speed);
             }
+            GUI.EndScrollView();
         }
 
         /// <summary>What stays on screen whether or not the menu is open: the
@@ -304,8 +296,6 @@ namespace GnarShredder.WaveLab
                 DrawBalance(controller, hintY);
             }
 
-            DrawExperiments(controller);
-            DrawTuning();
             DrawSurferMarker(controller);
         }
 
@@ -412,24 +402,16 @@ namespace GnarShredder.WaveLab
             var panel = ExperimentsPanel();
             GUI.Box(panel, GUIContent.none, _panelStyle);
 
-            var x = panel.x + 14f;
-            var y = panel.y + 12f;
-            var inner = panel.width - 28f;
-            GUI.Label(new Rect(x, y, inner, 24f), Localization.Get(Localization.Key.ExperimentsTitle), _labelStyle);
-            y += 30f;
-
-            var body = WaveLabPlatform.HasKeyboard
-                ? Localization.Key.ExperimentsDesktop
-                : Localization.Key.ExperimentsTouch;
-            // The stack grows upward from the bottom edge and the body takes
-            // what is left, so a screen too short to hold both loses paragraph
-            // rather than losing the Close button.
-            var stackTop = panel.yMax - 12f - ExperimentsButtons * ButtonRow + 8f;
-            GUI.Label(
-                new Rect(x, y, inner, Mathf.Max(0f, stackTop - y)),
-                Localization.Get(body), _labelStyle);
-
-            var row = stackTop;
+            var inner = panel.width - 50f;
+            var viewport = new Rect(panel.x + 14f, panel.y + 12f, panel.width - 28f, panel.height - 24f);
+            var content = new Rect(0f, 0f, inner, 42f + 176f + ExperimentsButtons * ButtonRow);
+            DragScroll(viewport, ref _experimentsScroll, content.height);
+            _experimentsScroll = GUI.BeginScrollView(viewport, _experimentsScroll, content);
+            var x = 0f;
+            GUI.Label(new Rect(x, 0f, inner, 30f), Localization.Get(Localization.Key.ExperimentsTitle), _labelStyle);
+            var body = WaveLabPlatform.HasKeyboard ? Localization.Key.ExperimentsDesktop : Localization.Key.ExperimentsTouch;
+            GUI.Label(new Rect(x, 42f, inner, 176f), Localization.Get(body), _labelStyle);
+            var row = 218f;
             if (GUI.Button(
                     new Rect(x, row, inner, 48f),
                     Localization.Get(controller.NeonGrid ? Localization.Key.ButtonNeonOn : Localization.Key.ButtonNeonOff),
@@ -491,6 +473,7 @@ namespace GnarShredder.WaveLab
             {
                 _experimentsOpen = false;
             }
+            GUI.EndScrollView();
         }
 
         // Every dial the board and rider answer input with, on live sliders.
@@ -550,7 +533,8 @@ namespace GnarShredder.WaveLab
 
             var topOffset = isTouch ? 56f : 46f;
             var viewport = new Rect(x, panel.y + topOffset, inner, Mathf.Max(0f, footer - 26f - (panel.y + topOffset)));
-            var content = new Rect(0f, 0f, inner - (isTouch ? 12f : 20f), ContentHeight());
+            var content = new Rect(0f, 0f, inner - 22f, ContentHeight());
+            DragScroll(viewport, ref _tuningScroll, content.height);
             _tuningScroll = GUI.BeginScrollView(viewport, _tuningScroll, content);
 
             var y = 0f;
@@ -614,9 +598,7 @@ namespace GnarShredder.WaveLab
         {
             var isTouch = WaveLabPlatform.HasTouch;
             var sliderHeight = isTouch ? 36f : 22f;
-            var x = Screen.width > Screen.height
-                ? Screen.width - Mathf.Min(370f, Screen.width - 24f) - 12f + 14f
-                : 26f;
+            var x = 0f;
             GUI.Label(new Rect(x, y, width, 20f), Localization.Format(labelKey, value.ToString(format)), _labelStyle ?? GUI.skin.label);
             var next = _sliderStyle != null && _sliderThumbStyle != null
                 ? GUI.HorizontalSlider(new Rect(x, y + 22f, width, sliderHeight), value, minimum, maximum, _sliderStyle, _sliderThumbStyle)
@@ -625,7 +607,7 @@ namespace GnarShredder.WaveLab
             {
                 setter(next);
             }
-            return y + 52f;
+            return y + DialRow;
         }
 
         // Chase is entered by turning the surfer on, not by cycling.
@@ -650,7 +632,7 @@ namespace GnarShredder.WaveLab
 
         private static void DrawPresetButton(WaveLabController controller, Rect rect, BathymetryPresetKind value, Localization.Key labelKey)
         {
-            if (GUI.Button(rect, Localization.Get(labelKey), GUI.skin.button))
+            if (GUI.Button(rect, Localization.Get(labelKey), _buttonStyle))
             {
                 controller.SetPreset(value);
             }
@@ -675,11 +657,13 @@ namespace GnarShredder.WaveLab
             _buttonStyle = new GUIStyle(GUI.skin.button)
             {
                 fontSize = isTouch ? 18 : 17,
-                fixedHeight = 48f
+                fixedHeight = 0f,
+                wordWrap = true
             };
             _labelStyle = new GUIStyle(GUI.skin.label)
             {
                 fontSize = isTouch ? 17 : 16,
+                wordWrap = true,
                 normal = { textColor = Color.white }
             };
             _headerStyle = new GUIStyle(GUI.skin.label)

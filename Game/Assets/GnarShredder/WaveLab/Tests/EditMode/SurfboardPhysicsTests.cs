@@ -214,16 +214,40 @@ namespace GnarShredder.WaveLab.Tests
         }
 
         [Test]
-        public void FinTorqueRestoresAlignmentToRelativeWaterFlow()
+        public void FinTorqueTurnsNoseTowardTravelThroughWater()
         {
             var sample = MakeSample(surfaceHeight: 0f);
-            // Board is pointed along +Z, but drifting to the right (+X), so relative water is from front-right to back-left (-X)
+            // Rightward travel pushes the tail left, turning the nose right.
             var bodyVel = new Vector3(2f, 0f, 3f);
             var finTorque = SurfboardPhysics.ComputeFinTorque(
                 Vector3.forward, bodyVel, Vector3.zero, sample, 1f, Tuning);
 
-            Assert.That(finTorque.y, Is.LessThan(0f),
-                "fins at tail must push against rightward drift, turning the nose left (-X) into relative flow");
+            Assert.That(finTorque.y, Is.GreaterThan(0f),
+                "leftward drag at the tail must turn the nose right toward travel, not amplify sideslip");
+        }
+
+        [TestCase(-10f, 2f)]
+        [TestCase(10f, 2f)]
+        [TestCase(-10f, 7f)]
+        [TestCase(10f, 7f)]
+        public void FinsCorrectHeadingErrorAtPaddleAndWaveSpeed(float heading, float speed)
+        {
+            var forward = Quaternion.Euler(0f, heading, 0f) * Vector3.forward;
+            var torque = SurfboardPhysics.ComputeFinTorque(
+                forward, Vector3.forward * speed, Vector3.zero, MakeSample(0f), 1f, Tuning);
+            Assert.That(torque.y * heading, Is.LessThan(0f), "torque must reduce the heading error");
+        }
+
+        [Test]
+        public void FinTorqueIsUnchangedBySharedWaterAndBoardVelocity()
+        {
+            var water = new Vector2(4f, 2f);
+            var movingWater = new WaveSample(true, 0f, Vector3.up, water, 0f, Vector3.zero, 2f,
+                Vector3.up, BreakerPhase.None, Vector2.up, 0f, false, Vector3.zero);
+            var velocity = new Vector3(1f, 0f, 3f);
+            var still = SurfboardPhysics.ComputeFinTorque(Vector3.forward, velocity, Vector3.up, MakeSample(0f), 1f, Tuning);
+            var moving = SurfboardPhysics.ComputeFinTorque(Vector3.forward, velocity + new Vector3(4f, 0f, 2f), Vector3.up, movingWater, 1f, Tuning);
+            Assert.That(moving.y, Is.EqualTo(still.y).Within(0.001f));
         }
 
         private static WaveSample MakeSample(float surfaceHeight)
