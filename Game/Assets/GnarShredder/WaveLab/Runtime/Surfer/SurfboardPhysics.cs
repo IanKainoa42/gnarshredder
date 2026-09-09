@@ -10,6 +10,11 @@ namespace GnarShredder.WaveLab
     /// </summary>
     public static class SurfboardPhysics
     {
+        /// <summary>Speed through the water, along the hull, at which the fins reach
+        /// full directional authority. Below it they are progressively back-flowed
+        /// and stalled; at or below zero they contribute no restoring couple.</summary>
+        public const float FinStallSpeed = 1.0f;
+
         /// <summary>0 when the probe is at or above the water surface, 1 at full submersion.</summary>
         public static float SubmergedFraction(in WaveSample sample, Vector3 probePosition, in SurfboardTuning tuning)
         {
@@ -210,7 +215,21 @@ namespace GnarShredder.WaveLab
             // Its moment turns the nose toward travel THROUGH the water. The
             // opposite sign amplifies small heading errors as a wave accelerates us.
             var flowAlignment = Vector3.Cross(-forward, relativeVelocity).y;
-            var restoringTorque = flowAlignment * finGrip * tailLeverArm;
+
+            // A weathervane is stable nose-first and UNSTABLE tail-first, and
+            // catching a wave is exactly the tail-first case: crest orbital flow
+            // runs shoreward faster than a paddling board, so the water overtakes
+            // the hull from astern and the same moment drives the tail out
+            // instead of pulling it back. Physically the fins are then sitting in
+            // the hull's own wake, back-flowed: they make drag, not a restoring
+            // couple. Ramp the restoring term out as the board stops driving
+            // forward through the water rather than cutting it at the crossover,
+            // which would read as a twitch right at the drop. Rate damping is
+            // deliberately left ungated below — a stalled fin still resists a
+            // tail sweeping sideways.
+            var driveThroughWater = Vector3.Dot(bodyVelocity - water, forward);
+            var finAuthority = Mathf.Clamp01(driveThroughWater / FinStallSpeed);
+            var restoringTorque = flowAlignment * finGrip * tailLeverArm * finAuthority;
 
             // 2. Yaw rate damping: tail sweeps sideways at omega_yaw * tailLeverArm,
             // producing a strong counter-torque against rapid spinning.

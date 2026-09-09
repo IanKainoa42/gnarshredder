@@ -238,6 +238,40 @@ namespace GnarShredder.WaveLab.Tests
             Assert.That(torque.y * heading, Is.LessThan(0f), "torque must reduce the heading error");
         }
 
+        // Catching a wave is the one regime where the water overtakes the hull:
+        // crest orbital flow runs shoreward faster than a paddling board. A pure
+        // weathervane is stable at 0 degrees and UNSTABLE at 180, so in this
+        // regime the restoring term inverts and drives the tail out.
+        [TestCase(-10f)]
+        [TestCase(10f)]
+        public void FinsDoNotAmplifyHeadingErrorWhileTheWaterOvertakesTheBoard(float heading)
+        {
+            var forward = Quaternion.Euler(0f, heading, 0f) * Vector3.forward;
+            var crest = new WaveSample(
+                true, 0f, Vector3.up, new Vector2(0f, 2.5f), 0f, Vector3.zero, 2f, Vector3.up,
+                BreakerPhase.None, Vector2.up, 0f, false, Vector3.zero);
+
+            var torque = SurfboardPhysics.ComputeFinTorque(
+                forward, forward * 1.8f, Vector3.zero, crest, 1f, Tuning);
+
+            Assert.That(torque.y * heading, Is.LessThanOrEqualTo(0f),
+                "back-flowed fins must not amplify the heading error as the wave picks the board up");
+        }
+
+        [Test]
+        public void FinsStillDampYawWhileTheWaterOvertakesTheBoard()
+        {
+            var crest = new WaveSample(
+                true, 0f, Vector3.up, new Vector2(0f, 2.5f), 0f, Vector3.zero, 2f, Vector3.up,
+                BreakerPhase.None, Vector2.up, 0f, false, Vector3.zero);
+
+            var torque = SurfboardPhysics.ComputeFinTorque(
+                Vector3.forward, Vector3.forward * 1.8f, new Vector3(0f, 2f, 0f), crest, 1f, Tuning);
+
+            Assert.That(torque.y, Is.LessThan(0f),
+                "stalling the restoring term must not disable yaw rate damping");
+        }
+
         [Test]
         public void FinTorqueIsUnchangedBySharedWaterAndBoardVelocity()
         {
