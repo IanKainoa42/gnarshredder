@@ -441,7 +441,7 @@ namespace GnarShredder.WaveLab
                     surferInput.TiltEnabled = !surferInput.TiltEnabled;
                     if (surferInput.TiltEnabled)
                     {
-                        surferInput.Tilt.Calibrate(Input.acceleration, Input.deviceOrientation);
+                        surferInput.Tilt.Calibrate(Input.acceleration, surferInput.CurrentOrientation);
                     }
                 }
             }

@@ -72,6 +72,12 @@ namespace GnarShredder.WaveLab
 
         public DeviceTilt Tilt => _tilt;
 
+        /// <summary>The orientation basis tilt is actually stepped on. Anything
+        /// calibrating <see cref="Tilt"/> must use this, not Input.deviceOrientation:
+        /// held at the ~37 degree play angle the device reports FaceUp, and the
+        /// two bases disagree on the sign of the screen axes.</summary>
+        public ScreenOrientation CurrentOrientation => ResolveCurrentOrientation();
+
         private readonly OarPaddle _oars = new OarPaddle();
         private Rect _guiSafe;
         private bool _guiSafeKnown;

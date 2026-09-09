@@ -37,11 +37,23 @@ namespace GnarShredder.WaveLab
 
         public Vector2 FilteredShift => _filteredShift;
 
-        public void Calibrate(Vector3 rawAcceleration, DeviceOrientation orientation)
+        /// <summary>
+        /// Stores the hold angle as the neutral pitch. The orientation MUST be the
+        /// same one <see cref="Step"/> will be given: the resting pitch is recorded
+        /// on a screen axis whose sign flips between LandscapeLeft and
+        /// LandscapeRight, so calibrating on one basis and stepping on the other
+        /// leaves a permanent longitudinal offset of twice the hold angle.
+        /// </summary>
+        public void Calibrate(Vector3 rawAcceleration, ScreenOrientation orientation)
         {
             var screen = ScreenAcceleration(rawAcceleration, orientation);
             _restingPitch = Mathf.Clamp(screen.y, -0.95f, -0.1f);
             _filteredShift = Vector2.zero;
+        }
+
+        public void Calibrate(Vector3 rawAcceleration, DeviceOrientation orientation)
+        {
+            Calibrate(rawAcceleration, MapDeviceToScreenOrientation(orientation));
         }
 
         public void ResetFilter()
