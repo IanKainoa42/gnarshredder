@@ -145,6 +145,8 @@ namespace GnarShredder.WaveLab
                 () => ControlTuning.Board.TailPivotBoost, v => ControlTuning.Board.TailPivotBoost = v, BoardDefaults.TailPivotBoost),
             new Dial("Turning", "tailDrag", "Tail Drag", 0f, 200f, "0",
                 () => ControlTuning.Board.TailDrag, v => ControlTuning.Board.TailDrag = v, BoardDefaults.TailDrag),
+            new Dial("Turning", "finStallSpeed", "Fin Stall Speed", 0.1f, 4f, "0.00",
+                () => ControlTuning.Board.FinStallSpeed, v => ControlTuning.Board.FinStallSpeed = v, BoardDefaults.FinStallSpeed),
 
             // Weight shift: how far the rider's mass can move and how fast it
             // gets there. The lag between leaning and the board answering.

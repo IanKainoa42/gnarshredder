@@ -272,6 +272,33 @@ namespace GnarShredder.WaveLab.Tests
                 "stalling the restoring term must not disable yaw rate damping");
         }
 
+        // FinStallSpeed is the ramp width, so it is the dial that decides how
+        // loose the board feels on the drop. It is a tuning field rather than a
+        // constant precisely so that trial costs a slider drag, not a build —
+        // this pins the physics to the dial so it cannot quietly go back to
+        // being hard-coded.
+        [Test]
+        public void RaisingFinStallSpeedWashesOutMoreFinAuthority()
+        {
+            var forward = Quaternion.Euler(0f, 10f, 0f) * Vector3.forward;
+            var flat = new WaveSample(
+                true, 0f, Vector3.up, Vector2.zero, 0f, Vector3.zero, 2f, Vector3.up,
+                BreakerPhase.None, Vector2.up, 0f, false, Vector3.zero);
+
+            var tight = Tuning;
+            tight.FinStallSpeed = 0.5f;
+            var loose = Tuning;
+            loose.FinStallSpeed = 3f;
+
+            var tightTorque = SurfboardPhysics.ComputeFinTorque(
+                forward, forward * 1.5f, Vector3.zero, flat, 1f, tight);
+            var looseTorque = SurfboardPhysics.ComputeFinTorque(
+                forward, forward * 1.5f, Vector3.zero, flat, 1f, loose);
+
+            Assert.That(Mathf.Abs(looseTorque.y), Is.LessThan(Mathf.Abs(tightTorque.y)),
+                "a wider stall ramp must leave the fins with less authority at the same speed");
+        }
+
         [Test]
         public void FinTorqueIsUnchangedBySharedWaterAndBoardVelocity()
         {

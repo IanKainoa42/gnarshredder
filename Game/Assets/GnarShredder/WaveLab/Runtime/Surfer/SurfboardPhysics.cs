@@ -10,11 +10,6 @@ namespace GnarShredder.WaveLab
     /// </summary>
     public static class SurfboardPhysics
     {
-        /// <summary>Speed through the water, along the hull, at which the fins reach
-        /// full directional authority. Below it they are progressively back-flowed
-        /// and stalled; at or below zero they contribute no restoring couple.</summary>
-        public const float FinStallSpeed = 1.0f;
-
         /// <summary>0 when the probe is at or above the water surface, 1 at full submersion.</summary>
         public static float SubmergedFraction(in WaveSample sample, Vector3 probePosition, in SurfboardTuning tuning)
         {
@@ -226,9 +221,11 @@ namespace GnarShredder.WaveLab
             // forward through the water rather than cutting it at the crossover,
             // which would read as a twitch right at the drop. Rate damping is
             // deliberately left ungated below — a stalled fin still resists a
-            // tail sweeping sideways.
+            // tail sweeping sideways. The ramp width is a feel dial, not a
+            // constant: it governs how loose the board is on the drop.
             var driveThroughWater = Vector3.Dot(bodyVelocity - water, forward);
-            var finAuthority = Mathf.Clamp01(driveThroughWater / FinStallSpeed);
+            var stallSpeed = Mathf.Max(0.01f, tuning.FinStallSpeed);
+            var finAuthority = Mathf.Clamp01(driveThroughWater / stallSpeed);
             var restoringTorque = flowAlignment * finGrip * tailLeverArm * finAuthority;
 
             // 2. Yaw rate damping: tail sweeps sideways at omega_yaw * tailLeverArm,

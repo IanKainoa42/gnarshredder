@@ -78,6 +78,9 @@ namespace GnarShredder.WaveLab
         [Tooltip("How strongly the board rights itself to the local wave surface normal vs world up (0 = world up, 1 = wave normal).")]
         public float WaveNormalAlignment;
 
+        [Tooltip("Speed through the water along the hull (m/s) at which the fins reach full directional authority. Below it they are progressively back-flowed and stall; at or below zero they hold no line at all. Raise it to make the drop looser, lower it to make the board track through the catch.")]
+        public float FinStallSpeed;
+
         public static SurfboardTuning Default => new SurfboardTuning
         {
             // Equilibrium sink = ProbeSubmersionRange * weight / (probes * strength)
@@ -111,7 +114,11 @@ namespace GnarShredder.WaveLab
             RailCarveForce = 24f,
             TailPivotBoost = 3.5f,
             TailDrag = 65f,
-            WaveNormalAlignment = 0.85f
+            WaveNormalAlignment = 0.85f,
+            // A hair under terminal paddle speed: the fins are fully lit while
+            // paddling on flat water and wash out as the crest starts to
+            // overtake the hull.
+            FinStallSpeed = 1.0f
         };
     }
 }
