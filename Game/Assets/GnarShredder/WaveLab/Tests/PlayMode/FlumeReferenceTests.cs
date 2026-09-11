@@ -36,8 +36,11 @@ namespace GnarShredder.WaveLab.Tests
         private const int RecordPeriods = 3;
         private const int SampleStride = 2;
 
+        /// <summary>Rows between H(x) dump lines: 2.5 pool m.</summary>
+        private const int RowStride = 8;
+
         [UnityTest]
-        [Explicit("flume gate: Ting & Kirby 1994 spilling case; run via -testFilter; 2026-09-03 MUSCL/RK2 run with the 192-row sponge classified breaking and matched the breakpoint (2%), but gauge-height error still reached 151%")]
+        [Explicit("flume gate: Ting & Kirby 1994 spilling case; run via -testFilter; 2026-09-08 run: 17/20 gauges out of tolerance (up to 102%), already 43% high on the flat at x=-1.5 before the toe, and broke at x=4.79 against a reference 6.40 (1.61 m off, 1.60 allowed). NOTE: this fixture is outside the wave maker's validity envelope, not a solver defect. H 0.125 on d 0.40 is Ursell 26.7 - the classical Ur 26 boundary where Stokes theory gives way to cnoidal - so WaveMaker's second-order Stokes forcing cannot radiate it as a permanent form. PaddleFlatBasinTests measures the incident wave on a flat basin at +26% here against +1..+5% for the other three fixtures, with the free second harmonic scaling as amplitude cubed. Fix the slope (Hansen & Svendsen) first; TK94 needs a third-order/cnoidal paddle or an exemption")]
         [Timeout(900000)]
         public IEnumerator TingKirbySpillingReproducesReferenceWaveHeights()
         {
@@ -45,7 +48,7 @@ namespace GnarShredder.WaveLab.Tests
         }
 
         [UnityTest]
-        [Explicit("flume gate: Hansen & Svendsen 1979 test 051041; run via -testFilter; 2026-09-03 MUSCL/RK2 run with the 192-row sponge matched the breakpoint (9%), but gauge-height error still reached 77%")]
+        [Explicit("flume gate: Hansen & Svendsen 1979 test 051041; run via -testFilter; 2026-09-08 run: paddle is clean (s01 2% off) but the wave over-shoals to 77% by x=8.28 and breaks at x=8.20 against a reference 9.84 (1.64 m off, 1.23 allowed)")]
         [Timeout(900000)]
         public IEnumerator HansenSvendsen051041ReproducesReferenceWaveHeights()
         {
@@ -53,7 +56,7 @@ namespace GnarShredder.WaveLab.Tests
         }
 
         [UnityTest]
-        [Explicit("flume gate: Beji & Battjes 1993 breaking bar; run via -testFilter; 2026-09-03 MUSCL/RK2 run with the 192-row sponge classified breaking near the reference location, but gauge-height error still reached 67%")]
+        [Explicit("flume gate: Beji & Battjes 1993 breaking bar; run via -testFilter; 2026-09-08 run: breakpoint is good (0.45 m off, 2.50 allowed) but heights run up to 51% high over the bar and 43% low behind it")]
         [Timeout(900000)]
         public IEnumerator BejiBattjesBreakingBarReproducesReferenceWaveHeights()
         {
@@ -61,7 +64,7 @@ namespace GnarShredder.WaveLab.Tests
         }
 
         [UnityTest]
-        [Explicit("flume gate: Beji & Battjes 1993 non-breaking bar; run via -testFilter; 2026-09-03 MUSCL/RK2 run with the 192-row sponge correctly stayed non-breaking, but gauge-height error still reached 42%")]
+        [Explicit("flume gate: Beji & Battjes 1993 non-breaking bar; run via -testFilter; 2026-09-08 run: correctly stayed non-breaking (peak H/d 0.51) but heights run 43% high over the bar and 49% low behind it")]
         [Timeout(900000)]
         public IEnumerator BejiBattjesNonBreakingBarReproducesReferenceWaveHeights()
         {
@@ -233,6 +236,25 @@ namespace GnarShredder.WaveLab.Tests
 
                 report.AppendLine(
                     $"  peak H/d {peakRatio:F2} at x={flume.FixtureXAtRow(peakRatioRow):F2}, peak depth-averaged Froude {peakFroude:F2} at x={flume.FixtureXAtRow(peakFroudeRow):F2} (onset needs H/d {BreakerParameters.Default.OnsetRatio:F2} or Froude {BreakerParameters.Default.OnsetFroude:F2})");
+
+                // H(x) along the whole centre column: a two-gauge shoaling fit
+                // cannot tell a smooth Ks from a standing pattern, and the
+                // sponge sits in dry cells on a beach profile where it damps
+                // nothing.
+                report.AppendLine("  H(x) centre column: x d crest trough H (fixture units)");
+                for (var row = 0; row < rowMinima.Length; row += RowStride)
+                {
+                    if (float.IsInfinity(rowMinima[row]))
+                    {
+                        continue;
+                    }
+
+                    var stillWater = flume.Bathymetry.DepthAt(column, row) / flume.LengthScale;
+                    var rowCrest = rowMaxima[row] / flume.LengthScale;
+                    var rowTrough = rowMinima[row] / flume.LengthScale;
+                    report.AppendLine(
+                        $"    hx {flume.FixtureXAtRow(row):F3} {stillWater:F4} {rowCrest:+0.0000;-0.0000} {rowTrough:+0.0000;-0.0000} {rowCrest - rowTrough:F4}");
+                }
                 if (firstBreakingRow == int.MaxValue)
                 {
                     report.AppendLine("  no breaking anywhere along the flume");

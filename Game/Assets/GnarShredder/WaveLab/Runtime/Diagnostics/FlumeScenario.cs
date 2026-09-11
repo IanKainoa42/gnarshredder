@@ -24,8 +24,14 @@ namespace GnarShredder.WaveLab
 
         /// <summary>Flat water between the paddle row and the most seaward
         /// fixture point (profile start or gauge), so the paddle's evanescent
-        /// field has settled before the first measurement.</summary>
-        public const float LeadInMetres = 20f;
+        /// field has settled before the first measurement. The near field
+        /// decays as e^-kx, so this has to be measured in wavelengths, not
+        /// metres: the scaled trains run 69-83 pool m, and the old 20 m was
+        /// 0.24-0.29 of a wavelength — only 84% decayed, which put Hansen &
+        /// Svendsen's incident wave +11% at the toe against the +3% the same
+        /// paddle measures in an infinite flat basin (2026-09-09). 140 m is
+        /// 1.7-2.0 wavelengths, e^-kx below 3e-5.</summary>
+        public const float LeadInMetres = 140f;
 
         /// <summary>Basin past the end of the digitized profile: run-up room
         /// for a beach, or an absorbing reach for a profile that returns to
