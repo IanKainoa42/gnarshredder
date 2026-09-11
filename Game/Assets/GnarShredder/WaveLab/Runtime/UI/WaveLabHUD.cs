@@ -68,6 +68,10 @@ namespace GnarShredder.WaveLab
         /// when a phone reports "no surfer".</summary>
         private static bool _surferMarker;
 
+        // On by default: the tilt level answers "is the board even hearing me",
+        // and a diagnostic nobody knows to switch on answers nothing.
+        private static bool _tiltLevel = true;
+
         /// <summary>Mirror of <see cref="WaveDiagnostics.Visible"/> so
         /// <see cref="PanelBlocks"/> — which runs from Update with no controller
         /// in hand — knows whether the telemetry chip is on screen and therefore
@@ -651,6 +655,15 @@ namespace GnarShredder.WaveLab
                     surferInput.Tilt.Calibrate(Input.acceleration, surferInput.CurrentOrientation);
                     Notify(Localization.Get(Localization.Key.TiltCalibrated));
                 }
+
+                var levelRow = cursor.Row(Tap);
+                var levelKey = _tiltLevel
+                    ? Localization.Key.ButtonTiltLevelOn
+                    : Localization.Key.ButtonTiltLevelOff;
+                if (Press(levelRow, Localization.Get(levelKey), _tiltLevel))
+                {
+                    _tiltLevel = !_tiltLevel;
+                }
             }
 
             cursor.Space(6f);
@@ -1031,6 +1044,7 @@ namespace GnarShredder.WaveLab
 
                 DrawStandCue(controller, hintY);
                 DrawBalance(controller, hintY);
+                DrawTiltLevel(controller, surferInput, hintY);
             }
 
             DrawSurferMarker(controller);
@@ -1102,6 +1116,84 @@ namespace GnarShredder.WaveLab
                 new Color(1f, 0.18f, 0.12f, 0.95f), new Color(0.2f, 1f, 0.62f, 0.9f), rider.Balance);
             GUI.DrawTexture(new Rect(bar.x, bar.y, bar.width * rider.Balance, bar.height), Texture2D.whiteTexture);
             GUI.color = previous;
+        }
+
+        // "Tilt does nothing" and "tilt is way too much" are the same report
+        // from outside the code: the input is invisible, so the only thing the
+        // player can do is guess at their wrist. This is the instrument for it.
+        // The bubble is the filtered shift the board is actually being handed,
+        // the cross is level, and the frame is full deflection — inside the
+        // dead zone the bubble simply sits on the cross, because that is
+        // exactly what the board is getting. Standing only: tilt does not
+        // reach the board while the rider is prone, and a live needle on an
+        // input nothing is reading is worse than no needle.
+        private void DrawTiltLevel(WaveLabController controller, SurferInput surferInput, float hintY)
+        {
+            if (!_tiltLevel || surferInput == null || !surferInput.TiltEnabled)
+            {
+                return;
+            }
+
+            var rider = controller.Rider;
+            if (rider == null || !StickRider.StandsOnTheBoard(rider.Pose))
+            {
+                return;
+            }
+
+            var shift = surferInput.Tilt.FilteredShift;
+            var scale = Screen.dpi > 1f ? Screen.dpi / 160f : 1f;
+            var size = Mathf.Min(96f * scale, Screen.width * 0.3f);
+            var rightInset = Mathf.Max(12f, Screen.width - Screen.safeArea.xMax + 12f);
+            // The readout sits under the box and its height is DPI scaled, so the gap
+            // above the hint line has to scale with it or the label lands on the hint.
+            var readoutHeight = 22f * scale;
+            var box = new Rect(
+                Screen.width - rightInset - size, hintY - 10f - readoutHeight - size, size, size);
+
+            var previous = GUI.color;
+            var texture = Texture2D.whiteTexture;
+            var thickness = Mathf.Max(1f, scale);
+
+            GUI.color = new Color(0f, 0f, 0f, 0.4f);
+            GUI.DrawTexture(box, texture);
+
+            GUI.color = new Color(1f, 1f, 1f, 0.35f);
+            StrokeRect(box, thickness);
+            var midX = box.x + box.width * 0.5f;
+            var midY = box.y + box.height * 0.5f;
+            var arm = box.width * 0.16f;
+            GUI.DrawTexture(new Rect(midX - arm, midY - thickness * 0.5f, arm * 2f, thickness), texture);
+            GUI.DrawTexture(new Rect(midX - thickness * 0.5f, midY - arm, thickness, arm * 2f), texture);
+
+            // Positive shift.y is weight toward the nose, which on screen is up.
+            var bubble = Mathf.Max(7f, 7f * scale);
+            var half = box.width * 0.5f - bubble;
+            var lean = Mathf.Clamp01(Mathf.Max(Mathf.Abs(shift.x), Mathf.Abs(shift.y)));
+            GUI.color = Color.Lerp(
+                new Color(0.2f, 1f, 0.62f, 0.95f), new Color(1f, 0.5f, 0.1f, 0.95f), lean);
+            GUI.DrawTexture(
+                new Rect(
+                    midX + Mathf.Clamp(shift.x, -1f, 1f) * half - bubble,
+                    midY - Mathf.Clamp(shift.y, -1f, 1f) * half - bubble,
+                    bubble * 2f,
+                    bubble * 2f),
+                texture);
+
+            GUI.color = previous;
+            GUI.Label(
+                new Rect(box.x - 60f * scale, box.yMax + 2f, box.width + 60f * scale, readoutHeight),
+                Localization.Format(
+                    Localization.Key.TiltLevelReadout, shift.x.ToString("+0.00;-0.00; 0.00"), shift.y.ToString("+0.00;-0.00; 0.00")),
+                _labelStyle);
+        }
+
+        private static void StrokeRect(Rect rect, float thickness)
+        {
+            var texture = Texture2D.whiteTexture;
+            GUI.DrawTexture(new Rect(rect.x, rect.y, rect.width, thickness), texture);
+            GUI.DrawTexture(new Rect(rect.x, rect.yMax - thickness, rect.width, thickness), texture);
+            GUI.DrawTexture(new Rect(rect.x, rect.y, thickness, rect.height), texture);
+            GUI.DrawTexture(new Rect(rect.xMax - thickness, rect.y, thickness, rect.height), texture);
         }
 
         // The pop-up gesture is required to leave the deck, but it is not
