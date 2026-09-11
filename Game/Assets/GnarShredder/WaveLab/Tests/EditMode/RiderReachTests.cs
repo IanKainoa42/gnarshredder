@@ -34,7 +34,7 @@ namespace GnarShredder.WaveLab.Tests
                 out var armLeft, out var armRight, out var thigh, out var shin);
             var chest = Vector3.zero;
             StickRider.ApplyWeightShift(
-                pose, shift, ref pelvisPosition, ref pelvisEuler, ref chest,
+                pose, shift, SurfboardTuning.Default.StanceOffset, ref pelvisPosition, ref pelvisEuler, ref chest,
                 ref armLeft, ref armRight, ref thigh, ref shin);
             left = StickRider.HandOffset(armLeft, left: true);
             right = StickRider.HandOffset(armRight, left: false);
@@ -88,7 +88,7 @@ namespace GnarShredder.WaveLab.Tests
                     out var armLeft, out var armRight, out var thigh, out var shin);
                 var chest = Vector3.zero;
                 StickRider.ApplyWeightShift(
-                    pose, shift, ref pelvisPosition, ref pelvisEuler, ref chest,
+                    pose, shift, SurfboardTuning.Default.StanceOffset, ref pelvisPosition, ref pelvisEuler, ref chest,
                     ref armLeft, ref armRight, ref thigh, ref shin);
 
                 StickRider.LegOffsets(thigh, shin, left: true, out var knee, out var foot);

@@ -54,6 +54,9 @@ namespace GnarShredder.WaveLab
         [Tooltip("Speed at which rail pressure is half saturated (m/s). Past a few m/s a board holds a tighter line rather than turning faster.")]
         public float CarveSpeedReference;
 
+        [Tooltip("Where the standing rider's feet sit along the board (m from centre). Negative = aft, back foot over the fins. A surfer stands behind centre; standing on the middle of the board lets the tail break loose.")]
+        public float StanceOffset;
+
         [Tooltip("Max longitudinal displacement of rider center of mass along the board (m). Positive = nose/glide, negative = tail/pivot.")]
         public float MaxLongitudinalShift;
 
@@ -107,6 +110,7 @@ namespace GnarShredder.WaveLab
             CarveGrip = 40f,
             CarveSteer = 28f,
             CarveSpeedReference = 2.5f,
+            StanceOffset = -0.18f,
             MaxLongitudinalShift = 0.10f,
             MaxLateralShift = 0.08f,
             WeightShiftRate = 12f,

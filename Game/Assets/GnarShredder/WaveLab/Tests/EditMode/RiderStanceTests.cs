@@ -188,7 +188,7 @@ namespace GnarShredder.WaveLab.Tests
                 out var armLeft, out var armRight, out var thigh, out var shin);
             var chest = Vector3.zero;
             StickRider.ApplyWeightShift(
-                pose, shift, ref pelvisPosition, ref pelvisEuler, ref chest,
+                pose, shift, SurfboardTuning.Default.StanceOffset, ref pelvisPosition, ref pelvisEuler, ref chest,
                 ref armLeft, ref armRight, ref thigh, ref shin);
             pelvisPosition.y = StickRider.GroundedPelvisHeight(
                 pose, pelvisPosition.y, pelvisEuler.x, thigh.x, shin.x);

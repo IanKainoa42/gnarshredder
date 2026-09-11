@@ -9,6 +9,10 @@ namespace GnarShredder.WaveLab
     /// </summary>
     public sealed class SurfboardBody : MonoBehaviour
     {
+        // Stance blend units per second: the full offset arrives in about a third of a
+        // second, matching the pop-up rather than landing in one physics step.
+        private const float StanceBlendRate = 3f;
+
         // Probes sit on a keel line below the deck so the equilibrium submersion
         // (~0.10 m) leaves the deck visibly proud of the waterline.
         private static readonly Vector3[] ProbeOffsets =
@@ -30,6 +34,10 @@ namespace GnarShredder.WaveLab
         private bool _sitting;
         private bool _sprint;
         private bool _standing;
+        // The stance offset walks in rather than snapping. _standing flips on the pop-up,
+        // and a 0.18 m step in the center of mass on that exact frame reads as a kick --
+        // the same reason the weight shift itself is rate limited.
+        private float _stanceBlend;
 
         public Rigidbody Body => _body;
 
@@ -168,8 +176,11 @@ namespace GnarShredder.WaveLab
                 _targetWeightShift,
                 tuning.WeightShiftRate * Time.fixedDeltaTime);
 
+            _stanceBlend = Mathf.MoveTowards(
+                _stanceBlend, _standing ? 1f : 0f, StanceBlendRate * Time.fixedDeltaTime);
+
             _body.centerOfMass = SurfboardPhysics.ComputeCenterOfMass(
-                _currentWeightShift, tuning, baseY: -0.25f);
+                _currentWeightShift, tuning, _stanceBlend, baseY: -0.25f);
 
             var submergedTotal = 0f;
             for (var index = 0; index < ProbeOffsets.Length; index++)
@@ -253,7 +264,8 @@ namespace GnarShredder.WaveLab
                         _body.angularVelocity,
                         center,
                         SubmergedFraction,
-                        tuning);
+                        tuning,
+                        _body.centerOfMass.z);
                     _body.AddTorque(finTorque);
                 }
             }

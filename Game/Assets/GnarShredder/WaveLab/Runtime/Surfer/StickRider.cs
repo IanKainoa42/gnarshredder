@@ -407,6 +407,7 @@ namespace GnarShredder.WaveLab
                 ApplyWeightShift(
                     pose,
                     _board.WeightShift,
+                    ControlTuning.Board.StanceOffset,
                     ref pelvisPosition,
                     ref pelvisEuler,
                     ref chestEuler,
@@ -453,6 +454,7 @@ namespace GnarShredder.WaveLab
         public static void ApplyWeightShift(
             RiderPose pose,
             Vector2 shift,
+            float stanceOffset,
             ref Vector3 pelvisPosition,
             ref Vector3 pelvisEuler,
             ref Vector3 chestEuler,
@@ -473,6 +475,13 @@ namespace GnarShredder.WaveLab
             {
                 return;
             }
+
+            // Stand where a surfer stands: behind the middle of the board, back
+            // foot over the fins. Prone and seated poses are already laid out
+            // along the deck, so this is a standing-only move and it has to
+            // match the physics stance in SurfboardPhysics.ComputeCenterOfMass
+            // or the drawn rider and the mass he swings end up in two places.
+            pelvisPosition.z += stanceOffset;
 
             // Athletic crouch into carves: lower hips and flex knees
             var carveAmount = Mathf.Abs(shift.x);

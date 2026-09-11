@@ -132,19 +132,60 @@ namespace GnarShredder.WaveLab.Tests
         [Test]
         public void ComputeCenterOfMassDisplacesWithWeightShift()
         {
-            var neutral = SurfboardPhysics.ComputeCenterOfMass(Vector2.zero, Tuning);
+            var neutral = SurfboardPhysics.ComputeCenterOfMass(Vector2.zero, Tuning, stanceBlend: 1f);
             Assert.That(neutral.x, Is.EqualTo(0f));
-            Assert.That(neutral.z, Is.EqualTo(0f));
+            Assert.That(neutral.z, Is.EqualTo(Tuning.StanceOffset).Within(1e-5f));
             Assert.That(neutral.y, Is.EqualTo(-0.25f));
 
-            var forwardGlide = SurfboardPhysics.ComputeCenterOfMass(new Vector2(0f, 1f), Tuning);
-            Assert.That(forwardGlide.z, Is.GreaterThan(0.05f), "forward weight shift must move CoM toward nose");
+            var forwardGlide = SurfboardPhysics.ComputeCenterOfMass(new Vector2(0f, 1f), Tuning, stanceBlend: 1f);
+            Assert.That(forwardGlide.z - neutral.z, Is.GreaterThan(0.05f), "forward weight shift must move CoM toward nose");
 
-            var tailBrake = SurfboardPhysics.ComputeCenterOfMass(new Vector2(0f, -1f), Tuning);
-            Assert.That(tailBrake.z, Is.LessThan(-0.05f), "backward weight shift must move CoM toward tail");
+            var tailBrake = SurfboardPhysics.ComputeCenterOfMass(new Vector2(0f, -1f), Tuning, stanceBlend: 1f);
+            Assert.That(tailBrake.z - neutral.z, Is.LessThan(-0.05f), "backward weight shift must move CoM toward tail");
 
-            var rightRail = SurfboardPhysics.ComputeCenterOfMass(new Vector2(1f, 0f), Tuning);
+            var rightRail = SurfboardPhysics.ComputeCenterOfMass(new Vector2(1f, 0f), Tuning, stanceBlend: 1f);
             Assert.That(rightRail.x, Is.GreaterThan(0.04f), "right weight shift must move CoM toward right rail");
+        }
+
+        [Test]
+        public void StandingRiderStandsBehindTheMiddleOfTheBoard()
+        {
+            // The reported defect: the surfer popped up dead centre, so the tail
+            // had nothing holding it and broke loose on every turn.
+            var standing = SurfboardPhysics.ComputeCenterOfMass(Vector2.zero, Tuning, stanceBlend: 1f);
+            Assert.That(standing.z, Is.LessThan(-0.05f), "a standing surfer's weight belongs aft of board centre");
+
+            // Paddling is prone along the deck, so the stance offset must not follow him down.
+            var midPopUp = SurfboardPhysics.ComputeCenterOfMass(Vector2.zero, Tuning, stanceBlend: 0.5f);
+            Assert.That(midPopUp.z, Is.EqualTo(Tuning.StanceOffset * 0.5f).Within(1e-5f),
+                "the stance walks in with the pop-up instead of stepping in one frame");
+
+            var prone = SurfboardPhysics.ComputeCenterOfMass(Vector2.zero, Tuning, stanceBlend: 0f);
+            Assert.That(prone.z, Is.EqualTo(0f).Within(1e-5f), "a prone paddler stays centred");
+        }
+
+        [Test]
+        public void StandingBackPressesTheFinsIntoTheWater()
+        {
+            // Fin authority has to answer to where the rider stands, or the stance
+            // dial would only move the drawing. Same heading error, same flow: the
+            // only difference is the pivot the fins work against.
+            var sample = MakeSample(0f);
+            var velocity = new Vector3(0f, 0f, 4f);
+            var yawed = new Vector3(0.30f, 0f, 0.95f).normalized;
+
+            var centred = SurfboardPhysics.ComputeFinTorque(
+                yawed, velocity, Vector3.zero, sample, 1f, Tuning, centerOfMassZ: 0f);
+            var aft = SurfboardPhysics.ComputeFinTorque(
+                yawed, velocity, Vector3.zero, sample, 1f, Tuning, centerOfMassZ: Tuning.StanceOffset);
+            var forward = SurfboardPhysics.ComputeFinTorque(
+                yawed, velocity, Vector3.zero, sample, 1f, Tuning, centerOfMassZ: 0.18f);
+
+            Assert.That(Mathf.Abs(centred.y), Is.GreaterThan(1e-4f), "the fixture must produce a restoring torque to compare");
+            Assert.That(Mathf.Abs(aft.y), Is.GreaterThan(Mathf.Abs(centred.y)),
+                "standing back over the fins must buy more directional hold");
+            Assert.That(Mathf.Abs(forward.y), Is.LessThan(Mathf.Abs(centred.y)),
+                "standing forward must give the tail less to hold it");
         }
 
         [Test]

@@ -10,6 +10,12 @@ namespace GnarShredder.WaveLab
     /// </summary>
     public static class SurfboardPhysics
     {
+        /// <summary>
+        /// How much the rider's fore/aft position changes fin bite, per metre off centre.
+        /// Aft (negative z) presses the fins down, forward lifts them out.
+        /// </summary>
+        private const float FinEngagementPerMetre = 2f;
+
         /// <summary>0 when the probe is at or above the water surface, 1 at full submersion.</summary>
         public static float SubmergedFraction(in WaveSample sample, Vector3 probePosition, in SurfboardTuning tuning)
         {
@@ -49,15 +55,26 @@ namespace GnarShredder.WaveLab
         /// Calculates the dynamic local center-of-mass resulting from rider weight shift.
         /// Positive Y in weightShift shifts weight forward (nose/glide); negative Y shifts back (tail/pivot/stall).
         /// X shifts weight laterally onto the left (-1) or right (+1) rail.
+        ///
+        /// While standing, the weight shift is measured from the stance, not from board centre:
+        /// a surfer's feet sit behind the middle of the board with the back foot over the fins.
+        /// Standing dead centre is what lets the tail slide out, because it shortens the lever
+        /// the fins work on (see <see cref="ComputeFinTorque"/>). Prone and seated poses keep the
+        /// body centred, so the offset only applies once the rider is up.
         /// </summary>
-        public static Vector3 ComputeCenterOfMass(Vector2 weightShift, in SurfboardTuning tuning, float baseY = -0.25f)
+        public static Vector3 ComputeCenterOfMass(
+            Vector2 weightShift,
+            in SurfboardTuning tuning,
+            float stanceBlend,
+            float baseY = -0.25f)
         {
             var clampedX = Mathf.Clamp(weightShift.x, -1f, 1f);
             var clampedZ = Mathf.Clamp(weightShift.y, -1f, 1f);
+            var stance = tuning.StanceOffset * Mathf.Clamp01(stanceBlend);
             return new Vector3(
                 clampedX * tuning.MaxLateralShift,
                 baseY,
-                clampedZ * tuning.MaxLongitudinalShift);
+                stance + clampedZ * tuning.MaxLongitudinalShift);
         }
 
         /// <summary>
@@ -182,6 +199,7 @@ namespace GnarShredder.WaveLab
             in WaveSample sample,
             float submergedFraction,
             in SurfboardTuning tuning,
+            float centerOfMassZ = 0f,
             float tailLeverArm = 0.70f)
         {
             if (!sample.IsValid || submergedFraction <= 0f)
@@ -203,8 +221,13 @@ namespace GnarShredder.WaveLab
 
             var speedAlong = Mathf.Abs(Vector3.Dot(relativeVelocity, forward));
 
-            // Fin effectiveness scales with speed along the hull
-            var finGrip = (tuning.LateralGrip * 0.45f + tuning.CarveGrip * speedAlong);
+            // Fin effectiveness scales with speed along the hull, and with how hard the
+            // rider's weight presses the fins into the water. The fins sit at a fixed point
+            // on the tail -- that geometry never moves -- but weight over the tail sinks
+            // them and they hold, while standing forward lifts them and the tail lets go.
+            // This is the link between where the rider stands and whether the board spins out.
+            var finEngagement = Mathf.Clamp(1f - centerOfMassZ * FinEngagementPerMetre, 0.25f, 2f);
+            var finGrip = (tuning.LateralGrip * 0.45f + tuning.CarveGrip * speedAlong) * finEngagement;
 
             // Tail drag acts behind the center of mass: r = -forward * lever.
             // Its moment turns the nose toward travel THROUGH the water. The
@@ -226,11 +249,12 @@ namespace GnarShredder.WaveLab
             var driveThroughWater = Vector3.Dot(bodyVelocity - water, forward);
             var stallSpeed = Mathf.Max(0.01f, tuning.FinStallSpeed);
             var finAuthority = Mathf.Clamp01(driveThroughWater / stallSpeed);
-            var restoringTorque = flowAlignment * finGrip * tailLeverArm * finAuthority;
+            var lever = tailLeverArm;
+            var restoringTorque = flowAlignment * finGrip * lever * finAuthority;
 
-            // 2. Yaw rate damping: tail sweeps sideways at omega_yaw * tailLeverArm,
+            // 2. Yaw rate damping: tail sweeps sideways at omega_yaw * lever,
             // producing a strong counter-torque against rapid spinning.
-            var dampingTorque = -angularVelocity.y * finGrip * (tailLeverArm * tailLeverArm);
+            var dampingTorque = -angularVelocity.y * finGrip * (lever * lever);
 
             var netYawTorque = (restoringTorque + dampingTorque) * submergedFraction;
             return Vector3.up * netYawTorque;

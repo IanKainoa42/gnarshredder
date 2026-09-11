@@ -192,6 +192,8 @@ namespace GnarShredder.WaveLab
                 () => TiltFilterRate, v => TiltFilterRate = v, DefaultTiltFilterRate),
 
             // Standing up: the gate between prone and on your feet.
+            new Dial("Stand", "stanceOffset", "Stance Nose/Tail", -0.4f, 0.2f, "0.000",
+                () => ControlTuning.Board.StanceOffset, v => ControlTuning.Board.StanceOffset = v, BoardDefaults.StanceOffset),
             new Dial("Stand", "popUpSpeed", "Pop-Up Speed", 0.5f, 8f, "0.00",
                 () => PopUpSpeed, v => PopUpSpeed = v, DefaultPopUpSpeed),
             new Dial("Stand", "dropSpeed", "Drop Speed", 0.1f, 6f, "0.00",
