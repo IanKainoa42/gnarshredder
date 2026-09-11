@@ -652,8 +652,10 @@ namespace GnarShredder.WaveLab
                 // while the wave ran away.
                 if (Press(Cell(tiltRow, 1, 2), Localization.Get(Localization.Key.ButtonTiltCalibrate)))
                 {
-                    surferInput.Tilt.Calibrate(Input.acceleration, surferInput.CurrentOrientation);
-                    Notify(Localization.Get(Localization.Key.TiltCalibrated));
+                    var levelled = surferInput.Tilt.Calibrate(Input.acceleration, surferInput.CurrentOrientation);
+                    Notify(Localization.Get(levelled
+                        ? Localization.Key.TiltCalibrated
+                        : Localization.Key.TiltCalibrateHoldStill));
                 }
 
                 var levelRow = cursor.Row(Tap);

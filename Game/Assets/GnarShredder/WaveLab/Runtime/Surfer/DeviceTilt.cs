@@ -18,6 +18,21 @@ namespace GnarShredder.WaveLab
     {
         public const float DefaultRestingPitch = -0.60f; // ~37° angle from horizontal
 
+        // Gravity in the plane of the glass has magnitude sin(hold angle), and
+        // roll and pitch both have to fit inside that circle. Held at the 37
+        // degree default the whole stick is 0.60 long; held nearly flat in a
+        // lap it is 0.2, and a hard bank then reads as a nudge. Dividing the
+        // deltas by the length measured at calibration makes the response
+        // relative to how the device is actually held, so full lean is full
+        // lean at any hold angle. The floor stops a face-up calibration from
+        // dividing by nothing and making the board twitch.
+        public const float MinRestingGain = 0.25f;
+
+        // A quiet sample reads one g and nothing else. During the pop-up swipe
+        // the accelerometer also carries the flick of the wrist, and levelling
+        // on that would bake the flick into the neutral for the whole ride.
+        public const float QuasiStaticTolerance = 0.15f;
+
         // Forwarded to ControlTuning so the developer panel can move them
         // mid-ride. Still read through DeviceTilt because that is where every
         // call site and every test already looks; the shipped values live in
@@ -27,33 +42,56 @@ namespace GnarShredder.WaveLab
         public static float FilterRate => ControlTuning.TiltFilterRate;
 
         private float _restingPitch = DefaultRestingPitch;
+        private float _restingRoll = 0f;
+        private float _restingGain = -DefaultRestingPitch;
         private Vector2 _filteredShift = Vector2.zero;
 
+        // Clamped to the physical range of a gravity axis, not to a plausible
+        // play angle: the old -0.95..-0.1 window silently threw away every
+        // reading flatter than about six degrees, leaving a forward bias that
+        // levelling could never remove.
         public float RestingPitch
         {
             get => _restingPitch;
-            set => _restingPitch = Mathf.Clamp(value, -0.95f, -0.1f);
+            set => _restingPitch = Mathf.Clamp(value, -1.05f, 1.05f);
         }
+
+        public float RestingRoll => _restingRoll;
+
+        public float RestingGain => _restingGain;
 
         public Vector2 FilteredShift => _filteredShift;
 
         /// <summary>
-        /// Stores the hold angle as the neutral pitch. The orientation MUST be the
+        /// Stores the whole hold posture — roll, pitch and the in-plane gravity
+        /// length the two are measured against — as neutral, and reports whether
+        /// the sample was quiet enough to trust. The orientation MUST be the
         /// same one <see cref="Step"/> will be given: the resting pitch is recorded
         /// on a screen axis whose sign flips between LandscapeLeft and
         /// LandscapeRight, so calibrating on one basis and stepping on the other
         /// leaves a permanent longitudinal offset of twice the hold angle.
         /// </summary>
-        public void Calibrate(Vector3 rawAcceleration, ScreenOrientation orientation)
+        public bool Calibrate(Vector3 rawAcceleration, ScreenOrientation orientation)
         {
+            if (Mathf.Abs(rawAcceleration.magnitude - 1f) > QuasiStaticTolerance)
+            {
+                return false;
+            }
+
             var screen = ScreenAcceleration(rawAcceleration, orientation);
-            _restingPitch = Mathf.Clamp(screen.y, -0.95f, -0.1f);
+            _restingRoll = Mathf.Clamp(screen.x, -1.05f, 1.05f);
+            _restingPitch = Mathf.Clamp(screen.y, -1.05f, 1.05f);
+            _restingGain = Mathf.Clamp(
+                Mathf.Sqrt(_restingRoll * _restingRoll + _restingPitch * _restingPitch),
+                MinRestingGain,
+                1f);
             _filteredShift = Vector2.zero;
+            return true;
         }
 
-        public void Calibrate(Vector3 rawAcceleration, DeviceOrientation orientation)
+        public bool Calibrate(Vector3 rawAcceleration, DeviceOrientation orientation)
         {
-            Calibrate(rawAcceleration, MapDeviceToScreenOrientation(orientation));
+            return Calibrate(rawAcceleration, MapDeviceToScreenOrientation(orientation));
         }
 
         public void ResetFilter()
@@ -64,6 +102,8 @@ namespace GnarShredder.WaveLab
         public void ResetCalibration()
         {
             _restingPitch = DefaultRestingPitch;
+            _restingRoll = 0f;
+            _restingGain = -DefaultRestingPitch;
             ResetFilter();
         }
 
@@ -126,10 +166,18 @@ namespace GnarShredder.WaveLab
         /// </summary>
         public Vector2 ComputeWeightShift(Vector3 screenAcceleration)
         {
-            var roll = ApplyDeadZone(screenAcceleration.x, DeadZone);
+            // Roll gets a neutral of its own. Reading it raw against an assumed
+            // zero made any tilt in the way the player holds the device a
+            // permanent rail lean *and* a permanent steer, with no way to
+            // level it out: five degrees of hold roll already clears the dead
+            // zone, and the board turns that way for the whole ride.
+            var gain = Mathf.Max(_restingGain, MinRestingGain);
+
+            var rollDelta = (screenAcceleration.x - _restingRoll) / gain;
+            var roll = ApplyDeadZone(rollDelta, DeadZone);
             var lateral = Mathf.Clamp(roll * Sensitivity, -1f, 1f);
 
-            var pitchDelta = screenAcceleration.y - _restingPitch;
+            var pitchDelta = (screenAcceleration.y - _restingPitch) / gain;
             var pitch = ApplyDeadZone(pitchDelta, DeadZone);
             var longitudinal = Mathf.Clamp(pitch * Sensitivity, -1f, 1f);
 

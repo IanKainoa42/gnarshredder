@@ -63,6 +63,7 @@ namespace GnarShredder.WaveLab
         private bool _stand;
         private readonly DeviceTilt _tilt = new DeviceTilt();
         private bool _tiltEnabled = true;
+        private bool _tiltLevelled;
 
         public bool TiltEnabled
         {
@@ -304,12 +305,25 @@ namespace GnarShredder.WaveLab
                 var accel = Input.acceleration;
                 if (accel.sqrMagnitude > 0.1f)
                 {
-                    tiltShift = _tilt.Step(accel, ResolveCurrentOrientation(), Time.unscaledDeltaTime);
+                    var orientation = ResolveCurrentOrientation();
+
+                    // Level to however the board is actually being held the
+                    // moment the rider stands, rather than to a guessed 37
+                    // degree posture nobody holds. Retried every frame until a
+                    // quiet sample lands, because the pop-up is a swipe and the
+                    // flick of that swipe is still in the accelerometer.
+                    if (!_tiltLevelled)
+                    {
+                        _tiltLevelled = _tilt.Calibrate(accel, orientation);
+                    }
+
+                    tiltShift = _tilt.Step(accel, orientation, Time.unscaledDeltaTime);
                     tilted = tiltShift.sqrMagnitude > 0.02f;
                 }
             }
             else
             {
+                _tiltLevelled = false;
                 _tilt.ResetFilter();
             }
 

@@ -262,6 +262,97 @@ namespace GnarShredder.WaveLab.Tests
             Assert.That(tilt.FilteredShift.y, Is.GreaterThan(0.30f), "filter should smoothly converge toward 1:1 target");
         }
 
+        // A player holding the device with a few degrees of roll in their grip
+        // used to get that roll forever: it was read raw against an assumed
+        // zero, so it was a permanent rail lean and a permanent steer that no
+        // amount of levelling could remove.
+        [Test]
+        public void HoldRollSurvivesUntilItIsLevelled()
+        {
+            var tilt = new DeviceTilt();
+            // Held at the usual angle but rolled ~8 degrees right in the grip.
+            var heldPosture = new Vector3(-0.59f, -0.14f, -0.79f);
+
+            var before = tilt.Sample(heldPosture, ScreenOrientation.LandscapeLeft);
+            Assert.That(before.x, Is.GreaterThan(0.1f),
+                "an unlevelled hold roll has to show up, or there is nothing to level");
+
+            Assert.That(tilt.Calibrate(heldPosture, ScreenOrientation.LandscapeLeft), Is.True);
+
+            var after = tilt.Sample(heldPosture, ScreenOrientation.LandscapeLeft);
+            Assert.That(after.x, Is.EqualTo(0f).Within(1e-4f), "levelling must zero the hold roll");
+            Assert.That(after.y, Is.EqualTo(0f).Within(1e-4f));
+
+            // And rolling away from that neutral still works in both directions.
+            Assert.That(tilt.Sample(new Vector3(-0.59f, 0.15f, -0.79f), ScreenOrientation.LandscapeLeft).x,
+                Is.LessThan(-0.1f));
+            Assert.That(tilt.Sample(new Vector3(-0.59f, -0.45f, -0.75f), ScreenOrientation.LandscapeLeft).x,
+                Is.GreaterThan(0.1f));
+        }
+
+        // The old clamp pinned any stored neutral to -0.95..-0.1, so a device
+        // held flatter than about six degrees kept a forward bias levelling
+        // could not reach.
+        [Test]
+        public void LevellingWorksAtANearlyFlatHoldAngle()
+        {
+            var tilt = new DeviceTilt();
+            var flat = new Vector3(-0.05f, 0f, -1.0f);
+
+            var before = tilt.Sample(flat, ScreenOrientation.LandscapeLeft);
+            Assert.That(before.y, Is.GreaterThan(0.3f), "a flat hold is a big forward bias before levelling");
+
+            Assert.That(tilt.Calibrate(flat, ScreenOrientation.LandscapeLeft), Is.True);
+            Assert.That(tilt.Sample(flat, ScreenOrientation.LandscapeLeft).y, Is.EqualTo(0f).Within(1e-4f));
+        }
+
+        // Gravity in the plane of the glass is only sin(hold angle) long, so a
+        // flat hold leaves almost no roll to spend. Without normalising by the
+        // posture, a full bank at a flat hold barely moves the board.
+        [Test]
+        public void FullBankReachesFullLeanAtAnyHoldAngle()
+        {
+            var steep = new DeviceTilt();
+            steep.Calibrate(new Vector3(-0.70f, 0f, -0.71f), ScreenOrientation.LandscapeLeft);
+            // Banked hard left out of that posture: the roll axis takes the
+            // whole in-plane stick.
+            var steepBank = steep.Sample(new Vector3(0f, 0.70f, -0.71f), ScreenOrientation.LandscapeLeft);
+
+            var flat = new DeviceTilt();
+            flat.Calibrate(new Vector3(-0.26f, 0f, -0.97f), ScreenOrientation.LandscapeLeft);
+            var flatBank = flat.Sample(new Vector3(0f, 0.26f, -0.97f), ScreenOrientation.LandscapeLeft);
+
+            Assert.That(steepBank.x, Is.LessThan(-0.9f));
+            Assert.That(flatBank.x, Is.LessThan(-0.9f),
+                "a flat hold must still reach full lean, or the turn cannot be cancelled");
+        }
+
+        // Levelling during the pop-up swipe would bake the flick of the wrist
+        // into the neutral for the whole ride.
+        [Test]
+        public void LevellingRejectsASampleThatIsNotQuasiStatic()
+        {
+            var tilt = new DeviceTilt();
+            var shaken = new Vector3(-0.60f, -0.90f, -0.80f);
+
+            Assert.That(tilt.Calibrate(shaken, ScreenOrientation.LandscapeLeft), Is.False);
+            Assert.That(tilt.RestingPitch, Is.EqualTo(DeviceTilt.DefaultRestingPitch).Within(1e-4f),
+                "a rejected sample must leave the neutral alone");
+            Assert.That(tilt.RestingRoll, Is.EqualTo(0f).Within(1e-4f));
+        }
+
+        [Test]
+        public void ResetCalibrationClearsRollAndGainToo()
+        {
+            var tilt = new DeviceTilt();
+            tilt.Calibrate(new Vector3(-0.30f, -0.20f, -0.93f), ScreenOrientation.LandscapeLeft);
+            tilt.ResetCalibration();
+
+            Assert.That(tilt.RestingRoll, Is.EqualTo(0f).Within(1e-4f));
+            Assert.That(tilt.RestingPitch, Is.EqualTo(DeviceTilt.DefaultRestingPitch).Within(1e-4f));
+            Assert.That(tilt.RestingGain, Is.EqualTo(-DeviceTilt.DefaultRestingPitch).Within(1e-4f));
+        }
+
         [Test]
         public void ScreenOrientationLandscapeRightProducesCorrectRollAndPitch()
         {
