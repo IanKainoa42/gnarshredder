@@ -1,132 +1,345 @@
 using System.Collections.Generic;
+using System.Text;
 using UnityEngine;
 
 namespace GnarShredder.WaveLab
 {
+    /// <summary>
+    /// The whole on-screen surface: one dock that stays out of the way, and one
+    /// sheet with tabs behind it.
+    ///
+    /// The previous HUD had three sheets — Menu, Experiments, Tuning — that all
+    /// claimed the identical rect and were mutually exclusive, so reading
+    /// telemetry while dragging a dial was impossible and every sheet was
+    /// reached by remembering which button had been where. Telemetry lived in a
+    /// second <c>OnGUI</c> at a fixed top-left rect that ignored the safe area
+    /// and had to be layered out of the way with a GUI.depth hack. This is one
+    /// shell: a tab strip pinned to the bottom edge of the sheet where a thumb
+    /// is, a header that names where you are, and the telemetry inside it
+    /// instead of underneath it.
+    ///
+    /// Row heights are never summed by hand. Each tab lays itself out through a
+    /// <see cref="Flow"/> and reports the height it used; the scroll view uses
+    /// last frame's figure. A stale height costs one frame of scroll range on
+    /// rotation and self-corrects — the arithmetic it replaces silently
+    /// overflowed portrait every time a row was added.
+    /// </summary>
     public sealed class WaveLabHUD : MonoBehaviour
     {
         private static readonly string[] ApprovedControlNames =
         {
-            "Preset", "Swell Height", "Swell Period", "Direction", "Tide",
-            "Group Interval", "Pause", "Step", "Speed", "Reset", "Replay", "Surfer", "Control", "View",
-            "Experiments", "Tuning"
+            "Preset", "Swell Height", "Swell Period", "Direction", "Tide", "Group Interval",
+            "Speed", "Pause", "Step", "Reset", "Replay",
+            "Surfer", "Control", "Stance", "Tilt",
+            "View", "Neon Grid",
+            "Telemetry", "Surfer Marker", "Copy Diagnostics",
+            "Tuning"
         };
 
+        public enum Tab
+        {
+            Wave,
+            Ride,
+            View,
+            Debug,
+            Tuning
+        }
+
+        private const int TabCount = 5;
+
         private static GUIStyle _panelStyle;
+        private static GUIStyle _chipStyle;
         private static GUIStyle _buttonStyle;
+        private static GUIStyle _activeStyle;
         private static GUIStyle _labelStyle;
+        private static GUIStyle _valueStyle;
         private static GUIStyle _headerStyle;
         private static GUIStyle _sliderStyle;
         private static GUIStyle _sliderThumbStyle;
 
-        // Static because SurferInput asks about it from Update, and there is
-        // exactly one HUD.
-        private static bool _experimentsOpen;
+        // Static because SurferInput asks about the geometry from Update, and
+        // there is exactly one HUD.
+        private static bool _open;
+        private static Tab _tab = Tab.Wave;
+        private static readonly Vector2[] _scroll = new Vector2[TabCount];
+        private static readonly float[] _contentHeight = new float[TabCount];
 
-        /// <summary>The settings panel is a menu: closed, all that is on
-        /// screen is the button that opens it, so the wave has the frame.</summary>
-        private static bool _menuOpen;
-
-        /// <summary>The surfer bracket lives behind Experiments: off by
-        /// default, switched on there when a phone reports "no surfer".</summary>
+        /// <summary>The surfer bracket: off by default, switched on from Debug
+        /// when a phone reports "no surfer".</summary>
         private static bool _surferMarker;
 
-        /// <summary>The control tuning sheet. Mutually exclusive with
-        /// Experiments rather than stacked on it — on a landscape handset both
-        /// open at once is two panels fighting for the same corner.</summary>
-        private static bool _tuningOpen;
+        /// <summary>Mirror of <see cref="WaveDiagnostics.Visible"/> so
+        /// <see cref="PanelBlocks"/> — which runs from Update with no controller
+        /// in hand — knows whether the telemetry chip is on screen and therefore
+        /// whether the dock is one row tall or two. Only ever written while the
+        /// sheet is closed or by the sheet itself, so the one frame it can lag
+        /// is a frame the sheet is blocking everything anyway.</summary>
+        private static bool _chipVisible = true;
 
-        private static Vector2 _tuningScroll;
+        /// <summary>Which tuning group the dial list is filtered to, or empty
+        /// for all of them. Forty-four dials in one flat scroll is a list you
+        /// hunt through; nine chips is a list you pick from.</summary>
+        private static string _tuningGroup = string.Empty;
 
-        /// <summary>What the last Copy or Reset did, shown briefly so the
-        /// button has an answer. A clipboard write is otherwise completely
-        /// silent and reads as a dead control.</summary>
-        private static string _tuningNotice = string.Empty;
+        /// <summary>What the last Copy or Reset did, shown briefly so the button
+        /// has an answer. A clipboard write is otherwise completely silent and
+        /// reads as a dead control.</summary>
+        private static string _notice = string.Empty;
 
-        private static float _tuningNoticeUntil;
+        private static float _noticeUntil;
 
-        /// <summary>Row pitch shared by every stacked button and by the sizing
-        /// that has to leave room for them.</summary>
-        private const float ButtonRow = 56f;
+        /// <summary>Rolling display-frame cost for the Debug graph. Fixed ring,
+        /// written on repaint only, so the trace is one sample per drawn frame
+        /// rather than one per IMGUI event.</summary>
+        private static readonly float[] _frameTrace = new float[64];
 
-        /// <summary>One dial: its readout, its slider, and the gap under it.
-        /// Expanded on touch devices so sliders and values are easy to grab.</summary>
-        private static float DialRow => WaveLabPlatform.HasTouch ? 76f : 52f;
+        private static int _frameTraceHead;
 
-        private static float HeaderRow => WaveLabPlatform.HasTouch ? 36f : 26f;
+        private static bool Touch => WaveLabPlatform.HasTouch;
+
+        /// <summary>Height of anything a finger presses. One constant: every
+        /// button, tab and chip is the same target, so nothing is accidentally
+        /// smaller than a fingertip.</summary>
+        public static float TapFor(bool touch) => touch ? 52f : 40f;
+
+        private static float Tap => TapFor(Touch);
+
+        private static float ChipHeightFor(bool touch) => touch ? 62f : 52f;
+
+        private static float TabStrip => Touch ? 58f : 44f;
+
+        private static float Header => Touch ? 48f : 40f;
+
+        private const float Gap = 8f;
+
+        /// <summary>One dial: readout, slider, and the gap under it.</summary>
+        private static float DialRow => Touch ? 76f : 52f;
+
+        private static float HeaderRow => Touch ? 36f : 26f;
 
         public IReadOnlyList<string> ControlNames => ApprovedControlNames;
 
-        /// <summary>Where the settings panel sits. Derived on demand rather
-        /// than cached from the last draw: <see cref="SurferInput"/> asks in
-        /// Update, which runs before OnGUI, so a cached rect is a frame stale —
-        /// and on the frame the device rotates that stale rect is on the wrong
-        /// side of the screen entirely.</summary>
+        /// <summary>Which tab the sheet is on. Exposed so a test can drive the
+        /// sheet without reaching through reflection.</summary>
+        public static Tab ActiveTab
+        {
+            get => _tab;
+            set => _tab = value;
+        }
+
+        public static bool MenuOpen
+        {
+            get => _open;
+            set => _open = value;
+        }
+
+        /// <summary>Where the sheet sits. Derived on demand rather than cached
+        /// from the last draw: <see cref="SurferInput"/> asks in Update, which
+        /// runs before OnGUI, so a cached rect is a frame stale — and on the
+        /// frame the device rotates that stale rect is on the wrong side of the
+        /// screen entirely.</summary>
         public static float MenuScale(float dpi, bool touch) => touch ? Mathf.Clamp(dpi / 160f, 1f, 3.5f) : 1f;
+
         private static float UiScale => MenuScale(Screen.dpi, WaveLabPlatform.HasTouch);
 
+        /// <summary>The sheet, in safe-area-relative GUI space.
+        ///
+        /// Anchored to the top of the safe area on every device and orientation:
+        /// the bottom of a touch screen is the paddle band, so a sheet that grew
+        /// downwards would open on top of the controls, and a dock that lived
+        /// down there would eat oar strokes. In portrait it stops at 72% of the
+        /// safe height so the wave stays visible behind it — a handset is tall
+        /// enough that a full-height sheet is all sheet and no ocean.</summary>
         public static Rect SafeMenuPanel(Rect safeArea, float screenHeight, float scale)
         {
             var safe = new Rect(safeArea.x / scale, (screenHeight - safeArea.yMax) / scale,
                 safeArea.width / scale, safeArea.height / scale);
-            var width = Mathf.Min(420f, safe.width - 24f);
-            return new Rect(safe.xMax - width - 12f, safe.y + 12f, width, safe.height - 24f);
+            // Proportional first, then clamped: one fixed width either wastes
+            // most of an iPad or crushes a handset. The floor keeps a phone
+            // sheet readable, the ceiling stops an iPad sheet becoming a wall,
+            // and the final Min is what guarantees it stays inside the safe
+            // area on the narrowest screen the app runs on.
+            var width = Mathf.Min(Mathf.Clamp(safe.width * 0.42f, 380f, 560f), safe.width - 24f);
+            var portrait = safe.height > safe.width;
+            var height = portrait
+                ? Mathf.Min(safe.height - 24f, safe.height * 0.72f)
+                : safe.height - 24f;
+            return new Rect(safe.xMax - width - 12f, safe.y + 12f, width, height);
         }
 
-        private static Rect MainPanel() => SafeMenuPanel(Screen.safeArea, Screen.height, UiScale);
-        private static Rect ExperimentsPanel() => _experimentsOpen ? MainPanel() : Rect.zero;
-        private static Rect TuningPanel() => _tuningOpen ? MainPanel() : Rect.zero;
-        private const int ExperimentsButtons = 5;
-        private static Vector2 _menuScroll;
-        private static Vector2 _experimentsScroll;
-        private Vector2 _scrollStart;
-        private bool _scrollPressed;
-        private bool _scrollDragging;
+        private static Rect Sheet() => SafeMenuPanel(Screen.safeArea, Screen.height, UiScale);
 
-        // IMGUI scroll views support a wheel, but do not pan their content on a
-        // finger drag. Claim vertical drags while leaving horizontal sliders alone.
-        private void DragScroll(Rect viewport, ref Vector2 scroll, float contentHeight)
+        /// <summary>The two buttons that stay on screen when the sheet is shut,
+        /// in the sheet's own top corner so opening it grows the panel out from
+        /// under the thumb rather than somewhere else. Pure, and public, because
+        /// the closed HUD is what <see cref="PanelBlocks"/> reports to the
+        /// paddle controls — a dock the block does not cover eats oar strokes,
+        /// and that failure is invisible until it is in a hand.</summary>
+        public static Rect DockIn(Rect sheet, bool touch)
         {
-            var e = Event.current;
-            if (e.type == EventType.MouseDown && viewport.Contains(e.mousePosition))
-            {
-                _scrollStart = e.mousePosition;
-                _scrollPressed = true;
-                _scrollDragging = false;
-            }
-            if (e.rawType == EventType.MouseDrag && _scrollPressed)
-            {
-                var travel = e.mousePosition - _scrollStart;
-                if (!_scrollDragging && Mathf.Abs(travel.y) > 8f && Mathf.Abs(travel.y) > Mathf.Abs(travel.x))
-                    _scrollDragging = true;
-                if (_scrollDragging)
-                {
-                    scroll.y = Mathf.Clamp(scroll.y - e.delta.y, 0f, Mathf.Max(0f, contentHeight - viewport.height));
-                    GUIUtility.hotControl = 0;
-                    e.Use();
-                }
-            }
-            if (e.rawType == EventType.MouseUp)
-            {
-                if (_scrollDragging) { GUIUtility.hotControl = 0; e.Use(); }
-                _scrollPressed = _scrollDragging = false;
-            }
+            var width = Mathf.Min(248f, sheet.width);
+            return new Rect(sheet.xMax - width, sheet.y, width, TapFor(touch));
         }
+
+        /// <summary>The telemetry readout under the dock.</summary>
+        public static Rect ChipIn(Rect dock, bool touch) =>
+            new Rect(dock.x, dock.yMax + Gap, dock.width, ChipHeightFor(touch));
+
+        /// <summary>Everything the closed HUD occupies, so a finger landing on
+        /// it is not also a paddle stroke.</summary>
+        public static Rect ClosedHudBlock(Rect sheet, bool touch, bool chipVisible)
+        {
+            var dock = DockIn(sheet, touch);
+            if (!chipVisible)
+            {
+                return dock;
+            }
+
+            var chip = ChipIn(dock, touch);
+            return new Rect(dock.x, dock.y, dock.width, chip.yMax - dock.y);
+        }
+
+        private static Rect Dock() => DockIn(Sheet(), Touch);
+
+        private static Rect Chip() => ChipIn(Dock(), Touch);
+
+        private static Rect DockBlock() => ClosedHudBlock(Sheet(), Touch, _chipVisible);
 
         /// <summary>True where a finger belongs to the HUD rather than to the
         /// touch controls. IMGUI consumes clicks for its own widgets, but the
         /// controls read the raw touch stream and would otherwise take a slider
         /// drag for a paddle stroke.</summary>
         public static bool PanelBlocks(Vector2 guiPoint) =>
-            (_menuOpen || _experimentsOpen || _tuningOpen ? MainPanel() : MenuButton()).Contains(guiPoint / UiScale);
+            (_open ? Sheet() : DockBlock()).Contains(guiPoint / UiScale);
 
-        /// <summary>The one control that stays on screen when the menu is
-        /// closed. Sits in the panel's own corner so opening it grows the
-        /// panel out from under the thumb rather than somewhere else.</summary>
-        private static Rect MenuButton()
+        /// <summary>The pan-to-scroll gesture, kept free of <see cref="Event"/>
+        /// so it can be exercised directly: a synthetic mouse-down event reads
+        /// back as <c>EventType.Ignore</c> outside a live OnGUI pass, so a test
+        /// driving <see cref="DragScroll"/> would silently exercise nothing.
+        /// <see cref="DragScroll"/> is the thin adapter over this.</summary>
+        public struct DragScrollGesture
         {
-            var panel = MainPanel();
-            return new Rect(panel.x, panel.y, 120f, 48f);
+            /// <summary>Vertical travel, in points, before a press becomes a
+            /// scroll. Below it the finger still belongs to a slider.</summary>
+            public const float Threshold = 8f;
+
+            private Vector2 _start;
+            private bool _pressed;
+            private bool _dragging;
+
+            public bool Dragging => _dragging;
+
+            public void Down(Vector2 position, Rect viewport)
+            {
+                if (!viewport.Contains(position)) return;
+                _start = position;
+                _pressed = true;
+                _dragging = false;
+            }
+
+            /// <summary>Returns true when the drag was claimed for scrolling —
+            /// the caller then has to consume the event so no slider sees it.</summary>
+            public bool Drag(Vector2 position, Vector2 delta, Rect viewport, ref Vector2 scroll, float contentHeight)
+            {
+                if (!_pressed) return false;
+                var travel = position - _start;
+                if (!_dragging && Mathf.Abs(travel.y) > Threshold && Mathf.Abs(travel.y) > Mathf.Abs(travel.x))
+                    _dragging = true;
+                if (!_dragging) return false;
+                scroll.y = Mathf.Clamp(scroll.y - delta.y, 0f, Mathf.Max(0f, contentHeight - viewport.height));
+                return true;
+            }
+
+            /// <summary>Returns true when a scroll was in progress.</summary>
+            public bool Up()
+            {
+                var was = _dragging;
+                _pressed = false;
+                _dragging = false;
+                return was;
+            }
+        }
+
+        private DragScrollGesture _gesture;
+
+        // IMGUI scroll views support a wheel, but do not pan their content on a
+        // finger drag. Claim vertical drags while leaving horizontal sliders alone.
+        private void DragScroll(Event e, Rect viewport, ref Vector2 scroll, float contentHeight)
+        {
+            switch (e.type)
+            {
+                case EventType.MouseDown:
+                    _gesture.Down(e.mousePosition, viewport);
+                    break;
+                case EventType.MouseDrag:
+                    if (_gesture.Drag(e.mousePosition, e.delta, viewport, ref scroll, contentHeight))
+                    {
+                        GUIUtility.hotControl = 0;
+                        e.Use();
+                    }
+                    break;
+                case EventType.MouseUp:
+                    if (_gesture.Up())
+                    {
+                        GUIUtility.hotControl = 0;
+                        e.Use();
+                    }
+                    break;
+            }
+        }
+
+        /// <summary>A running y position and a width. Every row is asked for
+        /// rather than computed, and the total is whatever the cursor reached —
+        /// which is the whole point: there is no sum to forget to update.</summary>
+        private sealed class Flow
+        {
+            public float Y;
+            public float Width;
+
+            public Rect Row(float height)
+            {
+                var rect = new Rect(0f, Y, Width, height);
+                Y += height + Gap;
+                return rect;
+            }
+
+            public Rect Tight(float height)
+            {
+                var rect = new Rect(0f, Y, Width, height);
+                Y += height;
+                return rect;
+            }
+
+            public void Space(float height) => Y += height;
+        }
+
+        private static Rect Cell(Rect row, int index, int count)
+        {
+            var width = (row.width - Gap * (count - 1)) / count;
+            return new Rect(row.x + (width + Gap) * index, row.y, width, row.height);
+        }
+
+        private static bool Press(Rect rect, string text, bool active = false) =>
+            GUI.Button(rect, text, active ? _activeStyle : _buttonStyle);
+
+        /// <summary>Sheet state is static so the layout helpers stay callable
+        /// without an instance, which means it also outlives a scene load. A
+        /// second load would otherwise inherit whatever tab and scroll offset
+        /// the first one was left on — invisible in the app, and a source of
+        /// "passes only on the second run" in the PlayMode suite.</summary>
+        private void OnEnable()
+        {
+            _open = false;
+            _tab = Tab.Wave;
+            _tuningGroup = string.Empty;
+            _notice = string.Empty;
+            _noticeUntil = 0f;
+            _chipVisible = true;
+            for (var i = 0; i < TabCount; i++)
+            {
+                _scroll[i] = Vector2.zero;
+                _contentHeight[i] = 0f;
+            }
         }
 
         public void OnGUI()
@@ -138,137 +351,661 @@ namespace GnarShredder.WaveLab
             }
 
             EnsureStyles();
+            _chipVisible = controller.Diagnostics != null && controller.Diagnostics.Visible;
 
-            // Lower depth draws in front. WaveDiagnostics has its own OnGUI and
-            // its telemetry block owns the same top-left corner as the tuning
-            // sheet, so without this the readout sits on top of the first two
-            // rows of dials — over a panel the developer is dragging. Claimed
-            // only while that sheet is open, so nothing else re-layers.
-            GUI.depth = _menuOpen || _experimentsOpen || _tuningOpen ? -10 : 0;
+            if (Event.current.type == EventType.Repaint && controller.Metrics != null)
+            {
+                _frameTrace[_frameTraceHead] = controller.Metrics.SmoothedDisplayMilliseconds;
+                _frameTraceHead = (_frameTraceHead + 1) % _frameTrace.Length;
+            }
 
             var previousMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(Vector3.one * UiScale);
-            if (_tuningOpen) DrawTuning();
-            else if (_experimentsOpen) DrawExperiments(controller);
-            else if (!_menuOpen)
+            if (_open)
             {
-                if (GUI.Button(MenuButton(), Localization.Get(Localization.Key.ButtonMenu), _buttonStyle))
+                DrawSheet(controller);
+            }
+            else
+            {
+                DrawDock(controller);
+            }
+
+            GUI.matrix = previousMatrix;
+            if (!_open)
+            {
+                DrawOverlay(controller);
+            }
+        }
+
+        // ---------------------------------------------------------------- dock
+
+        private void DrawDock(WaveLabController controller)
+        {
+            var dock = Dock();
+            if (Press(Cell(dock, 0, 2), Localization.Get(Localization.Key.ButtonMenu)))
+            {
+                _open = true;
+            }
+
+            var pauseKey = controller.IsPaused ? Localization.Key.ButtonResume : Localization.Key.ButtonPause;
+            if (Press(Cell(dock, 1, 2), Localization.Get(pauseKey), controller.IsPaused))
+            {
+                controller.TogglePause();
+            }
+
+            if (!_chipVisible || controller.Metrics == null)
+            {
+                return;
+            }
+
+            // Telemetry used to be a second OnGUI at a hard-coded top-left rect
+            // that knew nothing about the safe area — under the Dynamic Island
+            // on every recent iPhone. It is part of the HUD now, so it lands
+            // inside the safe area and inside the UI scale like everything else.
+            var chip = Chip();
+            var metrics = controller.Metrics;
+            GUI.Box(chip, GUIContent.none, _chipStyle);
+            var fps = metrics.SmoothedDisplayMilliseconds > 0.01f ? 1000f / metrics.SmoothedDisplayMilliseconds : 0f;
+            GUI.Label(new Rect(chip.x + 10f, chip.y + 6f, chip.width - 20f, 22f),
+                Localization.Format(Localization.Key.ChipFrame,
+                    fps.ToString("0"), metrics.SmoothedDisplayMilliseconds.ToString("0.0")),
+                _valueStyle);
+            var fault = metrics.Fault.HasFault ? metrics.Fault.Code.ToString() : null;
+            GUI.Label(new Rect(chip.x + 10f, chip.y + 28f, chip.width - 20f, 22f),
+                fault != null
+                    ? Localization.Format(Localization.Key.ChipFault, fault)
+                    : Localization.Format(Localization.Key.ChipSim,
+                        metrics.SmoothedFrameTimeMilliseconds.ToString("0.0"), metrics.TicksThisFrame.ToString()),
+                _valueStyle);
+        }
+
+        // --------------------------------------------------------------- sheet
+
+        private void DrawSheet(WaveLabController controller)
+        {
+            var panel = Sheet();
+            GUI.Box(panel, GUIContent.none, _panelStyle);
+
+            var x = panel.x + 14f;
+            var inner = panel.width - 28f;
+
+            var header = new Rect(x, panel.y + 10f, inner, Header);
+            GUI.Label(new Rect(header.x, header.y, header.width - 120f - Gap, header.height),
+                Localization.Get(TabTitle(_tab)), _headerStyle);
+            if (Press(new Rect(header.xMax - 120f, header.y, 120f, header.height),
+                    Localization.Get(Localization.Key.ButtonClose)))
+            {
+                _open = false;
+                // Only on the way out. A slider drag is hundreds of frames and
+                // the disk flush is the expensive half of PlayerPrefs.
+                ControlTuning.Save();
+            }
+
+            var strip = new Rect(x, panel.yMax - 12f - TabStrip, inner, TabStrip);
+            DrawTabs(strip);
+
+            var noticeLive = Time.unscaledTime < _noticeUntil && _notice.Length > 0;
+            var noticeHeight = noticeLive ? 24f : 0f;
+            if (noticeLive)
+            {
+                GUI.Label(new Rect(x, strip.y - noticeHeight - 4f, inner, 22f), _notice, _valueStyle);
+            }
+
+            var bodyTop = header.yMax + 10f;
+            var bodyBottom = strip.y - noticeHeight - 10f;
+            var viewport = new Rect(x, bodyTop, inner, Mathf.Max(1f, bodyBottom - bodyTop));
+
+            switch (_tab)
+            {
+                case Tab.Wave:
+                    Body(viewport, cursor => DrawWaveTab(controller, cursor));
+                    break;
+                case Tab.Ride:
+                    Body(viewport, cursor => DrawRideTab(controller, cursor));
+                    break;
+                case Tab.View:
+                    Body(viewport, cursor => DrawViewTab(controller, cursor));
+                    break;
+                case Tab.Debug:
+                    Body(viewport, cursor => DrawDebugTab(controller, cursor));
+                    break;
+                case Tab.Tuning:
+                    DrawTuningTab(viewport);
+                    break;
+            }
+        }
+
+        private static Localization.Key TabTitle(Tab tab) => tab switch
+        {
+            Tab.Wave => Localization.Key.TabWaveTitle,
+            Tab.Ride => Localization.Key.TabRideTitle,
+            Tab.View => Localization.Key.TabViewTitle,
+            Tab.Debug => Localization.Key.TabDebugTitle,
+            _ => Localization.Key.TuningTitle
+        };
+
+        private static Localization.Key TabLabel(Tab tab) => tab switch
+        {
+            Tab.Wave => Localization.Key.TabWave,
+            Tab.Ride => Localization.Key.TabRide,
+            Tab.View => Localization.Key.TabView,
+            Tab.Debug => Localization.Key.TabDebug,
+            _ => Localization.Key.TabTuning
+        };
+
+        // The strip is pinned to the bottom edge of the sheet rather than the
+        // top: on a handset held one-handed the top of a full-height sheet is
+        // out of thumb range, and switching tabs is the single most repeated
+        // action in the whole UI.
+        private static void DrawTabs(Rect strip)
+        {
+            for (var i = 0; i < TabCount; i++)
+            {
+                var tab = (Tab)i;
+                if (Press(Cell(strip, i, TabCount), Localization.Get(TabLabel(tab)), _tab == tab))
                 {
-                    _menuOpen = true;
+                    _tab = tab;
+                }
+            }
+        }
+
+        private void Body(Rect viewport, System.Action<Flow> draw)
+        {
+            var index = (int)_tab;
+            var width = viewport.width - 22f;
+            var height = Mathf.Max(_contentHeight[index], viewport.height);
+            DragScroll(Event.current, viewport, ref _scroll[index], height);
+            _scroll[index] = GUI.BeginScrollView(viewport, _scroll[index], new Rect(0f, 0f, width, height));
+            var cursor = new Flow { Y = 0f, Width = width };
+            draw(cursor);
+            _contentHeight[index] = cursor.Y;
+            GUI.EndScrollView();
+        }
+
+        // ------------------------------------------------------------ wave tab
+
+        private void DrawWaveTab(WaveLabController controller, Flow cursor)
+        {
+            GUI.Label(cursor.Tight(HeaderRow), Localization.Get(Localization.Key.PresetSectionLabel), _headerStyle);
+
+            // Four presets fit one row on a landscape sheet and crush to
+            // unreadable on a portrait handset, so the narrow case gets two rows
+            // rather than four labels nobody can read.
+            if (cursor.Width < 380f)
+            {
+                var top = cursor.Row(Tap);
+                DrawPreset(controller, Cell(top, 0, 2), BathymetryPresetKind.Reef, Localization.Key.PresetReef);
+                DrawPreset(controller, Cell(top, 1, 2), BathymetryPresetKind.RightPoint, Localization.Key.PresetRightPoint);
+                var bottom = cursor.Row(Tap);
+                DrawPreset(controller, Cell(bottom, 0, 2), BathymetryPresetKind.LeftPoint, Localization.Key.PresetLeftPoint);
+                DrawPreset(controller, Cell(bottom, 1, 2), BathymetryPresetKind.BeachBreak, Localization.Key.PresetBeach);
+            }
+            else
+            {
+                var row = cursor.Row(Tap);
+                DrawPreset(controller, Cell(row, 0, 4), BathymetryPresetKind.Reef, Localization.Key.PresetReef);
+                DrawPreset(controller, Cell(row, 1, 4), BathymetryPresetKind.RightPoint, Localization.Key.PresetRightPoint);
+                DrawPreset(controller, Cell(row, 2, 4), BathymetryPresetKind.LeftPoint, Localization.Key.PresetLeftPoint);
+                DrawPreset(controller, Cell(row, 3, 4), BathymetryPresetKind.BeachBreak, Localization.Key.PresetBeach);
+            }
+
+            cursor.Space(6f);
+            GUI.Label(cursor.Tight(HeaderRow), Localization.Get(Localization.Key.SwellSectionLabel), _headerStyle);
+            Slider(cursor, Localization.Key.SliderSwellHeight, controller.SwellHeight,
+                WaveSimulationSettings.MinimumSwellHeight, WaveSimulationSettings.MaximumSwellHeight,
+                controller.SetSwellHeight, "0.00 m");
+            Slider(cursor, Localization.Key.SliderSwellPeriod, controller.SwellPeriod,
+                WaveSimulationSettings.MinimumSwellPeriod, WaveSimulationSettings.MaximumSwellPeriod,
+                controller.SetSwellPeriod, "0.0 s");
+            Slider(cursor, Localization.Key.SliderDirection, controller.DirectionDegrees,
+                WaveSimulationSettings.MinimumDirectionDegrees, WaveSimulationSettings.MaximumDirectionDegrees,
+                controller.SetDirection, "0°");
+            Slider(cursor, Localization.Key.SliderTide, controller.Tide,
+                WaveSimulationSettings.MinimumTide, WaveSimulationSettings.MaximumTide,
+                controller.SetTide, "0.00 m");
+            Slider(cursor, Localization.Key.SliderGroupInterval, controller.GroupInterval,
+                WaveSimulationSettings.MinimumGroupInterval, WaveSimulationSettings.MaximumGroupInterval,
+                controller.SetGroupInterval, "0.0 s");
+
+            cursor.Space(6f);
+            GUI.Label(cursor.Tight(HeaderRow), Localization.Get(Localization.Key.ClockSectionLabel), _headerStyle);
+            SliderRaw(cursor, Localization.Format(Localization.Key.SpeedLabel, controller.Speed.ToString("0.00")),
+                controller.Speed, 0f, 4f, controller.SetSpeed);
+
+            var transport = cursor.Row(Tap);
+            var pauseKey = controller.IsPaused ? Localization.Key.ButtonResume : Localization.Key.ButtonPause;
+            if (Press(Cell(transport, 0, 2), Localization.Get(pauseKey), controller.IsPaused))
+            {
+                controller.TogglePause();
+            }
+            if (Press(Cell(transport, 1, 2), Localization.Get(Localization.Key.ButtonStep)))
+            {
+                controller.StepOnce();
+            }
+
+            var run = cursor.Row(Tap);
+            if (Press(Cell(run, 0, 2), Localization.Get(Localization.Key.ButtonReset)))
+            {
+                controller.ResetSimulation();
+            }
+            if (Press(Cell(run, 1, 2), Localization.Get(Localization.Key.ButtonReplay)))
+            {
+                controller.Replay();
+            }
+        }
+
+        // ------------------------------------------------------------ ride tab
+
+        private void DrawRideTab(WaveLabController controller, Flow cursor)
+        {
+            var surferInput = controller.Surfer == null ? null : controller.Surfer.GetComponent<SurferInput>();
+
+            var row = cursor.Row(Tap);
+            var surferKey = controller.SurferEnabled ? Localization.Key.ButtonSurferOn : Localization.Key.ButtonSurferOff;
+            if (Press(Cell(row, 0, 2), Localization.Get(surferKey), controller.SurferEnabled))
+            {
+                controller.SetSurferEnabled(!controller.SurferEnabled);
+            }
+            // Drawn only when there is something to drive. The old panel showed
+            // this button whether or not a SurferInput existed and swallowed the
+            // press when it did not, which is a button that reads as broken.
+            if (surferInput != null)
+            {
+                var manual = surferInput.Mode == SurferControlMode.Manual;
+                var controlKey = manual ? Localization.Key.ButtonControlManual : Localization.Key.ButtonControlAuto;
+                if (Press(Cell(row, 1, 2), Localization.Get(controlKey), manual))
+                {
+                    surferInput.SetMode(manual ? SurferControlMode.Auto : SurferControlMode.Manual);
                 }
             }
             else
             {
-                DrawMenu(controller);
+                GUI.Label(Cell(row, 1, 2), Localization.Get(Localization.Key.RideNoSurfer), _labelStyle);
             }
 
-            GUI.matrix = previousMatrix;
-            if (!_menuOpen && !_experimentsOpen && !_tuningOpen) DrawOverlay(controller);
+            var stanceRow = cursor.Row(Tap);
+            if (Press(stanceRow, Localization.Get(controller.GoofyStance
+                    ? Localization.Key.ButtonStanceGoofy
+                    : Localization.Key.ButtonStanceRegular)))
+            {
+                controller.SetGoofyStance(!controller.GoofyStance);
+            }
+
+            if (Touch && surferInput != null)
+            {
+                var tiltRow = cursor.Row(Tap);
+                var tiltKey = surferInput.TiltEnabled ? Localization.Key.ButtonTiltOn : Localization.Key.ButtonTiltOff;
+                if (Press(Cell(tiltRow, 0, 2), Localization.Get(tiltKey), surferInput.TiltEnabled))
+                {
+                    surferInput.TiltEnabled = !surferInput.TiltEnabled;
+                    if (surferInput.TiltEnabled)
+                    {
+                        surferInput.Tilt.Calibrate(Input.acceleration, surferInput.CurrentOrientation);
+                    }
+                }
+                // Calibration used to ride along with the toggle and nowhere
+                // else, so re-levelling meant switching tilt off and on again
+                // while the wave ran away.
+                if (Press(Cell(tiltRow, 1, 2), Localization.Get(Localization.Key.ButtonTiltCalibrate)))
+                {
+                    surferInput.Tilt.Calibrate(Input.acceleration, surferInput.CurrentOrientation);
+                    Notify(Localization.Get(Localization.Key.TiltCalibrated));
+                }
+            }
+
+            cursor.Space(6f);
+            GUI.Label(cursor.Tight(HeaderRow), Localization.Get(Localization.Key.ExperimentsTitle), _headerStyle);
+            var body = Localization.Get(Touch ? Localization.Key.ExperimentsTouch : Localization.Key.ExperimentsDesktop);
+            var height = _labelStyle.CalcHeight(new GUIContent(body), cursor.Width);
+            GUI.Label(cursor.Row(height), body, _labelStyle);
         }
 
-        private void DrawMenu(WaveLabController controller)
+        // ------------------------------------------------------------ view tab
+
+        // Every camera used to hide behind one button that cycled blindly: nine
+        // presses to get back to the one you wanted, and no way to see where you
+        // were in the chain. They are a list now.
+        private void DrawViewTab(WaveLabController controller, Flow cursor)
         {
-            var panel = MainPanel();
-            GUI.Box(panel, GUIContent.none, _panelStyle);
-
-            var x = panel.x + 14f;
-            var y = panel.y + 12f;
-            var width = panel.width - 28f;
-            GUI.Label(new Rect(x, y, width - 128f, 44f), Localization.Get(Localization.Key.HeaderTitle), _labelStyle);
-            if (GUI.Button(new Rect(x + width - 120f, y - 4f, 120f, 48f), Localization.Get(Localization.Key.ButtonClose), _buttonStyle))
-            {
-                _menuOpen = false;
-            }
-            var viewport = new Rect(x, panel.y + 64f, width, Mathf.Max(1f, panel.height - 76f));
-            var content = new Rect(0f, 0f, width - 22f, 24f + 56f + 5f * DialRow + 4f * ButtonRow + DialRow);
-            DragScroll(viewport, ref _menuScroll, content.height);
-            _menuScroll = GUI.BeginScrollView(viewport, _menuScroll, content);
-            x = 0f;
-            y = 0f;
-            width = content.width;
-
-            GUI.Label(new Rect(x, y, width, 20f), Localization.Get(Localization.Key.PresetSectionLabel), _labelStyle);
-            y += 24f;
-            var buttonWidth = (width - 18f) / 4f;
-            DrawPresetButton(controller, new Rect(x, y, buttonWidth, 48f), BathymetryPresetKind.Reef, Localization.Key.PresetReef);
-            DrawPresetButton(controller, new Rect(x + buttonWidth + 6f, y, buttonWidth, 48f), BathymetryPresetKind.RightPoint, Localization.Key.PresetRightPoint);
-            DrawPresetButton(controller, new Rect(x + (buttonWidth + 6f) * 2f, y, buttonWidth, 48f), BathymetryPresetKind.LeftPoint, Localization.Key.PresetLeftPoint);
-            DrawPresetButton(controller, new Rect(x + (buttonWidth + 6f) * 3f, y, buttonWidth, 48f), BathymetryPresetKind.BeachBreak, Localization.Key.PresetBeach);
-            y += 56f;
-
-            y = DrawSlider(controller, Localization.Key.SliderSwellHeight, controller.SwellHeight, WaveSimulationSettings.MinimumSwellHeight, WaveSimulationSettings.MaximumSwellHeight, y, width, controller.SetSwellHeight, "0.00 m");
-            y = DrawSlider(controller, Localization.Key.SliderSwellPeriod, controller.SwellPeriod, WaveSimulationSettings.MinimumSwellPeriod, WaveSimulationSettings.MaximumSwellPeriod, y, width, controller.SetSwellPeriod, "0.0 s");
-            y = DrawSlider(controller, Localization.Key.SliderDirection, controller.DirectionDegrees, WaveSimulationSettings.MinimumDirectionDegrees, WaveSimulationSettings.MaximumDirectionDegrees, y, width, controller.SetDirection, "0°");
-            y = DrawSlider(controller, Localization.Key.SliderTide, controller.Tide, WaveSimulationSettings.MinimumTide, WaveSimulationSettings.MaximumTide, y, width, controller.SetTide, "0.00 m");
-            y = DrawSlider(controller, Localization.Key.SliderGroupInterval, controller.GroupInterval, WaveSimulationSettings.MinimumGroupInterval, WaveSimulationSettings.MaximumGroupInterval, y, width, controller.SetGroupInterval, "0.0 s");
-
-            var half = (width - 8f) / 2f;
-            var pauseKey = controller.IsPaused ? Localization.Key.ButtonResume : Localization.Key.ButtonPause;
-            if (GUI.Button(new Rect(x, y, half, 48f), Localization.Get(pauseKey), _buttonStyle))
-            {
-                controller.TogglePause();
-            }
-            if (GUI.Button(new Rect(x + half + 8f, y, half, 48f), Localization.Get(Localization.Key.ButtonStep), _buttonStyle))
-            {
-                controller.StepOnce();
-            }
-            y += 56f;
-            if (GUI.Button(new Rect(x, y, half, 48f), Localization.Get(Localization.Key.ButtonReset), _buttonStyle))
-            {
-                controller.ResetSimulation();
-            }
-            if (GUI.Button(new Rect(x + half + 8f, y, half, 48f), Localization.Get(Localization.Key.ButtonReplay), _buttonStyle))
-            {
-                controller.Replay();
-            }
-            y += 56f;
-            var surferKey = controller.SurferEnabled ? Localization.Key.ButtonSurferOn : Localization.Key.ButtonSurferOff;
-            if (GUI.Button(new Rect(x, y, half, 48f), Localization.Get(surferKey), _buttonStyle))
-            {
-                controller.SetSurferEnabled(!controller.SurferEnabled);
-            }
-            var surferInput = controller.Surfer == null ? null : controller.Surfer.GetComponent<SurferInput>();
-            var controlKey = surferInput != null && surferInput.Mode == SurferControlMode.Manual
-                ? Localization.Key.ButtonControlManual
-                : Localization.Key.ButtonControlAuto;
-            if (GUI.Button(new Rect(x + half + 8f, y, half, 48f), Localization.Get(controlKey), _buttonStyle) && surferInput != null)
-            {
-                surferInput.SetMode(surferInput.Mode == SurferControlMode.Manual
-                    ? SurferControlMode.Auto
-                    : SurferControlMode.Manual);
-            }
-            y += 56f;
             var rig = controller.CameraRig;
-            var viewLabel = rig == null
-                ? Localization.Get(Localization.Key.ViewLabelNone)
-                : Localization.Format(Localization.Key.ViewLabel, Localization.GetViewName(rig.View));
-            // View shares its row with Experiments rather than taking one of
-            // its own — the panel is already sized to the shortest screen the
-            // app runs on, and another full row overflows it in portrait.
-            if (GUI.Button(new Rect(x, y, half, 48f), viewLabel, _buttonStyle) && rig != null)
+            if (rig == null)
             {
-                controller.SetView(NextView(rig.View));
+                GUI.Label(cursor.Row(48f), Localization.Get(Localization.Key.ViewNoRig), _labelStyle);
             }
-            if (GUI.Button(
-                    new Rect(x + half + 8f, y, half, 48f),
-                    Localization.Get(WaveLabPlatform.HasKeyboard ? Localization.Key.ButtonControls : Localization.Key.ButtonExperiments),
-                    _buttonStyle))
+            else
             {
-                _experimentsOpen = !_experimentsOpen;
+                foreach (WaveLabCamera.ViewMode mode in System.Enum.GetValues(typeof(WaveLabCamera.ViewMode)))
+                {
+                    if (Press(cursor.Row(Tap), Localization.GetViewName(mode), rig.View == mode))
+                    {
+                        controller.SetView(mode);
+                    }
+                }
             }
-            y += 56f;
-            GUI.Label(new Rect(x, y, width, 20f), Localization.Format(Localization.Key.SpeedLabel, controller.Speed.ToString("0.00")), _labelStyle);
-            var speed = GUI.HorizontalSlider(new Rect(x, y + 26f, width, 44f), controller.Speed, 0f, 4f, _sliderStyle, _sliderThumbStyle);
-            if (Mathf.Abs(speed - controller.Speed) > 0.001f)
+
+            cursor.Space(6f);
+            GUI.Label(cursor.Tight(HeaderRow), Localization.Get(Localization.Key.LookSectionLabel), _headerStyle);
+            if (Press(cursor.Row(Tap),
+                    Localization.Get(controller.NeonGrid ? Localization.Key.ButtonNeonOn : Localization.Key.ButtonNeonOff),
+                    controller.NeonGrid))
             {
-                controller.SetSpeed(speed);
+                controller.SetNeonGrid(!controller.NeonGrid);
             }
+        }
+
+        // ----------------------------------------------------------- debug tab
+
+        private void DrawDebugTab(WaveLabController controller, Flow cursor)
+        {
+            var metrics = controller.Metrics;
+            var diagnostics = controller.Diagnostics;
+
+            var row = cursor.Row(Tap);
+            if (diagnostics != null && Press(Cell(row, 0, 2),
+                    Localization.Get(_chipVisible ? Localization.Key.ButtonTelemetryOn : Localization.Key.ButtonTelemetryOff),
+                    _chipVisible))
+            {
+                diagnostics.Visible = !diagnostics.Visible;
+                _chipVisible = diagnostics.Visible;
+            }
+            if (Press(Cell(row, 1, 2),
+                    Localization.Get(_surferMarker ? Localization.Key.ButtonSurferMarkerOn : Localization.Key.ButtonSurferMarkerOff),
+                    _surferMarker))
+            {
+                _surferMarker = !_surferMarker;
+            }
+
+            if (metrics == null)
+            {
+                GUI.Label(cursor.Row(24f), Localization.Get(Localization.Key.DebugNoMetrics), _labelStyle);
+                return;
+            }
+
+            cursor.Space(6f);
+            GUI.Label(cursor.Tight(HeaderRow), Localization.Get(Localization.Key.ClockSectionLabel), _headerStyle);
+            Readout(cursor, Localization.Key.DebugTick, metrics.PublicTick.ToString());
+            Readout(cursor, Localization.Key.DebugSubsteps, metrics.SubstepCount.ToString());
+            Readout(cursor, Localization.Key.DebugTicksPerFrame, metrics.TicksThisFrame.ToString());
+            // Computed every frame since the clock was written and never shown
+            // anywhere until now: the fraction of a tick the renderer is
+            // interpolating over, which is the first number to look at when the
+            // wave stutters but the frame time is flat.
+            Readout(cursor, Localization.Key.DebugRemainder, metrics.ClockRemainder.ToString("0.000"));
+
+            cursor.Space(6f);
+            GUI.Label(cursor.Tight(HeaderRow), Localization.Get(Localization.Key.CostSectionLabel), _headerStyle);
+            Readout(cursor, Localization.Key.DebugSolverMs, metrics.SmoothedFrameTimeMilliseconds.ToString("0.00"));
+            Readout(cursor, Localization.Key.DebugFrameMs, metrics.SmoothedDisplayMilliseconds.ToString("0.00"));
+            var fps = metrics.SmoothedDisplayMilliseconds > 0.01f ? 1000f / metrics.SmoothedDisplayMilliseconds : 0f;
+            Readout(cursor, Localization.Key.DebugFps, fps.ToString("0.0"));
+            DrawFrameGraph(cursor.Row(Touch ? 84f : 64f));
+
+            cursor.Space(6f);
+            GUI.Label(cursor.Tight(HeaderRow), Localization.Get(Localization.Key.HealthSectionLabel), _headerStyle);
+            Readout(cursor, Localization.Key.DebugFault,
+                metrics.Fault.HasFault ? metrics.Fault.Code.ToString() : Localization.Get(Localization.Key.DebugNone));
+            // The conservation ledger's answer. It gated the milestone and was
+            // computed on every tick, but the only way to read it was a debugger.
+            Readout(cursor, Localization.Key.DebugVolumeError, (metrics.VolumeError * 100f).ToString("0.000") + " %");
+
+            cursor.Space(6f);
+            GUI.Label(cursor.Tight(HeaderRow), Localization.Get(Localization.Key.DeviceSectionLabel), _headerStyle);
+            var safe = Screen.safeArea;
+            Readout(cursor, Localization.Key.DebugScreen, Screen.width + " x " + Screen.height);
+            Readout(cursor, Localization.Key.DebugSafeArea,
+                safe.x.ToString("0") + ", " + safe.y.ToString("0") + ", " +
+                safe.width.ToString("0") + " x " + safe.height.ToString("0"));
+            Readout(cursor, Localization.Key.DebugScale,
+                Screen.dpi.ToString("0") + " dpi / " + UiScale.ToString("0.00") + "x");
+
+            if (Press(cursor.Row(Tap), Localization.Get(Localization.Key.ButtonCopyDiagnostics)))
+            {
+                GUIUtility.systemCopyBuffer = Describe(controller);
+                Notify(Localization.Get(Localization.Key.DiagnosticsCopied));
+            }
+        }
+
+        private static void Readout(Flow cursor, Localization.Key key, string value)
+        {
+            var row = cursor.Tight(Touch ? 26f : 22f);
+            GUI.Label(new Rect(row.x, row.y, row.width * 0.55f, row.height), Localization.Get(key), _labelStyle);
+            GUI.Label(new Rect(row.x + row.width * 0.55f, row.y, row.width * 0.45f, row.height), value, _valueStyle);
+        }
+
+        // A number that reads 8 ms is not the same as a number that averaged 8
+        // and spiked to 40 twice a second, and the spike is what a rider feels.
+        private static void DrawFrameGraph(Rect rect)
+        {
+            GUI.Box(rect, GUIContent.none, _chipStyle);
+            var peak = 16.7f;
+            for (var i = 0; i < _frameTrace.Length; i++)
+            {
+                peak = Mathf.Max(peak, _frameTrace[i]);
+            }
+
+            var inner = new Rect(rect.x + 6f, rect.y + 6f, rect.width - 12f, rect.height - 12f);
+            var barWidth = inner.width / _frameTrace.Length;
+            var previous = GUI.color;
+            for (var i = 0; i < _frameTrace.Length; i++)
+            {
+                var sample = _frameTrace[(_frameTraceHead + i) % _frameTrace.Length];
+                if (sample <= 0f)
+                {
+                    continue;
+                }
+
+                var height = Mathf.Clamp01(sample / peak) * inner.height;
+                GUI.color = sample > 33.4f
+                    ? new Color(1f, 0.35f, 0.25f, 0.9f)
+                    : sample > 16.7f
+                        ? new Color(1f, 0.8f, 0.25f, 0.9f)
+                        : new Color(0.3f, 0.9f, 0.7f, 0.9f);
+                GUI.DrawTexture(
+                    new Rect(inner.x + barWidth * i, inner.yMax - height, Mathf.Max(1f, barWidth - 1f), height),
+                    Texture2D.whiteTexture);
+            }
+
+            GUI.color = previous;
+            GUI.Label(new Rect(inner.x, inner.y, inner.width, 20f),
+                Localization.Format(Localization.Key.DebugGraphPeak, peak.ToString("0.0")), _valueStyle);
+        }
+
+        // ASCII only and one fact per line: this leaves the device through a
+        // clipboard and lands in a bug report, so it has to survive both.
+        private static string Describe(WaveLabController controller)
+        {
+            var metrics = controller.Metrics;
+            var rig = controller.CameraRig;
+            var builder = new StringBuilder();
+            builder.Append("GnarShredder Wave Lab diagnostics\n");
+            builder.Append("device: ").Append(SystemInfo.deviceModel).Append('\n');
+            builder.Append("os: ").Append(SystemInfo.operatingSystem).Append('\n');
+            builder.Append("gpu: ").Append(SystemInfo.graphicsDeviceName).Append('\n');
+            builder.Append("screen: ").Append(Screen.width).Append('x').Append(Screen.height)
+                .Append(" dpi ").Append(Screen.dpi.ToString("0")).Append('\n');
+            var safe = Screen.safeArea;
+            builder.Append("safe: ").Append(safe.x.ToString("0")).Append(',').Append(safe.y.ToString("0"))
+                .Append(' ').Append(safe.width.ToString("0")).Append('x').Append(safe.height.ToString("0")).Append('\n');
+            builder.Append("preset: ").Append(controller.Preset).Append('\n');
+            builder.Append("view: ").Append(rig == null ? "none" : rig.View.ToString()).Append('\n');
+            builder.Append("swell: ").Append(controller.SwellHeight.ToString("0.00")).Append(" m / ")
+                .Append(controller.SwellPeriod.ToString("0.0")).Append(" s / ")
+                .Append(controller.DirectionDegrees.ToString("0")).Append(" deg\n");
+            builder.Append("tide: ").Append(controller.Tide.ToString("0.00")).Append(" m\n");
+            builder.Append("group: ").Append(controller.GroupInterval.ToString("0.0")).Append(" s\n");
+            builder.Append("speed: ").Append(controller.Speed.ToString("0.00")).Append("x paused ")
+                .Append(controller.IsPaused).Append('\n');
+            if (metrics != null)
+            {
+                builder.Append("tick: ").Append(metrics.PublicTick).Append(" substeps ").Append(metrics.SubstepCount)
+                    .Append(" ticks/frame ").Append(metrics.TicksThisFrame).Append('\n');
+                builder.Append("remainder: ").Append(metrics.ClockRemainder.ToString("0.000")).Append('\n');
+                builder.Append("solver ms: ").Append(metrics.SmoothedFrameTimeMilliseconds.ToString("0.00"))
+                    .Append(" frame ms ").Append(metrics.SmoothedDisplayMilliseconds.ToString("0.00")).Append('\n');
+                builder.Append("volume error: ").Append((metrics.VolumeError * 100f).ToString("0.000")).Append(" %\n");
+                builder.Append("fault: ").Append(metrics.Fault.HasFault ? metrics.Fault.Code.ToString() : "none").Append('\n');
+            }
+
+            builder.Append('\n').Append(ControlTuning.Describe());
+            return builder.ToString();
+        }
+
+        // ---------------------------------------------------------- tuning tab
+
+        // Every dial the board and rider answer input with, on live sliders.
+        // It writes straight into ControlTuning while the wave is running, and
+        // Copy is the half that makes it a workflow rather than a toy — a tuned
+        // feel is only worth having if the numbers can leave the phone.
+        private void DrawTuningTab(Rect viewport)
+        {
+            var footer = new Rect(viewport.x, viewport.yMax - Tap, viewport.width, Tap);
+            var changed = ControlTuning.ChangedCount;
+            if (Press(Cell(footer, 0, 2), Localization.Get(Localization.Key.ButtonTuningReset)))
+            {
+                ControlTuning.ResetToDefaults();
+                ControlTuning.Forget();
+                Notify(Localization.Get(Localization.Key.TuningStock));
+            }
+            if (Press(Cell(footer, 1, 2), Localization.Get(Localization.Key.ButtonTuningCopy)))
+            {
+                GUIUtility.systemCopyBuffer = ControlTuning.Describe();
+                Notify(Localization.Format(Localization.Key.TuningCopied, changed == 1 ? "1 dial" : changed + " dials"));
+            }
+
+            var status = new Rect(viewport.x, footer.y - 24f, viewport.width, 22f);
+            GUI.Label(status,
+                changed > 0
+                    ? Localization.Format(Localization.Key.TuningChanged, changed == 1 ? "1 dial" : changed + " dials")
+                    : Localization.Get(Localization.Key.TuningStock),
+                _valueStyle);
+
+            var groups = ControlTuning.Groups;
+            var chipHeight = Touch ? 44f : 34f;
+            var perRow = Mathf.Max(1, Mathf.FloorToInt(viewport.width / 130f));
+            var chipRows = Mathf.CeilToInt((groups.Count + 1f) / perRow);
+            var filter = new Rect(viewport.x, viewport.y, viewport.width, chipRows * (chipHeight + Gap));
+            DrawGroupChips(filter, groups, perRow, chipHeight);
+
+            var body = new Rect(viewport.x, filter.yMax, viewport.width,
+                Mathf.Max(1f, status.y - 8f - filter.yMax));
+            var index = (int)Tab.Tuning;
+            var width = body.width - 22f;
+            var height = Mathf.Max(_contentHeight[index], body.height);
+            DragScroll(Event.current, body, ref _scroll[index], height);
+            _scroll[index] = GUI.BeginScrollView(body, _scroll[index], new Rect(0f, 0f, width, height));
+
+            var cursor = new Flow { Y = 0f, Width = width };
+            var group = string.Empty;
+            foreach (var dial in ControlTuning.Dials)
+            {
+                if (_tuningGroup.Length > 0 && dial.Group != _tuningGroup)
+                {
+                    continue;
+                }
+
+                if (dial.Group != group)
+                {
+                    group = dial.Group;
+                    GUI.Label(cursor.Tight(HeaderRow), group.ToUpperInvariant(), _headerStyle);
+                }
+
+                DrawDial(cursor, dial);
+            }
+
+            _contentHeight[index] = cursor.Y;
             GUI.EndScrollView();
         }
 
-        /// <summary>What stays on screen whether or not the menu is open: the
-        /// surf hint, the stand cue, the Experiments sheet and the debugging
-        /// bracket.</summary>
+        private static void DrawGroupChips(Rect area, IReadOnlyList<string> groups, int perRow, float chipHeight)
+        {
+            for (var i = 0; i <= groups.Count; i++)
+            {
+                var rowIndex = i / perRow;
+                var columnIndex = i % perRow;
+                var row = new Rect(area.x, area.y + rowIndex * (chipHeight + Gap), area.width, chipHeight);
+                var cell = Cell(row, columnIndex, perRow);
+                var name = i == 0 ? Localization.Get(Localization.Key.TuningAllGroups) : groups[i - 1];
+                var value = i == 0 ? string.Empty : groups[i - 1];
+                if (Press(cell, name, _tuningGroup == value))
+                {
+                    _tuningGroup = value;
+                    _scroll[(int)Tab.Tuning] = Vector2.zero;
+                    _contentHeight[(int)Tab.Tuning] = 0f;
+                }
+            }
+        }
+
+        // A dial that has been moved gets its own Reset. Reaching a single
+        // changed value used to mean resetting all forty-four and starting over.
+        private static void DrawDial(Flow cursor, ControlTuning.Dial dial)
+        {
+            var value = dial.Get();
+            var isDefault = dial.IsDefault;
+            var label = cursor.Tight(22f);
+            var resetWidth = isDefault ? 0f : 76f;
+            GUI.Label(new Rect(label.x, label.y, label.width - resetWidth, label.height),
+                dial.Label + "  " + value.ToString(dial.Format), isDefault ? _labelStyle : _valueStyle);
+            if (!isDefault && GUI.Button(new Rect(label.xMax - resetWidth, label.y - 2f, resetWidth, 26f),
+                    Localization.Get(Localization.Key.ButtonDialReset), _buttonStyle))
+            {
+                dial.Set(dial.Default);
+            }
+
+            var sliderHeight = Touch ? 44f : 22f;
+            var slider = new Rect(0f, cursor.Y + 2f, cursor.Width, sliderHeight);
+            var next = GUI.HorizontalSlider(slider, value, dial.Minimum, dial.Maximum, _sliderStyle, _sliderThumbStyle);
+            if (Mathf.Abs(next - value) > 0.0001f)
+            {
+                dial.Set(next);
+            }
+
+            cursor.Space(DialRow - 22f);
+        }
+
+        // -------------------------------------------------------------- shared
+
+        private static void Slider(
+            Flow cursor, Localization.Key labelKey, float value, float minimum, float maximum,
+            System.Action<float> setter, string format)
+        {
+            SliderRaw(cursor, Localization.Format(labelKey, value.ToString(format)), value, minimum, maximum, setter);
+        }
+
+        private static void SliderRaw(
+            Flow cursor, string label, float value, float minimum, float maximum, System.Action<float> setter)
+        {
+            GUI.Label(cursor.Tight(22f), label, _labelStyle);
+            var sliderHeight = Touch ? 40f : 22f;
+            var next = GUI.HorizontalSlider(new Rect(0f, cursor.Y + 2f, cursor.Width, sliderHeight),
+                value, minimum, maximum, _sliderStyle, _sliderThumbStyle);
+            if (Mathf.Abs(next - value) > 0.0001f)
+            {
+                setter(next);
+            }
+
+            cursor.Space(DialRow - 22f);
+        }
+
+        private static void DrawPreset(WaveLabController controller, Rect rect, BathymetryPresetKind value, Localization.Key labelKey)
+        {
+            if (Press(rect, Localization.Get(labelKey), controller.Preset == value))
+            {
+                controller.SetPreset(value);
+            }
+        }
+
+        private static void Notify(string text)
+        {
+            _notice = text;
+            // Unscaled: the sim can be paused while tuning, and a notice that
+            // never expires because time is stopped is a notice that lies.
+            _noticeUntil = Time.unscaledTime + 3f;
+        }
+
+        // ------------------------------------------------------------- overlay
+
+        /// <summary>What stays on screen when the sheet is shut: the surf hint,
+        /// the stand cue, the balance bar and the debugging bracket.</summary>
         private void DrawOverlay(WaveLabController controller)
         {
             var surferInput = controller.Surfer == null ? null : controller.Surfer.GetComponent<SurferInput>();
@@ -279,10 +1016,10 @@ namespace GnarShredder.WaveLab
                     : Localization.Key.SurfModeAuto;
                 var boardSpeed = controller.Surfer == null ? 0f : controller.Surfer.Speed;
                 var hintKey = WaveLabPlatform.HasKeyboard ? Localization.Key.SurfHint : Localization.Key.SurfHintTouch;
-                // On mobile the bottom of the screen is the control band, so
-                // the hint sits above it rather than underneath the controls.
-                // The band depends on where the player dragged them, so it is
-                // asked for rather than assumed.
+                // On mobile the bottom of the screen is the control band, so the
+                // hint sits above it rather than underneath the controls. The
+                // band depends on where the player dragged them, so it is asked
+                // for rather than assumed.
                 var band = surferInput != null ? surferInput.ControlBandHeight : 0f;
                 var hintY = WaveLabPlatform.HasTouch
                     ? Screen.height - Screen.safeArea.yMin - band - 28f
@@ -388,234 +1125,9 @@ namespace GnarShredder.WaveLab
                 _labelStyle);
         }
 
-        // Nothing here is configurable any more: the oar zones are half the
-        // screen each and have nothing to place or resize. What is left is the
-        // one thing a control scheme this unusual actually needs, which is an
-        // explanation of itself.
-        private void DrawExperiments(WaveLabController controller)
-        {
-            if (!_experimentsOpen)
-            {
-                return;
-            }
-
-            var panel = ExperimentsPanel();
-            GUI.Box(panel, GUIContent.none, _panelStyle);
-
-            var inner = panel.width - 50f;
-            var viewport = new Rect(panel.x + 14f, panel.y + 12f, panel.width - 28f, panel.height - 24f);
-            var content = new Rect(0f, 0f, inner, 42f + 176f + ExperimentsButtons * ButtonRow);
-            DragScroll(viewport, ref _experimentsScroll, content.height);
-            _experimentsScroll = GUI.BeginScrollView(viewport, _experimentsScroll, content);
-            var x = 0f;
-            GUI.Label(new Rect(x, 0f, inner, 30f), Localization.Get(Localization.Key.ExperimentsTitle), _labelStyle);
-            var body = WaveLabPlatform.HasKeyboard ? Localization.Key.ExperimentsDesktop : Localization.Key.ExperimentsTouch;
-            GUI.Label(new Rect(x, 42f, inner, 176f), Localization.Get(body), _labelStyle);
-            var row = 218f;
-            if (GUI.Button(
-                    new Rect(x, row, inner, 48f),
-                    Localization.Get(controller.NeonGrid ? Localization.Key.ButtonNeonOn : Localization.Key.ButtonNeonOff),
-                    _buttonStyle))
-            {
-                controller.SetNeonGrid(!controller.NeonGrid);
-            }
-            row += ButtonRow;
-
-            if (GUI.Button(
-                    new Rect(x, row, inner, 48f),
-                    Localization.Get(controller.GoofyStance
-                        ? Localization.Key.ButtonStanceGoofy
-                        : Localization.Key.ButtonStanceRegular),
-                    _buttonStyle))
-            {
-                controller.SetGoofyStance(!controller.GoofyStance);
-            }
-            row += ButtonRow;
-
-            var surferInput = controller.Surfer == null ? null : controller.Surfer.GetComponent<SurferInput>();
-            if (WaveLabPlatform.HasTouch && surferInput != null)
-            {
-                var tiltKey = surferInput.TiltEnabled ? Localization.Key.ButtonTiltOn : Localization.Key.ButtonTiltOff;
-                if (GUI.Button(new Rect(x, row, inner, 48f), Localization.Get(tiltKey), _buttonStyle))
-                {
-                    surferInput.TiltEnabled = !surferInput.TiltEnabled;
-                    if (surferInput.TiltEnabled)
-                    {
-                        surferInput.Tilt.Calibrate(Input.acceleration, surferInput.CurrentOrientation);
-                    }
-                }
-            }
-            else if (GUI.Button(
-                         new Rect(x, row, inner, 48f),
-                         Localization.Get(_surferMarker ? Localization.Key.ButtonSurferMarkerOn : Localization.Key.ButtonSurferMarkerOff),
-                         _buttonStyle))
-            {
-                _surferMarker = !_surferMarker;
-            }
-            row += ButtonRow;
-
-            if (GUI.Button(
-                    new Rect(x, row, inner, 48f),
-                    Localization.Get(Localization.Key.ButtonTuning),
-                    _buttonStyle))
-            {
-                // Exclusive: two sheets in one corner on a handset is one sheet
-                // the player cannot reach the buttons of.
-                _experimentsOpen = false;
-                _tuningOpen = true;
-            }
-            row += ButtonRow;
-
-            if (GUI.Button(
-                    new Rect(x, row, inner, 48f),
-                    Localization.Get(Localization.Key.ButtonClose),
-                    _buttonStyle))
-            {
-                _experimentsOpen = false;
-            }
-            GUI.EndScrollView();
-        }
-
-        // Every dial the board and rider answer input with, on live sliders.
-        // The panel is a developer instrument: it is reached from Experiments,
-        // it writes straight into ControlTuning while the wave is running, and
-        // Copy is the half that makes it a workflow rather than a toy — a tuned
-        // feel is only worth having if the numbers can leave the phone.
-        private void DrawTuning()
-        {
-            if (!_tuningOpen)
-            {
-                return;
-            }
-
-            var panel = TuningPanel();
-            GUI.Box(panel, GUIContent.none, _panelStyle);
-
-            var x = panel.x + 14f;
-            var inner = panel.width - 28f;
-            var isTouch = WaveLabPlatform.HasTouch;
-            GUI.Label(new Rect(x, panel.y + 12f, inner - 128f, 26f), Localization.Get(Localization.Key.TuningTitle), _labelStyle);
-            if (GUI.Button(new Rect(x + inner - 120f, panel.y + 8f, 120f, isTouch ? 44f : 36f), Localization.Get(Localization.Key.ButtonClose), _buttonStyle))
-            {
-                _tuningOpen = false;
-                // Only on the way out. A slider drag is hundreds of frames and
-                // the disk flush is the expensive half of PlayerPrefs.
-                ControlTuning.Save();
-            }
-
-            // Footer first: Reset and Copy are pinned to the bottom edge and the
-            // scroll view takes what is left, so no length of dial list can push
-            // them off a short screen.
-            var changed = ControlTuning.ChangedCount;
-            var footer = panel.yMax - 12f - 48f;
-            var half = (inner - 8f) / 2f;
-            if (GUI.Button(new Rect(x, footer, half, 48f), Localization.Get(Localization.Key.ButtonTuningReset), _buttonStyle))
-            {
-                ControlTuning.ResetToDefaults();
-                ControlTuning.Forget();
-                Notify(Localization.Get(Localization.Key.TuningStock));
-            }
-            if (GUI.Button(new Rect(x + half + 8f, footer, half, 48f), Localization.Get(Localization.Key.ButtonTuningCopy), _buttonStyle))
-            {
-                var text = ControlTuning.Describe();
-                GUIUtility.systemCopyBuffer = text;
-                Notify(Localization.Format(
-                    Localization.Key.TuningCopied,
-                    changed == 1 ? "1 dial" : changed + " dials"));
-            }
-
-            var status = Time.unscaledTime < _tuningNoticeUntil && _tuningNotice.Length > 0
-                ? _tuningNotice
-                : changed > 0
-                    ? Localization.Format(Localization.Key.TuningChanged, changed == 1 ? "1 dial" : changed + " dials")
-                    : Localization.Get(Localization.Key.TuningStock);
-            GUI.Label(new Rect(x, footer - 24f, inner, 22f), status, _labelStyle);
-
-            var topOffset = isTouch ? 56f : 46f;
-            var viewport = new Rect(x, panel.y + topOffset, inner, Mathf.Max(0f, footer - 26f - (panel.y + topOffset)));
-            var content = new Rect(0f, 0f, inner - 22f, ContentHeight());
-            DragScroll(viewport, ref _tuningScroll, content.height);
-            _tuningScroll = GUI.BeginScrollView(viewport, _tuningScroll, content);
-
-            var y = 0f;
-            var group = string.Empty;
-            var rowHeight = DialRow;
-            var headerHeight = HeaderRow;
-            var sliderHeight = isTouch ? 44f : 22f;
-
-            foreach (var dial in ControlTuning.Dials)
-            {
-                if (dial.Group != group)
-                {
-                    group = dial.Group;
-                    GUI.Label(new Rect(0f, y, content.width, 24f), group.ToUpperInvariant(), _headerStyle ?? _labelStyle);
-                    y += headerHeight;
-                }
-
-                var value = dial.Get();
-                GUI.Label(
-                    new Rect(0f, y, content.width, 22f),
-                    dial.Label + "  " + value.ToString(dial.Format),
-                    _labelStyle);
-                var next = _sliderStyle != null && _sliderThumbStyle != null
-                    ? GUI.HorizontalSlider(new Rect(0f, y + 24f, content.width, sliderHeight), value, dial.Minimum, dial.Maximum, _sliderStyle, _sliderThumbStyle)
-                    : GUI.HorizontalSlider(new Rect(0f, y + 24f, content.width, sliderHeight), value, dial.Minimum, dial.Maximum);
-                if (Mathf.Abs(next - value) > 0.0001f)
-                {
-                    dial.Set(next);
-                }
-
-                y += rowHeight;
-            }
-
-            GUI.EndScrollView();
-        }
-
-        private static float ContentHeight()
-        {
-            var height = ControlTuning.Groups.Count * HeaderRow;
-            return height + ControlTuning.Dials.Count * DialRow;
-        }
-
-        private static void Notify(string text)
-        {
-            _tuningNotice = text;
-            // Unscaled: the sim can be paused while tuning, and a notice that
-            // never expires because time is stopped is a notice that lies.
-            _tuningNoticeUntil = Time.unscaledTime + 3f;
-        }
-
-        private static float DrawSlider(
-            WaveLabController controller,
-            Localization.Key labelKey,
-            float value,
-            float minimum,
-            float maximum,
-            float y,
-            float width,
-            System.Action<float> setter,
-            string format)
-        {
-            var isTouch = WaveLabPlatform.HasTouch;
-            var sliderHeight = isTouch ? 36f : 22f;
-            var x = 0f;
-            GUI.Label(new Rect(x, y, width, 20f), Localization.Format(labelKey, value.ToString(format)), _labelStyle ?? GUI.skin.label);
-            var next = _sliderStyle != null && _sliderThumbStyle != null
-                ? GUI.HorizontalSlider(new Rect(x, y + 22f, width, sliderHeight), value, minimum, maximum, _sliderStyle, _sliderThumbStyle)
-                : GUI.HorizontalSlider(new Rect(x, y + 22f, width, sliderHeight), value, minimum, maximum);
-            if (Mathf.Abs(next - value) > 0.0001f)
-            {
-                setter(next);
-            }
-            return y + DialRow;
-        }
-
-        // Chase is entered by turning the surfer on, not by cycling.
-        // Every member of ViewMode has to appear here: a mode missing from the
-        // chain is one the player can never select. Chase sat in the enum,
-        // named and implemented, but no arm pointed at it and Overhead fell
-        // through the default straight back to FollowCrest — so "Chase Surfer"
-        // was unreachable from the button that is supposed to reach it.
+        // Chase is entered by turning the surfer on, not by cycling. Kept for
+        // the keyboard shortcut and for callers outside the HUD; the View tab
+        // selects a mode outright rather than walking this chain.
         public static WaveLabCamera.ViewMode NextView(WaveLabCamera.ViewMode mode) => mode switch
         {
             WaveLabCamera.ViewMode.FollowCrest => WaveLabCamera.ViewMode.Behind,
@@ -630,13 +1142,7 @@ namespace GnarShredder.WaveLab
             _ => WaveLabCamera.ViewMode.FollowCrest
         };
 
-        private static void DrawPresetButton(WaveLabController controller, Rect rect, BathymetryPresetKind value, Localization.Key labelKey)
-        {
-            if (GUI.Button(rect, Localization.Get(labelKey), _buttonStyle))
-            {
-                controller.SetPreset(value);
-            }
-        }
+        // -------------------------------------------------------------- styles
 
         private void EnsureStyles()
         {
@@ -654,17 +1160,38 @@ namespace GnarShredder.WaveLab
                 normal = { background = MakeTexture(new Color(0.015f, 0.045f, 0.07f, 0.94f)) },
                 padding = new RectOffset(14, 14, 14, 14)
             };
+            _chipStyle = new GUIStyle(GUI.skin.box)
+            {
+                normal = { background = MakeTexture(new Color(0.02f, 0.06f, 0.1f, 0.88f)) },
+                padding = new RectOffset(8, 8, 6, 6)
+            };
             _buttonStyle = new GUIStyle(GUI.skin.button)
             {
                 fontSize = isTouch ? 18 : 17,
                 fixedHeight = 0f,
                 wordWrap = true
             };
+            // Selection has to be visible without reading the label: on the View
+            // and Tuning tabs the whole point is knowing which of nine things
+            // you are on.
+            _activeStyle = new GUIStyle(_buttonStyle)
+            {
+                normal = { background = MakeTexture(new Color(0.1f, 0.42f, 0.62f, 0.98f)), textColor = Color.white },
+                hover = { background = MakeTexture(new Color(0.13f, 0.5f, 0.72f, 0.98f)), textColor = Color.white },
+                active = { background = MakeTexture(new Color(0.16f, 0.58f, 0.82f, 0.98f)), textColor = Color.white },
+                fontStyle = FontStyle.Bold
+            };
             _labelStyle = new GUIStyle(GUI.skin.label)
             {
                 fontSize = isTouch ? 17 : 16,
                 wordWrap = true,
-                normal = { textColor = Color.white }
+                normal = { textColor = new Color(0.82f, 0.9f, 0.96f, 1f) }
+            };
+            _valueStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = isTouch ? 17 : 16,
+                wordWrap = false,
+                normal = { textColor = new Color(0.55f, 0.95f, 1f, 1f) }
             };
             _headerStyle = new GUIStyle(GUI.skin.label)
             {

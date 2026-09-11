@@ -22,6 +22,126 @@ namespace GnarShredder.WaveLab.Tests
             Assert.That(panel.height - 76f, Is.GreaterThan(100f), "leave usable scroll space in landscape");
         }
 
+        // The sheet is a fixed chrome (header + tab strip) wrapped around a
+        // scrolling body. If the chrome plus a few rows does not fit, the tab
+        // strip is off screen and the UI has no navigation at all — which is
+        // exactly how the old hand-summed layout failed in portrait.
+        [TestCase(2796f, 1290f, 460f, 180f, 63f)]
+        [TestCase(1290f, 2796f, 460f, 0f, 180f)]
+        [TestCase(2360f, 1640f, 264f, 0f, 40f)]
+        [TestCase(1640f, 2360f, 264f, 0f, 40f)]
+        [TestCase(1334f, 750f, 326f, 0f, 0f)]
+        [TestCase(750f, 1334f, 326f, 0f, 0f)]
+        public void SheetFitsItsChromeAndKeepsTheWaveVisible(float width, float height, float dpi, float insetX, float insetY)
+        {
+            var safe = new Rect(insetX, insetY, width - insetX * 2f, height - insetY * 2f);
+            var scale = WaveLabHUD.MenuScale(dpi, true);
+            var panel = WaveLabHUD.SafeMenuPanel(safe, height, scale);
+
+            // Touch chrome: 48 header + 58 tab strip + three 52 pt rows + gaps.
+            const float Chrome = 48f + 58f + 3f * 52f + 5f * 8f;
+            Assert.That(panel.height, Is.GreaterThan(Chrome),
+                "header, tab strip and three rows have to fit before anything scrolls");
+
+            Assert.That(panel.width * scale / dpi, Is.GreaterThanOrEqualTo(1.4f),
+                "a sheet narrower than 1.4 inches cannot hold a label and a slider");
+
+            var safeTop = height - safe.yMax;
+            var safeBottom = height - safe.yMin;
+            Assert.That(panel.yMin * scale, Is.GreaterThanOrEqualTo(safeTop));
+            Assert.That(panel.yMax * scale, Is.LessThanOrEqualTo(safeBottom));
+            Assert.That(panel.xMin * scale, Is.GreaterThanOrEqualTo(safe.xMin));
+            Assert.That(panel.xMax * scale, Is.LessThanOrEqualTo(safe.xMax));
+
+            // Portrait keeps the bottom of the screen clear: that is where the
+            // paddle band lives and where the wave has to stay visible.
+            var safeWidth = safe.width / scale;
+            var safeHeight = safe.height / scale;
+            if (safeHeight > safeWidth)
+            {
+                Assert.That(panel.yMax * scale, Is.LessThan(safeBottom - safeHeight * 0.2f * scale),
+                    "portrait must leave the lower fifth of the safe area to the wave and the oars");
+            }
+        }
+
+        // PanelBlocks reports the closed HUD to SurferInput, which reads the raw
+        // touch stream. A block smaller than what is drawn eats the tap; a block
+        // larger than what is drawn eats a paddle stroke. Both are device-only
+        // and silent, so the geometry is asserted rather than eyeballed.
+        [TestCase(2796f, 1290f, 460f, 180f, 63f)]
+        [TestCase(1290f, 2796f, 460f, 0f, 180f)]
+        [TestCase(2360f, 1640f, 264f, 0f, 40f)]
+        [TestCase(750f, 1334f, 326f, 0f, 0f)]
+        public void ClosedHudBlockCoversTheDockAndTheChip(float width, float height, float dpi, float insetX, float insetY)
+        {
+            var safe = new Rect(insetX, insetY, width - insetX * 2f, height - insetY * 2f);
+            var scale = WaveLabHUD.MenuScale(dpi, true);
+            var sheet = WaveLabHUD.SafeMenuPanel(safe, height, scale);
+            var dock = WaveLabHUD.DockIn(sheet, true);
+            var chip = WaveLabHUD.ChipIn(dock, true);
+
+            Assert.That(dock.xMin, Is.GreaterThanOrEqualTo(sheet.xMin), "the dock cannot hang off the sheet");
+            Assert.That(dock.xMax, Is.EqualTo(sheet.xMax).Within(0.01f), "the sheet opens out from under the dock");
+            Assert.That(dock.height, Is.EqualTo(WaveLabHUD.TapFor(true)));
+
+            var withChip = WaveLabHUD.ClosedHudBlock(sheet, true, true);
+            Assert.That(withChip.Contains(dock.center), Is.True);
+            Assert.That(withChip.Contains(chip.center), Is.True);
+            Assert.That(withChip.yMax, Is.EqualTo(chip.yMax).Within(0.01f));
+
+            var withoutChip = WaveLabHUD.ClosedHudBlock(sheet, true, false);
+            Assert.That(withoutChip, Is.EqualTo(dock),
+                "with telemetry off the block must shrink back, or it swallows strokes over open water");
+
+            // Whatever the block covers has to be inside the sheet the open
+            // menu occupies, so opening and closing never moves the hit area
+            // off the panel the finger is already on.
+            Assert.That(withChip.yMax, Is.LessThanOrEqualTo(sheet.yMax));
+        }
+
+        // A synthetic MouseDown reads back as EventType.Ignore outside a live
+        // OnGUI pass, so the gesture is driven directly: a test that pushed
+        // Events through DragScroll would assert on a no-op.
+        [TestCase(2f, -50f, 50f, true)]
+        [TestCase(50f, -2f, 0f, false)]
+        [TestCase(0f, -900f, 300f, true)]
+        public void MenuDragScrollsVerticallyAndPreservesHorizontalSliders(float dx, float dy, float expected, bool claimed)
+        {
+            var viewport = new Rect(0f, 0f, 300f, 200f);
+            var scroll = Vector2.zero;
+            var gesture = new WaveLabHUD.DragScrollGesture();
+
+            gesture.Down(new Vector2(50f, 100f), viewport);
+            var took = gesture.Drag(new Vector2(50f + dx, 100f + dy), new Vector2(dx, dy),
+                viewport, ref scroll, 500f);
+
+            Assert.That(scroll.y, Is.EqualTo(expected));
+            Assert.That(took, Is.EqualTo(claimed));
+
+            Assert.That(gesture.Up(), Is.EqualTo(claimed), "the lift consumes the event only if a scroll ran");
+            var afterLift = gesture.Drag(new Vector2(50f, 40f), new Vector2(0f, -50f),
+                viewport, ref scroll, 500f);
+            Assert.That(afterLift, Is.False, "lifting the finger ends scrolling");
+            Assert.That(scroll.y, Is.EqualTo(expected));
+        }
+
+        // A press that starts outside the scrolling body belongs to whatever is
+        // under it — the tab strip, the pinned tuning footer — not to the body.
+        [Test]
+        public void DragOutsideTheViewportNeverScrolls()
+        {
+            var viewport = new Rect(0f, 0f, 300f, 200f);
+            var scroll = Vector2.zero;
+            var gesture = new WaveLabHUD.DragScrollGesture();
+
+            gesture.Down(new Vector2(150f, 260f), viewport);
+            var took = gesture.Drag(new Vector2(150f, 160f), new Vector2(0f, -100f),
+                viewport, ref scroll, 500f);
+
+            Assert.That(took, Is.False);
+            Assert.That(scroll.y, Is.EqualTo(0f));
+        }
+
         [Test]
         public void RestingPitchProducesZeroWeightShift()
         {

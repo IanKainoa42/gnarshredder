@@ -2,6 +2,17 @@ using UnityEngine;
 
 namespace GnarShredder.WaveLab
 {
+    /// <summary>
+    /// Diagnostic display state. Deliberately draws nothing.
+    ///
+    /// This used to own a second <c>OnGUI</c> whose telemetry box was hard-coded
+    /// to <c>Rect(16, 16, 270, 124)</c> — outside the safe area (under the
+    /// Dynamic Island on every recent iPhone), outside the HUD's DPI scale, and
+    /// on top of the tuning sheet, which <see cref="WaveLabHUD"/> had to push
+    /// out of the way with a <c>GUI.depth</c> hack. The HUD renders the same
+    /// numbers now, inside the safe area and inside its own scale, and reads
+    /// <see cref="Visible"/> to decide whether the chip is on screen.
+    /// </summary>
     public sealed class WaveDiagnostics : MonoBehaviour
     {
         [SerializeField] private bool visible = true;
@@ -10,6 +21,8 @@ namespace GnarShredder.WaveLab
         [SerializeField] private bool showBreakers = true;
         [SerializeField] private bool showCrests = true;
 
+        /// <summary>Whether the HUD shows its telemetry chip. Toggled from the
+        /// Debug tab.</summary>
         public bool Visible
         {
             get => visible;
@@ -38,38 +51,6 @@ namespace GnarShredder.WaveLab
         {
             get => showCrests;
             set => showCrests = value;
-        }
-
-        public string[] ToggleNames => new[] { "Grid", "Velocity", "Breakers", "Crests" };
-
-        public void OnGUI()
-        {
-            if (!visible)
-            {
-                return;
-            }
-
-            var controller = GetComponent<WaveLabController>();
-            if (controller == null || controller.Metrics == null)
-            {
-                return;
-            }
-
-            var metrics = controller.Metrics;
-            var fault = metrics.Fault.HasFault ? metrics.Fault.Code.ToString() : "none";
-            var rect = new Rect(16f, 16f, 270f, 124f);
-            GUI.color = new Color(0.02f, 0.06f, 0.1f, 0.88f);
-            GUI.Box(rect, GUIContent.none);
-            GUI.color = Color.white;
-            GUI.Label(new Rect(rect.x + 12f, rect.y + 8f, rect.width - 24f, 22f), "WAVE TELEMETRY");
-            GUI.Label(new Rect(rect.x + 12f, rect.y + 34f, rect.width - 24f, 20f),
-                $"Tick {metrics.PublicTick}  ·  substeps {metrics.SubstepCount}");
-            GUI.Label(new Rect(rect.x + 12f, rect.y + 56f, rect.width - 24f, 20f),
-                $"Solver {metrics.SmoothedFrameTimeMilliseconds:0.0} ms  ·  {metrics.TicksThisFrame} tick/frame  ·  frame {metrics.SmoothedDisplayMilliseconds:0.0} ms");
-            GUI.Label(new Rect(rect.x + 12f, rect.y + 78f, rect.width - 24f, 20f),
-                $"Solver fault: {fault}");
-            GUI.Label(new Rect(rect.x + 12f, rect.y + 100f, rect.width - 24f, 20f),
-                $"Overlay: {(showBreakers ? "breaker fronts" : "off")}");
         }
     }
 }
