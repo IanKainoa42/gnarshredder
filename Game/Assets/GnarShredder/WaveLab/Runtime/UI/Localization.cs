@@ -161,7 +161,7 @@ namespace GnarShredder.WaveLab
             {
                 Key.SurfHint,
                 "SURF [{0}]  {1} m/s    W/↑ paddle & lean into glide  ·  A/D or ←/→ rail carve  ·  " +
-                "S/↓ tail brake (sit when slow)  ·  E or Shift digs harder  ·  Space or release paddle to pop up  ·  " +
+                "S/↓ tail brake (sit when slow)  ·  E sprint paddle  ·  Space or release paddle to pop up  ·  " +
                 "any key takes over  ·  \"Control\" hands back  ·  gauge bands = 0.5 m"
             },
             {
@@ -186,7 +186,7 @@ namespace GnarShredder.WaveLab
                 "W / ↑ : Paddle & lean forward into the glide\n" +
                 "A / D : Shift weight onto left / right rail (carve)\n" +
                 "S / ↓ : Shift weight to tail (brake / pivot at speed; sit when slow)\n" +
-                "Shift : Sprint paddle\n" +
+                "E     : Sprint paddle (a hard stroke on its own — no need to hold W)\n" +
                 "Space : Pop up to stand"
             },
             {

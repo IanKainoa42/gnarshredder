@@ -29,9 +29,11 @@ namespace GnarShredder.WaveLab
     /// so the distance is measured here and the paddle is only told it
     /// happened.
     ///
-    /// Keyboard is the same scheme on keys and is deliberately unchanged: A/D
-    /// or Left/Right steer, W/Up paddles, S/Down sits, Shift sprints. Space
-    /// stands, which only adds a key — releasing the paddle still pops you up.
+    /// Keyboard is the same scheme on keys: A/D or Left/Right steer, W/Up
+    /// paddles, S/Down sits, E is a sprint stroke — a paddle and a sprint in
+    /// one key, because the iOS-on-Mac build cannot deliver two keys held at
+    /// once. Space stands, which only adds a key — releasing the paddle still
+    /// pops you up.
     ///
     /// On mobile (<see cref="Application.isMobilePlatform"/>) the zones are
     /// drawn as an on-screen overlay and read directly from
@@ -224,18 +226,32 @@ namespace GnarShredder.WaveLab
             left = KeyHeld(keyboard, Key.LeftArrow, KeyCode.LeftArrow) || KeyHeld(keyboard, Key.A, KeyCode.A);
             right = KeyHeld(keyboard, Key.RightArrow, KeyCode.RightArrow) || KeyHeld(keyboard, Key.D, KeyCode.D);
             paddleKey = KeyHeld(keyboard, Key.UpArrow, KeyCode.UpArrow) || KeyHeld(keyboard, Key.W, KeyCode.W);
-            // E digs harder as well as Shift. Shift cannot work at all on the
-            // iOS build running on a Mac: the trampoline registers bare
-            // modifiers as a UIKeyCommand with an empty input string, which
-            // macOS answers with the unhandled-key alert sound, and
-            // handleCommand: overwrites the character code whenever a
-            // modifier flag is set, so Shift+D would arrive as Shift alone.
-            // A plain letter survives both.
+            // E is a whole hard stroke, not a modifier on W. Sprint is gated
+            // on a stroke downstream (FixedUpdate), so as a modifier it needed
+            // W and E held at once — and two keys held at once is not
+            // something this platform delivers. The iOS build is what
+            // TestFlight installs on a Mac, and there keys arrive only as
+            // UIKeyCommands: there is no key-up event at all, each key is
+            // faked released 0.5 s after its last repeat, and the OS repeats
+            // only the most recently pressed key. Pressing E therefore stops
+            // W repeating and W expires underneath it. Shift is worse again:
+            // bare modifiers register with an empty input string (which is
+            // what macOS answers with the alert beep), and handleCommand:
+            // overwrites the character code whenever a modifier flag is set,
+            // so Shift+anything arrives as Shift alone. E paddling for itself
+            // keeps the invariant that matters — sprint is still never
+            // asserted without a stroke — without needing two keys.
             sprint = KeyHeld(keyboard, Key.E, KeyCode.E)
                 || KeyHeld(keyboard, Key.LeftShift, KeyCode.LeftShift)
                 || KeyHeld(keyboard, Key.RightShift, KeyCode.RightShift);
+            paddleKey = paddleKey || sprint;
             sitKey = KeyHeld(keyboard, Key.S, KeyCode.S) || KeyHeld(keyboard, Key.DownArrow, KeyCode.DownArrow);
             standKey = KeyHeld(keyboard, Key.Space, KeyCode.Space);
+
+            if (WaveLabPlatform.HasKeyboard)
+            {
+                KeyReadout = LiveKeys(keyboard);
+            }
 
             if (_rider == null && _board != null)
             {
@@ -362,6 +378,42 @@ namespace GnarShredder.WaveLab
         // only — UnityView+Keyboard.mm turns UIKeyCommands into
         // UnitySetKeyboardKeyState — so both sources are read. The project
         // keeps "Active Input Handling: Both" for exactly this reason.
+        /// <summary>Which of the bound keys are arriving right now, for the
+        /// HUD to show. Nothing else has ever confirmed that a hardware key
+        /// reaches the game on the iOS-on-Mac build — the key table proves
+        /// UIKit registers them, not that they get through — so this makes it
+        /// something a player can read off the screen instead of guess.</summary>
+        public string KeyReadout { get; private set; } = "-";
+
+        private static readonly (Key Key, KeyCode Legacy, string Label)[] ReadoutKeys =
+        {
+            (Key.W, KeyCode.W, "W"),
+            (Key.A, KeyCode.A, "A"),
+            (Key.S, KeyCode.S, "S"),
+            (Key.D, KeyCode.D, "D"),
+            (Key.E, KeyCode.E, "E"),
+            (Key.Space, KeyCode.Space, "Spc"),
+            (Key.UpArrow, KeyCode.UpArrow, "Up"),
+            (Key.DownArrow, KeyCode.DownArrow, "Dn"),
+            (Key.LeftArrow, KeyCode.LeftArrow, "Lf"),
+            (Key.RightArrow, KeyCode.RightArrow, "Rt"),
+            (Key.LeftShift, KeyCode.LeftShift, "Shift"),
+        };
+
+        private static string LiveKeys(Keyboard keyboard)
+        {
+            var held = new List<string>();
+            foreach (var entry in ReadoutKeys)
+            {
+                if (KeyHeld(keyboard, entry.Key, entry.Legacy))
+                {
+                    held.Add(entry.Label);
+                }
+            }
+
+            return held.Count == 0 ? "-" : string.Join(" ", held);
+        }
+
         private static bool KeyHeld(Keyboard keyboard, Key key, KeyCode legacy)
         {
             if (keyboard != null && keyboard[key].isPressed)

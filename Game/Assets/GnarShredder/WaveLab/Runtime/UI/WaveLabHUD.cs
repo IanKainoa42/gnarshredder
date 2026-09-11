@@ -1047,6 +1047,7 @@ namespace GnarShredder.WaveLab
                 DrawStandCue(controller, hintY);
                 DrawBalance(controller, hintY);
                 DrawTiltLevel(controller, surferInput, hintY);
+                DrawKeyReadout(surferInput, hintY);
             }
 
             DrawSurferMarker(controller);
@@ -1129,6 +1130,26 @@ namespace GnarShredder.WaveLab
         // exactly what the board is getting. Standing only: tilt does not
         // reach the board while the rider is prone, and a live needle on an
         // input nothing is reading is worse than no needle.
+        // Keyboard on the Mac build is the iOS build's keyboard: UIKeyCommands
+        // with no key-up, a 0.5 s fake release and repeats only on the most
+        // recent key. Whether a given key gets through at all has never been
+        // observed, only inferred from the key table UIKit registers — so the
+        // live set is printed above the hint line. Nothing lights = the keys
+        // are not reaching the game; one lights at a time = the platform
+        // cannot hold two.
+        private void DrawKeyReadout(SurferInput surferInput, float hintY)
+        {
+            if (surferInput == null || !WaveLabPlatform.HasKeyboard)
+            {
+                return;
+            }
+
+            GUI.Label(
+                new Rect(12f, hintY - 20f, Screen.width - 24f, 20f),
+                "keys  " + surferInput.KeyReadout,
+                _labelStyle);
+        }
+
         private void DrawTiltLevel(WaveLabController controller, SurferInput surferInput, float hintY)
         {
             if (!_tiltLevel || surferInput == null || !surferInput.TiltEnabled)
