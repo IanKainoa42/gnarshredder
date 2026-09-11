@@ -37,6 +37,16 @@ namespace GnarShredder.WaveLab
         // mid-ride. Still read through DeviceTilt because that is where every
         // call site and every test already looks; the shipped values live in
         // ControlTuning.DefaultTilt*. 1:1 sensitivity is a happy flat board.
+        // True where the player has already put Input.acceleration in screen
+        // space, so ScreenAcceleration must not turn it again. Editor builds
+        // read the sensor unrotated, and the tilt tests run there, so the
+        // rotation table below stays exercised.
+#if UNITY_IOS && !UNITY_EDITOR
+        public static readonly bool SensorIsScreenRelative = true;
+#else
+        public static readonly bool SensorIsScreenRelative = false;
+#endif
+
         public static float Sensitivity => ControlTuning.TiltSensitivity;
         public static float DeadZone => ControlTuning.TiltDeadZone;
         public static float FilterRate => ControlTuning.TiltFilterRate;
@@ -115,6 +125,21 @@ namespace GnarShredder.WaveLab
         /// </summary>
         public static Vector3 ScreenAcceleration(Vector3 rawAcceleration, ScreenOrientation orientation)
         {
+            // On iOS the rotation has already happened. Unity's player rotates
+            // every sensor vector into screen space before managed code sees
+            // it -- iPhone_Sensors.mm runs UnityReorientVector3 over the
+            // accelerometer sample with exactly the table below (landscapeLeft
+            // is {-y, x, z}, the same as this method's), and the flag that
+            // gates it defaults on and is never turned off. Rotating a second
+            // time here stacks two 90 degree turns, which is why lifting the
+            // far edge -- a pitch -- came out as a lean to the side. The raw
+            // vector IS the screen vector there; only the editor and desktop,
+            // where nothing compensates, still need this table.
+            if (SensorIsScreenRelative)
+            {
+                return rawAcceleration;
+            }
+
             float sx, sy;
             switch (orientation)
             {

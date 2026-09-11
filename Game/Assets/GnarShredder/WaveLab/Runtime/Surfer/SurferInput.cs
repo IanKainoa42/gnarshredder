@@ -368,14 +368,24 @@ namespace GnarShredder.WaveLab
                         tilted = tiltShift.sqrMagnitude > 0.02f;
                     }
 
+                    // Raw, mapped and output side by side. Raw is whatever the
+                    // sensor hands Unity; scr is what the tilt math reads; out
+                    // is after levelling and the dead zone. On iOS the player
+                    // has already put the sample in screen space, so scr should
+                    // now match raw exactly -- if the two ever differ again,
+                    // the old double rotation is back and pitch will read as
+                    // roll. Lifting the far edge must move the second number.
+                    var screen = DeviceTilt.ScreenAcceleration(accel, orientation);
                     TiltReadout = string.Format(
-                        "g({0:0.00},{1:0.00},{2:0.00}) {3} rest p{4:0.00} r{5:0.00} gain{6:0.00} out({7:+0.00;-0.00; 0.00},{8:+0.00;-0.00; 0.00}) {9}",
+                        "raw({0:+0.00;-0.00; 0.00},{1:+0.00;-0.00; 0.00},{2:+0.00;-0.00; 0.00}) {3} scr({4:+0.00;-0.00; 0.00},{5:+0.00;-0.00; 0.00}) rest r{6:0.00} p{7:0.00} gain{8:0.00} out({9:+0.00;-0.00; 0.00},{10:+0.00;-0.00; 0.00}) {11}",
                         accel.x,
                         accel.y,
                         accel.z,
                         orientation,
-                        _tilt.RestingPitch,
+                        screen.x,
+                        screen.y,
                         _tilt.RestingRoll,
+                        _tilt.RestingPitch,
                         _tilt.RestingGain,
                         shift.x,
                         shift.y,
