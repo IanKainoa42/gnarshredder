@@ -224,7 +224,16 @@ namespace GnarShredder.WaveLab
             left = KeyHeld(keyboard, Key.LeftArrow, KeyCode.LeftArrow) || KeyHeld(keyboard, Key.A, KeyCode.A);
             right = KeyHeld(keyboard, Key.RightArrow, KeyCode.RightArrow) || KeyHeld(keyboard, Key.D, KeyCode.D);
             paddleKey = KeyHeld(keyboard, Key.UpArrow, KeyCode.UpArrow) || KeyHeld(keyboard, Key.W, KeyCode.W);
-            sprint = KeyHeld(keyboard, Key.LeftShift, KeyCode.LeftShift) || KeyHeld(keyboard, Key.RightShift, KeyCode.RightShift);
+            // E digs harder as well as Shift. Shift cannot work at all on the
+            // iOS build running on a Mac: the trampoline registers bare
+            // modifiers as a UIKeyCommand with an empty input string, which
+            // macOS answers with the unhandled-key alert sound, and
+            // handleCommand: overwrites the character code whenever a
+            // modifier flag is set, so Shift+D would arrive as Shift alone.
+            // A plain letter survives both.
+            sprint = KeyHeld(keyboard, Key.E, KeyCode.E)
+                || KeyHeld(keyboard, Key.LeftShift, KeyCode.LeftShift)
+                || KeyHeld(keyboard, Key.RightShift, KeyCode.RightShift);
             sitKey = KeyHeld(keyboard, Key.S, KeyCode.S) || KeyHeld(keyboard, Key.DownArrow, KeyCode.DownArrow);
             standKey = KeyHeld(keyboard, Key.Space, KeyCode.Space);
 

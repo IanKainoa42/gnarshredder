@@ -161,7 +161,7 @@ namespace GnarShredder.WaveLab
             {
                 Key.SurfHint,
                 "SURF [{0}]  {1} m/s    W/↑ paddle & lean into glide  ·  A/D or ←/→ rail carve  ·  " +
-                "S/↓ tail brake (sit when slow)  ·  Shift digs harder  ·  Space or release paddle to pop up  ·  " +
+                "S/↓ tail brake (sit when slow)  ·  E or Shift digs harder  ·  Space or release paddle to pop up  ·  " +
                 "any key takes over  ·  \"Control\" hands back  ·  gauge bands = 0.5 m"
             },
             {
