@@ -1185,7 +1185,13 @@ namespace GnarShredder.WaveLab
             GUI.Label(
                 new Rect(box.x - 60f * scale, box.yMax + 2f, box.width + 60f * scale, readoutHeight),
                 Localization.Format(
-                    Localization.Key.TiltLevelReadout, shift.x.ToString("+0.00;-0.00; 0.00"), shift.y.ToString("+0.00;-0.00; 0.00")),
+                    Localization.Key.TiltLevelReadout,
+                    shift.x.ToString("+0.00;-0.00; 0.00"),
+                    shift.y.ToString("+0.00;-0.00; 0.00"),
+                    // How much gravity the hold angle leaves lying in the plane of the glass.
+                    // A low number means a flat hold, and a flat hold has little left to spend
+                    // on a lean no matter how far the device is rolled.
+                    surferInput != null ? surferInput.Tilt.RestingGain.ToString("0.00") : "--"),
                 _labelStyle);
         }
 

@@ -213,7 +213,7 @@ namespace GnarShredder.WaveLab
             { Key.ButtonTiltOff, "Device Tilt: OFF" },
             { Key.ButtonTiltLevelOn, "Tilt Level: ON" },
             { Key.ButtonTiltLevelOff, "Tilt Level: OFF" },
-            { Key.TiltLevelReadout, "rail {0}  ·  nose/tail {1}" },
+            { Key.TiltLevelReadout, "rail {0}  ·  nose/tail {1}  ·  grip {2}" },
             { Key.ButtonTuning, "Tuning" },
             { Key.TuningTitle, "CONTROL TUNING" },
             { Key.TuningChanged, "{0} changed — Copy hands the list to a developer" },
