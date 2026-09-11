@@ -228,8 +228,8 @@ namespace GnarShredder.WaveLab
             paddleKey = KeyHeld(keyboard, Key.UpArrow, KeyCode.UpArrow) || KeyHeld(keyboard, Key.W, KeyCode.W);
             // E is a whole hard stroke, not a modifier on W. Sprint is gated
             // on a stroke downstream (FixedUpdate), so as a modifier it needed
-            // W and E held at once — and two keys held at once is not
-            // something this platform delivers. The iOS build is what
+            // W and E held at once — and a pair of keys does not
+            // survive on this platform. The iOS build is what
             // TestFlight installs on a Mac, and there keys arrive only as
             // UIKeyCommands: there is no key-up event at all, each key is
             // faked released 0.5 s after its last repeat, and the OS repeats
@@ -261,6 +261,21 @@ namespace GnarShredder.WaveLab
             var standing = _rider != null
                 ? StickRider.StandsOnTheBoard(_rider.Pose)
                 : (_board != null && _board.Speed > RiderPoseSolver.PopUpSpeed);
+
+            // Steering while paddling is W+A, and a pair of keys does not
+            // survive on the Mac build: keys arrive only as UIKeyCommands,
+            // the OS repeats just the most recently pressed one, and there is
+            // no key-up. The pair registers for an instant, then the older key
+            // runs out its 0.5 s fake release and dies — and letting go of the
+            // newer one does not revive it, because there is no event left to
+            // revive it with. A stroke on one side is how a board is actually
+            // turned in the water, so while prone A / D are whole strokes in
+            // their own right. One key per manoeuvre, the same move that fixed
+            // sprint. Standing is untouched: carving is already one key.
+            if (!standing && (left || right))
+            {
+                paddleKey = true;
+            }
 
             var keyboardSteer = (right ? 1f : 0f) - (left ? 1f : 0f);
             var paddle = paddleKey ? 1f : 0f;
@@ -325,7 +340,11 @@ namespace GnarShredder.WaveLab
             var tilted = false;
             // Device tilt is restricted strictly to riding/standing. When paddling or sitting,
             // tilt is disabled so the board remains 100% calm, stable, and flat.
-            if (_tiltEnabled && WaveLabPlatform.HasTouch && standing)
+            // Tilt Test is the one exception: it runs the same math while the
+            // rider is prone or sitting so the numbers can be read off a still
+            // board on a table, and throws the result away instead of steering
+            // with it. Debugging tilt otherwise means catching a wave first.
+            if (_tiltEnabled && WaveLabPlatform.HasTouch && (standing || TiltTest))
             {
                 var accel = Input.acceleration;
                 if (accel.sqrMagnitude > 0.1f)
@@ -342,14 +361,38 @@ namespace GnarShredder.WaveLab
                         _tiltLevelled = _tilt.Calibrate(accel, orientation);
                     }
 
-                    tiltShift = _tilt.Step(accel, orientation, Time.unscaledDeltaTime);
-                    tilted = tiltShift.sqrMagnitude > 0.02f;
+                    var shift = _tilt.Step(accel, orientation, Time.unscaledDeltaTime);
+                    if (standing)
+                    {
+                        tiltShift = shift;
+                        tilted = tiltShift.sqrMagnitude > 0.02f;
+                    }
+
+                    TiltReadout = string.Format(
+                        "g({0:0.00},{1:0.00},{2:0.00}) {3} rest p{4:0.00} r{5:0.00} gain{6:0.00} out({7:+0.00;-0.00; 0.00},{8:+0.00;-0.00; 0.00}) {9}",
+                        accel.x,
+                        accel.y,
+                        accel.z,
+                        orientation,
+                        _tilt.RestingPitch,
+                        _tilt.RestingRoll,
+                        _tilt.RestingGain,
+                        shift.x,
+                        shift.y,
+                        _tiltLevelled ? (standing ? "live" : "test only") : "NOT LEVELLED");
+                }
+                else
+                {
+                    TiltReadout = "accelerometer reads nothing";
                 }
             }
             else
             {
                 _tiltLevelled = false;
                 _tilt.ResetFilter();
+                TiltReadout = !_tiltEnabled
+                    ? "tilt off"
+                    : (WaveLabPlatform.HasTouch ? "stand up, or switch Tilt Test on" : "no motion sensor here");
             }
 
             var steer = Mathf.Clamp(keyboardSteer + oarSteer + tiltShift.x, -1f, 1f);
@@ -384,6 +427,15 @@ namespace GnarShredder.WaveLab
         /// UIKit registers them, not that they get through — so this makes it
         /// something a player can read off the screen instead of guess.</summary>
         public string KeyReadout { get; private set; } = "-";
+
+        /// <summary>Live accelerometer, levelled neutral and tilt output, for
+        /// the Tilt Test readout. Filled every frame tilt math runs.</summary>
+        public string TiltReadout { get; private set; } = "-";
+
+        /// <summary>Runs the tilt math off the board so it can be read and
+        /// debugged without riding. Diagnostic only — the result never reaches
+        /// the board unless the rider is actually standing.</summary>
+        public bool TiltTest { get; set; }
 
         private static readonly (Key Key, KeyCode Legacy, string Label)[] ReadoutKeys =
         {

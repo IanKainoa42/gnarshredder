@@ -70,6 +70,8 @@ namespace GnarShredder.WaveLab
             ButtonTiltOff,
             ButtonTiltLevelOn,
             ButtonTiltLevelOff,
+            ButtonTiltTestOn,
+            ButtonTiltTestOff,
             TiltLevelReadout,
             ButtonTuning,
             TuningTitle,
@@ -183,8 +185,9 @@ namespace GnarShredder.WaveLab
             {
                 Key.ExperimentsDesktop,
                 "Surfer Controls:\n\n" +
-                "W / ↑ : Paddle & lean forward into the glide\n" +
-                "A / D : Shift weight onto left / right rail (carve)\n" +
+                "W / ↑ : Paddle straight ahead & lean into the glide\n" +
+                "A / D : Paddling — a stroke on that side, turning you left / right\n" +
+                "        Standing — weight onto that rail (carve)\n" +
                 "S / ↓ : Shift weight to tail (brake / pivot at speed; sit when slow)\n" +
                 "E     : Sprint paddle (a hard stroke on its own — no need to hold W)\n" +
                 "Space : Pop up to stand"
@@ -213,6 +216,8 @@ namespace GnarShredder.WaveLab
             { Key.ButtonTiltOff, "Device Tilt: OFF" },
             { Key.ButtonTiltLevelOn, "Tilt Level: ON" },
             { Key.ButtonTiltLevelOff, "Tilt Level: OFF" },
+            { Key.ButtonTiltTestOn, "Tilt Test: ON (reads off the board)" },
+            { Key.ButtonTiltTestOff, "Tilt Test: OFF" },
             { Key.TiltLevelReadout, "rail {0}  ·  nose/tail {1}  ·  grip {2}" },
             { Key.ButtonTuning, "Tuning" },
             { Key.TuningTitle, "CONTROL TUNING" },

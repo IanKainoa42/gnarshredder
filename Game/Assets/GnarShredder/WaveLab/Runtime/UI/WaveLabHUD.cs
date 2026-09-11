@@ -71,6 +71,7 @@ namespace GnarShredder.WaveLab
         // On by default: the tilt level answers "is the board even hearing me",
         // and a diagnostic nobody knows to switch on answers nothing.
         private static bool _tiltLevel = true;
+        private static bool _tiltTest;
 
         /// <summary>Mirror of <see cref="WaveDiagnostics.Visible"/> so
         /// <see cref="PanelBlocks"/> — which runs from Update with no controller
@@ -666,6 +667,24 @@ namespace GnarShredder.WaveLab
                 {
                     _tiltLevel = !_tiltLevel;
                 }
+
+                // Tilt is a standing-only input, so every previous look at it
+                // needed a wave caught first. This runs the math on a board
+                // going nowhere and prints the raw gravity vector, the levelled
+                // neutral and the output next to each other.
+                var testRow = cursor.Row(Tap);
+                var testKey = _tiltTest
+                    ? Localization.Key.ButtonTiltTestOn
+                    : Localization.Key.ButtonTiltTestOff;
+                if (Press(testRow, Localization.Get(testKey), _tiltTest))
+                {
+                    _tiltTest = !_tiltTest;
+                    surferInput.TiltTest = _tiltTest;
+                    if (_tiltTest)
+                    {
+                        surferInput.Tilt.Calibrate(Input.acceleration, surferInput.CurrentOrientation);
+                    }
+                }
             }
 
             cursor.Space(6f);
@@ -1048,6 +1067,7 @@ namespace GnarShredder.WaveLab
                 DrawBalance(controller, hintY);
                 DrawTiltLevel(controller, surferInput, hintY);
                 DrawKeyReadout(surferInput, hintY);
+                DrawTiltProbe(surferInput, hintY);
             }
 
             DrawSurferMarker(controller);
@@ -1150,6 +1170,29 @@ namespace GnarShredder.WaveLab
                 _labelStyle);
         }
 
+        // Tilt Test prints the whole chain on one line: what the accelerometer
+        // says, what was stored as level, and what came out the far end. A
+        // number that never moves and a number that moves the wrong way are
+        // different defects and the bubble alone cannot tell them apart.
+        private void DrawTiltProbe(SurferInput surferInput, float hintY)
+        {
+            if (surferInput == null)
+            {
+                return;
+            }
+
+            surferInput.TiltTest = _tiltTest;
+            if (!_tiltTest)
+            {
+                return;
+            }
+
+            GUI.Label(
+                new Rect(12f, hintY - 40f, Screen.width - 24f, 20f),
+                "tilt  " + surferInput.TiltReadout,
+                _labelStyle);
+        }
+
         private void DrawTiltLevel(WaveLabController controller, SurferInput surferInput, float hintY)
         {
             if (!_tiltLevel || surferInput == null || !surferInput.TiltEnabled)
@@ -1158,7 +1201,7 @@ namespace GnarShredder.WaveLab
             }
 
             var rider = controller.Rider;
-            if (rider == null || !StickRider.StandsOnTheBoard(rider.Pose))
+            if (!_tiltTest && (rider == null || !StickRider.StandsOnTheBoard(rider.Pose)))
             {
                 return;
             }
