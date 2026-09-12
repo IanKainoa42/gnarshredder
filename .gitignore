@@ -45,3 +45,7 @@ Game/mono_crash.*.json
 
 # Scratch staging for build_ios.sh package relocation
 .build-temp/
+
+# Unity PlayMode batchmode scratch scene
+Game/Assets/InitTestScene*.unity
+Game/Assets/InitTestScene*.unity.meta
