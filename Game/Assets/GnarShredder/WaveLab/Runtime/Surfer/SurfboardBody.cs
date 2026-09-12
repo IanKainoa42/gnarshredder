@@ -131,6 +131,34 @@ namespace GnarShredder.WaveLab
             _standing = value;
         }
 
+        /// <summary>
+        /// Lifts the board out of wherever it ended up and sets it down again at
+        /// a clean starting pose. Both velocities go with it: a teleport that
+        /// keeps the momentum of a wipeout flings the board across the pool the
+        /// instant it lands. Steering, weight and the pop-up are cleared too, so
+        /// the rider arrives prone rather than mid-carve over flat water.
+        /// </summary>
+        public void PlaceAt(Vector3 position, Quaternion rotation)
+        {
+            if (_body != null)
+            {
+                _body.linearVelocity = Vector3.zero;
+                _body.angularVelocity = Vector3.zero;
+                _body.position = position;
+                _body.rotation = rotation;
+            }
+
+            transform.SetPositionAndRotation(position, rotation);
+            _steer = 0f;
+            _paddle = 0f;
+            _targetWeightShift = Vector2.zero;
+            _currentWeightShift = Vector2.zero;
+            _stanceBlend = 0f;
+            _sitting = false;
+            _sprint = false;
+            _standing = false;
+        }
+
         public void Awake()
         {
             // Without a collider PhysX falls back to a unit inertia tensor, and the

@@ -53,8 +53,8 @@ namespace GnarShredder.WaveLab
         public const int ProfileSteps = 20;
 
         public const float DefaultMaxSweepDegrees = 290f;
-        public const float DefaultThrowFraction = 0.58f;
-        public const float DefaultMaxAspect = 2.2f;
+        public const float DefaultThrowFraction = 0.87f;
+        public const float DefaultMaxAspect = 2.68f;
         public const float DefaultMinAspect = 1.6f;
         public const float DefaultRadiusPerFace = 0.5f;
         public const float DefaultRunTaperEnd = 9f;

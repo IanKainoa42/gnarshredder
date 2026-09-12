@@ -48,6 +48,33 @@ namespace GnarShredder.WaveLab
         public const float DeckTopAboveRider =
             DeckCentreHeight + DeckThickness * 0.5f - RiderRootHeight;
 
+        /// <summary>Which way the wave peels: +1 right, -1 left, 0 straight in.</summary>
+        public static float FaceSign(BathymetryPresetKind preset)
+        {
+            return preset == BathymetryPresetKind.RightPoint || preset == BathymetryPresetKind.Reef ? 1f
+                : preset == BathymetryPresetKind.LeftPoint ? -1f
+                : 0f;
+        }
+
+        /// <summary>
+        /// Where a board starts its ride: outside the break, up-current of the
+        /// peel, pointed at the beach. Shared by the first spawn and by the
+        /// paddle-out button, because two copies of this drift apart the moment
+        /// a preset moves and the button stops putting anyone outside anything.
+        /// </summary>
+        public static void SpawnPose(
+            BathymetryPresetKind preset, WaveGridDescriptor grid,
+            out Vector3 position, out Quaternion rotation)
+        {
+            // Point breaks peel from the shallow side toward faceSign, so start up-current of the peel.
+            var spawnX = -FaceSign(preset) * grid.Size.x * 0.2f;
+            // 0.55 of the 150 m pool is 82.5 m: about 3 m onto the shelf past the
+            // ledge at this x, where 0.63 of the 120 m pool used to put it.
+            var spawnZ = grid.Origin.y + grid.Size.y * 0.55f;
+            position = new Vector3(spawnX, 0.1f, spawnZ);
+            rotation = Quaternion.LookRotation(Vector3.forward, Vector3.up);
+        }
+
         public static SurfboardBody Build(
             Transform parent,
             WaterQueryService query,
@@ -55,20 +82,12 @@ namespace GnarShredder.WaveLab
             WaveGridDescriptor grid,
             RiderStance stance = RiderStance.Regular)
         {
-            var faceSign = preset == BathymetryPresetKind.RightPoint || preset == BathymetryPresetKind.Reef ? 1f
-                : preset == BathymetryPresetKind.LeftPoint ? -1f
-                : 0f;
-            // Point breaks peel from the shallow side toward faceSign, so start up-current of the peel.
-            var spawnX = -faceSign * grid.Size.x * 0.2f;
-            // 0.55 of the 150 m pool is 82.5 m: about 3 m onto the shelf past the
-            // ledge at this x, where 0.63 of the 120 m pool used to put it.
-            var spawnZ = grid.Origin.y + grid.Size.y * 0.55f;
+            var faceSign = FaceSign(preset);
+            SpawnPose(preset, grid, out var spawnPosition, out var spawnRotation);
 
             var root = new GameObject("Surfer");
             root.transform.SetParent(parent, false);
-            root.transform.SetPositionAndRotation(
-                new Vector3(spawnX, 0.1f, spawnZ),
-                Quaternion.LookRotation(Vector3.forward, Vector3.up));
+            root.transform.SetPositionAndRotation(spawnPosition, spawnRotation);
 
             var deck = new GameObject("Board Visual");
             deck.transform.SetParent(root.transform, false);

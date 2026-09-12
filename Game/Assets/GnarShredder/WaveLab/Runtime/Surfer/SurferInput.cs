@@ -86,6 +86,12 @@ namespace GnarShredder.WaveLab
         private bool _guiSafeKnown;
         private readonly int[] _oarTouch = { -1, -1 };
 
+        /// <summary>Per-side 0..1 press envelope for the stroke zones. Advanced
+        /// in Update, never in OnGUI: IMGUI runs a layout pass and a repaint pass
+        /// per frame, so stepping a timer there advances it twice and the fade
+        /// stutters.</summary>
+        private readonly float[] _zoneGlow = { 0f, 0f };
+
         // Where each claimed thumb landed, so the distance it has since
         // travelled up the screen can be measured. IMGUI coordinates, so up is
         // a *smaller* y and the rise is press-minus-now.
@@ -418,6 +424,8 @@ namespace GnarShredder.WaveLab
             _sit = keyboardSit || oarSit;
             _stand = standKey;
 
+            AdvanceZoneGlow(Time.unscaledDeltaTime);
+
             if (Mode == SurferControlMode.Auto &&
                 (left || right || paddleKey || sitKey || standKey || sprint || touched || tilted))
             {
@@ -655,6 +663,24 @@ namespace GnarShredder.WaveLab
             _oars.Release(side, now);
         }
 
+        /// <summary>
+        /// Quick up, slow down. A stroke is a flick, so the acknowledgement has
+        /// to land inside it; the decay is long on purpose, because what the
+        /// zones are for once the scheme is learnt is a hint at the edge of
+        /// vision, and a hint that snaps off reads as a flicker.
+        /// </summary>
+        private void AdvanceZoneGlow(float deltaTime)
+        {
+            const float RiseSeconds = 0.09f;
+            const float FallSeconds = 0.55f;
+            for (var i = 0; i < _zoneGlow.Length; i++)
+            {
+                var target = _oarTouch[i] >= 0 ? 1f : 0f;
+                var seconds = target > _zoneGlow[i] ? RiseSeconds : FallSeconds;
+                _zoneGlow[i] = Mathf.MoveTowards(_zoneGlow[i], target, deltaTime / seconds);
+            }
+        }
+
         public void OnGUI()
         {
             if (!WaveLabPlatform.HasTouch)
@@ -670,21 +696,31 @@ namespace GnarShredder.WaveLab
             GUI.color = previous;
         }
 
-        // The zones have to be visible or the scheme is undiscoverable, and
-        // they have to stay see-through or they cover a third of the wave.
-        // A quarter-strength wash - the faint one read as nothing on a phone
-        // in daylight - that lights up under the thumb is the compromise: with
-        // no OS-level press state, the brightening is the only feedback that
-        // the finger landed. Scale the channels and leave alpha alone —
-        // multiplying the whole colour would fade the panel rather than light
-        // it up.
+        // These are meant to be felt rather than read. A flat quarter-strength
+        // wash was the old compromise and it sat on the wave the whole ride; at
+        // rest the zones now sink almost out of sight and the press envelope
+        // brings them back, so the panel answers the thumb instead of labelling
+        // the screen. Alpha IS animated here, deliberately — the earlier note
+        // said to leave it alone and scale the channels only, which is exactly
+        // what made the resting state a permanent fixture. Brightness still
+        // rides on top of the fade: with no OS press state the lift under the
+        // thumb is the only confirmation the finger landed, so the held end of
+        // the envelope has to stay obvious in daylight.
         private void DrawZone(OarSide side, Localization.Key label)
         {
+            const float RestAlpha = 0.34f;
+            const float HeldAlpha = 1f;
+            const float RestCaptionAlpha = 0.16f;
+            const float HeldCaptionAlpha = 0.85f;
+
             var rect = OarZones.Zone(_guiSafe, side);
-            var held = _oarTouch[(int)side] >= 0;
-            GUI.color = held ? new Color(1.7f, 1.7f, 1.7f, 1f) : Color.white;
+            // Ease the linear envelope so the zone swells in rather than ramping.
+            var raw = _zoneGlow[(int)side];
+            var glow = raw * raw * (3f - 2f * raw);
+            var brightness = Mathf.Lerp(1f, 1.7f, glow);
+            GUI.color = new Color(brightness, brightness, brightness, Mathf.Lerp(RestAlpha, HeldAlpha, glow));
             GUI.DrawTexture(rect, _zoneTexture);
-            GUI.color = new Color(1f, 1f, 1f, held ? 0.95f : 0.6f);
+            GUI.color = new Color(1f, 1f, 1f, Mathf.Lerp(RestCaptionAlpha, HeldCaptionAlpha, glow));
             var caption = _labelStyle.fontSize * 1.6f;
             GUI.Label(
                 new Rect(rect.x, rect.yMin + caption * 0.4f, rect.width, caption),

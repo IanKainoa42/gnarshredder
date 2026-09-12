@@ -267,6 +267,34 @@ namespace GnarShredder.WaveLab
 
         private DragScrollGesture _gesture;
 
+        // A slider commits on MouseDown, well before the gesture above has seen
+        // enough travel to know the finger was headed down the list instead.
+        // A menu on a phone is scrolled by dragging over whatever happens to sit
+        // under the thumb, and on the tuning tab that is almost always a dial --
+        // so the press that starts a scroll also yanks that dial to wherever it
+        // landed. Remember the value the press interrupted, and put it back the
+        // moment the press turns out to have been a scroll.
+        private static float _pressedDialValue;
+        private static System.Action<float> _pressedDialRestore;
+
+        private static void ArmDialRevert(float value, System.Action<float> setter)
+        {
+            _pressedDialValue = value;
+            _pressedDialRestore = setter;
+        }
+
+        private static void RevertPressedDial()
+        {
+            var restore = _pressedDialRestore;
+            _pressedDialRestore = null;
+            restore?.Invoke(_pressedDialValue);
+        }
+
+        private static void ForgetPressedDial()
+        {
+            _pressedDialRestore = null;
+        }
+
         // IMGUI scroll views support a wheel, but do not pan their content on a
         // finger drag. Claim vertical drags while leaving horizontal sliders alone.
         private void DragScroll(Event e, Rect viewport, ref Vector2 scroll, float contentHeight)
@@ -279,11 +307,13 @@ namespace GnarShredder.WaveLab
                 case EventType.MouseDrag:
                     if (_gesture.Drag(e.mousePosition, e.delta, viewport, ref scroll, contentHeight))
                     {
+                        RevertPressedDial();
                         GUIUtility.hotControl = 0;
                         e.Use();
                     }
                     break;
                 case EventType.MouseUp:
+                    ForgetPressedDial();
                     if (_gesture.Up())
                     {
                         GUIUtility.hotControl = 0;
@@ -387,13 +417,22 @@ namespace GnarShredder.WaveLab
         private void DrawDock(WaveLabController controller)
         {
             var dock = Dock();
-            if (Press(Cell(dock, 0, 2), Localization.Get(Localization.Key.ButtonMenu)))
+            // Paddling back out is the one thing nobody wants to repeat, so the
+            // lift sits on the closed dock beside Menu rather than three taps
+            // down a tab. It moves the board only -- the wave keeps coming.
+            var cells = controller.Surfer != null ? 3 : 2;
+            if (Press(Cell(dock, 0, cells), Localization.Get(Localization.Key.ButtonMenu)))
             {
                 _open = true;
             }
 
+            if (cells == 3 && Press(Cell(dock, 1, cells), Localization.Get(Localization.Key.ButtonPaddleOut)))
+            {
+                controller.PaddleOut();
+            }
+
             var pauseKey = controller.IsPaused ? Localization.Key.ButtonResume : Localization.Key.ButtonPause;
-            if (Press(Cell(dock, 1, 2), Localization.Get(pauseKey), controller.IsPaused))
+            if (Press(Cell(dock, cells - 1, cells), Localization.Get(pauseKey), controller.IsPaused))
             {
                 controller.TogglePause();
             }
@@ -987,11 +1026,7 @@ namespace GnarShredder.WaveLab
 
             var sliderHeight = Touch ? 44f : 22f;
             var slider = new Rect(0f, cursor.Y + 2f, cursor.Width, sliderHeight);
-            var next = GUI.HorizontalSlider(slider, value, dial.Minimum, dial.Maximum, _sliderStyle, _sliderThumbStyle);
-            if (Mathf.Abs(next - value) > 0.0001f)
-            {
-                dial.Set(next);
-            }
+            SliderTrack(slider, value, dial.Minimum, dial.Maximum, dial.Set);
 
             cursor.Space(DialRow - 22f);
         }
@@ -1010,14 +1045,31 @@ namespace GnarShredder.WaveLab
         {
             GUI.Label(cursor.Tight(22f), label, _labelStyle);
             var sliderHeight = Touch ? 40f : 22f;
-            var next = GUI.HorizontalSlider(new Rect(0f, cursor.Y + 2f, cursor.Width, sliderHeight),
-                value, minimum, maximum, _sliderStyle, _sliderThumbStyle);
+            SliderTrack(new Rect(0f, cursor.Y + 2f, cursor.Width, sliderHeight),
+                value, minimum, maximum, setter);
+
+            cursor.Space(DialRow - 22f);
+        }
+
+        /// <summary>
+        /// Draws one slider and arms the scroll-revert on the press. The rect and
+        /// the event share the scroll view's local space, so the hit test here is
+        /// the same one IMGUI is about to make inside the slider.
+        /// </summary>
+        private static void SliderTrack(
+            Rect track, float value, float minimum, float maximum, System.Action<float> setter)
+        {
+            var e = Event.current;
+            if (e != null && e.type == EventType.MouseDown && track.Contains(e.mousePosition))
+            {
+                ArmDialRevert(value, setter);
+            }
+
+            var next = GUI.HorizontalSlider(track, value, minimum, maximum, _sliderStyle, _sliderThumbStyle);
             if (Mathf.Abs(next - value) > 0.0001f)
             {
                 setter(next);
             }
-
-            cursor.Space(DialRow - 22f);
         }
 
         private static void DrawPreset(WaveLabController controller, Rect rect, BathymetryPresetKind value, Localization.Key labelKey)

@@ -224,6 +224,23 @@ namespace GnarShredder.WaveLab
 
             ApplyNeon();
             WaveLabFrameCapture.AttachIfRequested(gameObject);
+            if (WaveLabPlatform.HasTouch)
+            {
+                // Turning hard means leaning the device hard, and a hard lean
+                // walks straight into iOS's own autorotation threshold: the
+                // screen spins mid-turn and the tilt basis flips under the
+                // rider. Pin whichever landscape the app came up in so a lean
+                // stays a lean however far it goes.
+                var landscape = Screen.orientation == ScreenOrientation.LandscapeRight
+                    ? ScreenOrientation.LandscapeRight
+                    : ScreenOrientation.LandscapeLeft;
+                Screen.autorotateToPortrait = false;
+                Screen.autorotateToPortraitUpsideDown = false;
+                Screen.autorotateToLandscapeLeft = false;
+                Screen.autorotateToLandscapeRight = false;
+                Screen.orientation = landscape;
+            }
+
             if (Application.isMobilePlatform)
             {
                 // Unity's mobile default is 30 fps. The public clock is 60 Hz,
@@ -954,6 +971,23 @@ namespace GnarShredder.WaveLab
             {
                 SpawnSurfer();
             }
+        }
+
+        /// <summary>
+        /// Picks the rider up and sets them back down outside the break, wave
+        /// untouched. This is deliberately not <see cref="ResetSimulation"/>:
+        /// paddling out is the part nobody wants to repeat, and rebuilding the
+        /// swell to skip it throws away the wave that was already on its way in.
+        /// </summary>
+        public void PaddleOut()
+        {
+            if (Surfer == null)
+            {
+                return;
+            }
+
+            SurferRig.SpawnPose(preset, Grid, out var position, out var rotation);
+            Surfer.PlaceAt(position, rotation);
         }
 
         private void SpawnSurfer()

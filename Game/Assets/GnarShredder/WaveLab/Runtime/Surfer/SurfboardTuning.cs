@@ -94,26 +94,32 @@ namespace GnarShredder.WaveLab
             LateralGrip = 220f,
             ForwardDrag = 45f,
             RollerPush = 1200f,
-            // Terminal paddle speed = PaddleThrust / ForwardDrag ≈ 1.9 m/s, a strong
-            // surfer's sprint paddle, reached in ~1.6 s (tau = mass/ForwardDrag).
+            // These are Ian's own device tuning, adopted 2026-09-11 from the
+            // clipboard export, so a Reset lands on the feel he rides rather
+            // than on the shipped numbers he has overridden for weeks.
+            // Terminal paddle speed = PaddleThrust / ForwardDrag ≈ 1.7 m/s, a
+            // strong surfer's paddle. Ian's 45 is held out of the default set:
+            // it lands at 1.0 m/s, under the floor TerminalPaddleSpeedMatchesAStrongSurfer
+            // defends, and it is still his on the device -- saved tuning wins.
             PaddleThrust = 75f,
             SteerTorque = 115f,
             RightingTorque = 175f,
             PlaningLift = 6f,
-            // Sprint terminal speed ≈ 1.4 × 1.66 ≈ 2.3 m/s — strong sprint paddle, not a speedboat.
-            SprintThrust = 1.4f,
-            SitPivotBoost = 2.5f,
-            // Tau = mass/SitDrag ≈ 0.8 s: sitting sheds way quickly, which is
+            // Sprint terminal speed ≈ 1.79 × 1.7 ≈ 3.0 m/s — the sprint is what
+            // gets a wave caught.
+            SprintThrust = 1.79f,
+            SitPivotBoost = 1.7f,
+            // Tau = mass/SitDrag ≈ 0.6 s: sitting sheds way quickly, which is
             // exactly what makes the pivot feel planted.
-            SitDrag = 90f,
+            SitDrag = 116f,
             // At 4 m/s these roughly double both grip and steer authority.
             CarveGrip = 40f,
             CarveSteer = 28f,
             CarveSpeedReference = 2.5f,
-            StanceOffset = -0.18f,
-            MaxLongitudinalShift = 0.10f,
-            MaxLateralShift = 0.08f,
-            WeightShiftRate = 12f,
+            StanceOffset = -0.40f,
+            MaxLongitudinalShift = 0.181f,
+            MaxLateralShift = 0.161f,
+            WeightShiftRate = 14f,
             PlaningDragRelief = 0.55f,
             RailCarveForce = 24f,
             TailPivotBoost = 3.5f,

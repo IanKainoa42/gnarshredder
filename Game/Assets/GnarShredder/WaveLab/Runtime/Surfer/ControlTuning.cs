@@ -131,9 +131,9 @@ namespace GnarShredder.WaveLab
 
             // Turning. The group Ian reaches for first: "very sharp and slows
             // you down" was every one of these compounding at once.
-            new Dial("Turning", "steerTorque", "Steer Torque", 0f, 400f, "0",
+            new Dial("Turning", "steerTorque", "Steer Torque", 0f, 800f, "0",
                 () => ControlTuning.Board.SteerTorque, v => ControlTuning.Board.SteerTorque = v, BoardDefaults.SteerTorque),
-            new Dial("Turning", "carveSteer", "Carve Steer", 0f, 120f, "0",
+            new Dial("Turning", "carveSteer", "Carve Steer", 0f, 240f, "0",
                 () => ControlTuning.Board.CarveSteer, v => ControlTuning.Board.CarveSteer = v, BoardDefaults.CarveSteer),
             new Dial("Turning", "carveGrip", "Carve Grip", 0f, 160f, "0",
                 () => ControlTuning.Board.CarveGrip, v => ControlTuning.Board.CarveGrip = v, BoardDefaults.CarveGrip),
@@ -150,9 +150,9 @@ namespace GnarShredder.WaveLab
 
             // Weight shift: how far the rider's mass can move and how fast it
             // gets there. The lag between leaning and the board answering.
-            new Dial("Weight", "maxLateralShift", "Max Rail Lean", 0f, 0.3f, "0.000",
+            new Dial("Weight", "maxLateralShift", "Max Rail Lean", 0f, 0.6f, "0.000",
                 () => ControlTuning.Board.MaxLateralShift, v => ControlTuning.Board.MaxLateralShift = v, BoardDefaults.MaxLateralShift),
-            new Dial("Weight", "maxLongShift", "Max Nose/Tail Shift", 0f, 0.3f, "0.000",
+            new Dial("Weight", "maxLongShift", "Max Nose/Tail Shift", 0f, 0.6f, "0.000",
                 () => ControlTuning.Board.MaxLongitudinalShift, v => ControlTuning.Board.MaxLongitudinalShift = v, BoardDefaults.MaxLongitudinalShift),
             new Dial("Weight", "weightShiftRate", "Weight Shift Rate", 1f, 40f, "0.0",
                 () => ControlTuning.Board.WeightShiftRate, v => ControlTuning.Board.WeightShiftRate = v, BoardDefaults.WeightShiftRate),
@@ -184,7 +184,7 @@ namespace GnarShredder.WaveLab
                 () => ControlTuning.Board.RightingTorque, v => ControlTuning.Board.RightingTorque = v, BoardDefaults.RightingTorque),
 
             // Tilt: how the phone's own angle reads as a lean.
-            new Dial("Tilt", "tiltSensitivity", "Tilt Sensitivity", 0.1f, 3f, "0.00",
+            new Dial("Tilt", "tiltSensitivity", "Tilt Sensitivity", 0.1f, 6f, "0.00",
                 () => TiltSensitivity, v => TiltSensitivity = v, DefaultTiltSensitivity),
             new Dial("Tilt", "tiltDeadZone", "Tilt Dead Zone", 0f, 0.25f, "0.000",
                 () => TiltDeadZone, v => TiltDeadZone = v, DefaultTiltDeadZone),
@@ -192,7 +192,7 @@ namespace GnarShredder.WaveLab
                 () => TiltFilterRate, v => TiltFilterRate = v, DefaultTiltFilterRate),
 
             // Standing up: the gate between prone and on your feet.
-            new Dial("Stand", "stanceOffset", "Stance Nose/Tail", -0.4f, 0.2f, "0.000",
+            new Dial("Stand", "stanceOffset", "Stance Nose/Tail", -0.6f, 0.2f, "0.000",
                 () => ControlTuning.Board.StanceOffset, v => ControlTuning.Board.StanceOffset = v, BoardDefaults.StanceOffset),
             new Dial("Stand", "popUpSpeed", "Pop-Up Speed", 0.5f, 8f, "0.00",
                 () => PopUpSpeed, v => PopUpSpeed = v, DefaultPopUpSpeed),

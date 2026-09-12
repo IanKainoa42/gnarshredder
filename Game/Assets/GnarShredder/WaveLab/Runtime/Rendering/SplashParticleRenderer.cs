@@ -71,9 +71,9 @@ namespace GnarShredder.WaveLab
 
         public bool IsReady => _compute != null && _material != null;
 
-        public const float DefaultEmitRate = 10f;
-        public const float DefaultLipRate = 0f;
-        public const float DefaultCrestRate = 0f;
+        public const float DefaultEmitRate = 2f;
+        public const float DefaultLipRate = 66f;
+        public const float DefaultCrestRate = 6f;
         public const bool DefaultShowParticles = true;
 
         public static float GlobalEmitRate = DefaultEmitRate;
