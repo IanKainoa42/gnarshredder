@@ -881,7 +881,17 @@ namespace GnarShredder.WaveLab
             tide = settings.Tide;
             groupInterval = settings.GroupInterval;
 
-            var generated = BathymetryGenerator.Generate(preset, Grid);
+            // The reef grows with the swell. Breaking is depth limited, so on a
+            // fixed 7 m / 3 m reef a 5 m swell just breaks further out at the
+            // same face height a 3 m swell throws; scaling the basin is what
+            // turns a bigger swell into a bigger wave.
+            var reefScale = preset == BathymetryPresetKind.Reef
+                ? BathymetryGenerator.ReefScaleFor(swellHeight)
+                : 1f;
+            var offshoreDepth = BathymetryGenerator.OffshoreDepth * reefScale;
+            BarrelLipBuilder.BreakingDepthScale = reefScale;
+            BarrelLipBuilder.FaceSearchDistance = BarrelLipBuilder.DefaultFaceSearchDistance * reefScale;
+            var generated = BathymetryGenerator.Generate(preset, Grid, reefScale);
             var depths = generated.CopyDepths();
             if (Mathf.Abs(tide) > 1e-5f)
             {
@@ -892,7 +902,7 @@ namespace GnarShredder.WaveLab
                 generated = new BathymetryField(Grid, depths);
             }
 
-            var waveMaker = new WaveMaker(settings, 7f + Mathf.Max(0f, tide), 1337);
+            var waveMaker = new WaveMaker(settings, offshoreDepth + Mathf.Max(0f, tide), 1337);
             var solverShader = waveSolverShader != null
                 ? waveSolverShader
                 : Resources.Load<ComputeShader>("WaveSolver");
@@ -914,7 +924,7 @@ namespace GnarShredder.WaveLab
                 (Grid.Width - 1) / 2);
             var sideSpongeStartRows = GpuNearshoreSolver.SideShoalingRows(
                 generated,
-                Mathf.Max(BathymetryGenerator.MinimumDepth, BathymetryGenerator.OffshoreDepth + tide));
+                Mathf.Max(BathymetryGenerator.MinimumDepth, offshoreDepth + tide));
             _solver = new GpuNearshoreSolver(
                 Grid,
                 generated,

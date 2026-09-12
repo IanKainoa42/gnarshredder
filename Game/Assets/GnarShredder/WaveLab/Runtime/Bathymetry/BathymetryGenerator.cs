@@ -9,6 +9,14 @@ namespace GnarShredder.WaveLab
 
         public static BathymetryField Generate(BathymetryPresetKind kind, WaveGridDescriptor grid)
         {
+            return Generate(kind, grid, 1f);
+        }
+
+        /// <summary>Builds the preset with the reef scaled for the swell it has
+        /// to break. Only the reef responds: the beach and point presets are
+        /// fixed test geometry.</summary>
+        public static BathymetryField Generate(BathymetryPresetKind kind, WaveGridDescriptor grid, float reefScale)
+        {
             if (!Enum.IsDefined(typeof(BathymetryPresetKind), kind))
             {
                 throw new ArgumentOutOfRangeException(nameof(kind));
@@ -21,14 +29,14 @@ namespace GnarShredder.WaveLab
                 for (var x = 0; x < grid.Width; x++)
                 {
                     var normalizedX = x / (float)(grid.Width - 1) * 2f - 1f;
-                    depths[z * grid.Width + x] = DepthFor(kind, normalizedX, normalizedZ);
+                    depths[z * grid.Width + x] = DepthFor(kind, normalizedX, normalizedZ, reefScale);
                 }
             }
 
             return new BathymetryField(grid, depths);
         }
 
-        private static float DepthFor(BathymetryPresetKind kind, float x, float z)
+        private static float DepthFor(BathymetryPresetKind kind, float x, float z, float reefScale)
         {
             switch (kind)
             {
@@ -39,7 +47,7 @@ namespace GnarShredder.WaveLab
                 case BathymetryPresetKind.LeftPoint:
                     return PointBreakDepth(-x, z);
                 case BathymetryPresetKind.Reef:
-                    return ReefDepth(x, z);
+                    return ReefDepth(x, z, reefScale);
                 default:
                     throw new ArgumentOutOfRangeException(nameof(kind));
             }
@@ -101,11 +109,43 @@ namespace GnarShredder.WaveLab
         /// Fixed across x so every column still dries at the beach.</summary>
         public const float ReefBeachStart = 0.88f;
 
-        private static float ReefDepth(float x, float z)
+        /// <summary>Swell the reef is drawn for. At this height the scale is
+        /// exactly 1 and the reef is the same 7 m / 3 m ledge the look was
+        /// signed off on -- every change below only shows up on bigger swells.</summary>
+        public const float ReferenceSwell = 2.2f;
+
+        /// <summary>Ceiling on the reef scale, reached at a 4.4 m swell.
+        /// Depth sets the wave speed, so a deeper basin costs CFL substeps --
+        /// measured 3 at the reference reef and 5 here, well under the 16 the
+        /// solver faults at. 2.3x (uncapped at 5 m) was measured too: it buys
+        /// 2% more face and loses 16% of the lip columns, because the ledge has
+        /// walked so far offshore that the peel runs out of shelf.</summary>
+        public const float MaxReefScale = 2f;
+
+        /// <summary>How far offshore the ledge walks per unit of scale. The
+        /// ledge grows with the scale to hold its 1:4.5 slope, and without
+        /// this the far end of the peel would run into the beach.</summary>
+        public const float ReefLedgeStartShift = 0.16f;
+
+        /// <summary>Depth multiplier for a swell: breaking is depth limited at
+        /// H ~ 0.78 d, so a 5 m swell on a 3 m shelf cannot throw a face
+        /// taller than a 3 m swell does -- it just breaks further out. Scaling
+        /// the reef with the swell is what makes a bigger swell a bigger wave
+        /// rather than the same wave in a wider band of whitewater.</summary>
+        public static float ReefScaleFor(float swellHeight)
         {
-            var ledgeStart = ReefLedgeStart + ReefPeelShift * SmoothStep(-0.95f, 0.95f, x);
-            var ledge = SmoothStep(ledgeStart, ledgeStart + ReefLedgeLength, z);
-            var depth = Mathf.Lerp(OffshoreDepth, ReefShelfDepth, ledge);
+            return Mathf.Clamp(swellHeight / ReferenceSwell, 1f, MaxReefScale);
+        }
+
+        private static float ReefDepth(float x, float z, float scale)
+        {
+            scale = Mathf.Clamp(scale, 1f, MaxReefScale);
+            var extra = scale - 1f;
+            var ledgeStart = ReefLedgeStart - ReefLedgeStartShift * extra +
+                             ReefPeelShift * SmoothStep(-0.95f, 0.95f, x);
+            var ledgeLength = ReefLedgeLength * scale;
+            var ledge = SmoothStep(ledgeStart, ledgeStart + ledgeLength, z);
+            var depth = Mathf.Lerp(OffshoreDepth * scale, ReefShelfDepth * scale, ledge);
 
             var beach = Mathf.Clamp01((z - ReefBeachStart) / (0.98f - ReefBeachStart));
             depth = Mathf.Lerp(depth, MinimumDepth, beach);

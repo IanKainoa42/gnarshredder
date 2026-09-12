@@ -140,6 +140,14 @@ namespace GnarShredder.WaveLab
         /// those carry a crest far too low for their depth.</summary>
         public const float BreakingDepthPerCrest = 2.5f;
 
+        /// <summary>The reef scales with the swell, and a deeper reef breaks in
+        /// deeper water. Both halves of the gate above are metres measured on
+        /// the reference 7 m basin, so they travel with it -- without this the
+        /// scaled basin would reject every breaking cell it just created.</summary>
+        public const float DefaultBreakingDepthScale = 1f;
+
+        public static float BreakingDepthScale = DefaultBreakingDepthScale;
+
         /// <summary>A pitching crest stands above still water. Swash-zone bores
         /// sit at eta~0; anchoring curls there hides the whole profile under the
         /// surface and paints flat ribbons across the shallows.</summary>
@@ -200,6 +208,7 @@ namespace GnarShredder.WaveLab
             RadiusPerFace = DefaultRadiusPerFace;
             RunTaperEnd = DefaultRunTaperEnd;
             FaceSearchDistance = DefaultFaceSearchDistance;
+            BreakingDepthScale = DefaultBreakingDepthScale;
         }
 
         /// <summary>Solver crests are flat-topped: eta holds near the peak for
@@ -234,7 +243,8 @@ namespace GnarShredder.WaveLab
                         Mathf.RoundToInt(breakers[index].y), 0, (int)BreakerPhase.Dissipated);
                     var curl = PhaseCurl(phase);
                     var cellDepth = hydrodynamics[index].x;
-                    var ceiling = Mathf.Max(MaxBreakingDepth, hydrodynamics[index].w * BreakingDepthPerCrest);
+                    var ceiling = BreakingDepthScale *
+                                  Mathf.Max(MaxBreakingDepth, hydrodynamics[index].w * BreakingDepthPerCrest);
                     if (curl <= 0f || rollers[index] < MinRollerEnergy || cellDepth > ceiling)
                     {
                         continue;
