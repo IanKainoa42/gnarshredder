@@ -151,8 +151,14 @@ namespace GnarShredder.WaveLab
         public const int EdgeMarginColumns = 2;
 
         /// <summary>The trough of a breaking wave sits up to a dozen meters
-        /// shoreward of the crest; a short probe under-measures the face.</summary>
-        private const float FaceSearchDistance = 12f;
+        /// shoreward of the crest; a short probe under-measures the face. A
+        /// bigger swell has a longer face, so this reach is a live setting the
+        /// probe can sweep -- too short and the biggest waves report a face no
+        /// taller than a small one's, too long and the probe walks into the
+        /// next wave's trough and over-measures every wave.</summary>
+        public const float DefaultFaceSearchDistance = 12f;
+
+        public static float FaceSearchDistance = DefaultFaceSearchDistance;
 
         private const int FaceSearchSteps = 16;
 
@@ -193,6 +199,7 @@ namespace GnarShredder.WaveLab
             MaxAspect = DefaultMaxAspect;
             RadiusPerFace = DefaultRadiusPerFace;
             RunTaperEnd = DefaultRunTaperEnd;
+            FaceSearchDistance = DefaultFaceSearchDistance;
         }
 
         /// <summary>Solver crests are flat-topped: eta holds near the peak for

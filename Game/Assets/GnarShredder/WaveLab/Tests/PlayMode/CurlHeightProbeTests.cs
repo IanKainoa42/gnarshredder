@@ -7,17 +7,26 @@ using UnityEngine.TestTools;
 namespace GnarShredder.WaveLab.Tests
 {
     /// <summary>
-    /// "The five-metre curls are not as tall as I expect." The face measurably
-    /// grew when the swell cap moved to 5 m; the tube apparently did not. This
-    /// probe reports, per swell height, the tallest face in the basin and the
-    /// tallest lip radius the renderer ever holds, which is enough to tell the
-    /// two candidate ceilings apart: a radius pinned at MaxRadius is the clamp,
-    /// and a radius well under it with a taller face is the face measurement.
-    /// Explicit -- it prints numbers, it does not gate anything.
+    /// "The five-metre curls are not as tall as I expect." Two ceilings can do
+    /// that, and they look identical from the outside: the MaxRadius clamp
+    /// pinning both swells to one tube, or MeasureFace running out of reach on
+    /// the taller wave and under-reporting its face. This probe separates them.
+    /// It runs at the Lip Height the complaint was made at, counts how many lip
+    /// columns sit pinned at the clamp, and re-measures the same simulated wave
+    /// through several face-search reaches -- one sim per swell, since the reach
+    /// only changes the measurement, never the water.
+    /// Explicit: it prints numbers, it gates nothing.
     /// </summary>
     [Explicit("Diagnostic probe: logs curl geometry against swell height.")]
     public sealed class CurlHeightProbeTests
     {
+        /// <summary>Ian's saved Lip Height. Every earlier probe ran at the 0.5
+        /// default, where the clamp never bites -- which is exactly why it read
+        /// clean while the device did not.</summary>
+        private const float RiddenRadiusPerFace = 0.88f;
+
+        private static readonly float[] Reaches = { 12f, 18f, 24f };
+
         [UnityTest]
         [Timeout(900000)]
         public IEnumerator CurlGeometryAgainstSwellHeight()
@@ -26,94 +35,85 @@ namespace GnarShredder.WaveLab.Tests
             var root = Object.FindFirstObjectByType<WaveLabController>();
             Assert.That(root, Is.Not.Null);
 
+            BarrelLipBuilder.RadiusPerFace = RiddenRadiusPerFace;
             foreach (var swell in new[] { 3f, 5f })
             {
                 yield return Probe(root, swell);
             }
+
+            BarrelLipBuilder.ResetToDefaults();
         }
 
         private static IEnumerator Probe(WaveLabController root, float swell)
         {
             root.SetSwellHeight(swell);
-            var peakFace = 0f;
-            var peakRadius = 0f;
-            var peakCurl = 0f;
-            var peakLipFace = 0f;
-            var lipColumns = 0;
-            var peakRoller = 0f;
-            var maxPhase = 0;
-            var breakingCells = 0;
-            var minBreakDepth = 999f;
-            var energyOk = 0;
-            var tooDeep = 0;
-            var admitted = 0;
-            var k2 = 0;
-            var k25 = 0;
-            var k3 = 0;
-            var deepEtaMax = 0f;
-            var peakFaceLength = 0f;
-            var pegged = 0;
-            LipColumn[] columns = null;
             var grid = root.Grid;
+            var reaches = Reaches.Length;
+            var columns = new LipColumn[reaches][];
+            var peakFace = new float[reaches];
+            var peakRadius = new float[reaches];
+            var lipColumns = new int[reaches];
+            var pinned = new int[reaches];
+            var pegged = new int[reaches];
+
+            for (var r = 0; r < reaches; r++)
+            {
+                columns[r] = new LipColumn[grid.Width];
+            }
 
             for (var frame = 0; frame < 2400; frame++)
             {
                 yield return null;
-                if (frame < 240) { continue; }
+                if (frame < 240)
+                {
+                    continue;
+                }
 
                 var cache = root.Query.Cache;
-                if (cache.HasData)
+                if (!cache.HasData)
                 {
-                    if (columns == null) { columns = new LipColumn[grid.Width]; }
-                    BarrelLipBuilder.ExtractColumns(
-                        grid, cache.Hydrodynamics, cache.Bathymetry, cache.Breakers, cache.Rollers, columns);
-                    for (var i = 0; i < cache.Rollers.Count; i++)
-                    {
-                        peakRoller = Mathf.Max(peakRoller, cache.Rollers[i]);
-                        var phase = Mathf.RoundToInt(cache.Breakers[i].y);
-                        maxPhase = Mathf.Max(maxPhase, phase);
-                        if (phase > 0 && phase < 5)
-                        {
-                            breakingCells++;
-                            var depth = cache.Hydrodynamics[i].x;
-                            minBreakDepth = Mathf.Min(minBreakDepth, depth);
-                            if (cache.Rollers[i] >= 0.003f)
-                            {
-                                energyOk++;
-                                var eta = cache.Hydrodynamics[i].w;
-                                if (depth > 4.5f)
-                                {
-                                    tooDeep++;
-                                    if (depth <= Mathf.Max(4.5f, eta * 2f)) { k2++; }
-                                    if (depth <= Mathf.Max(4.5f, eta * 2.5f)) { k25++; }
-                                    if (depth <= Mathf.Max(4.5f, eta * 3f)) { k3++; }
-                                    deepEtaMax = Mathf.Max(deepEtaMax, eta);
-                                }
-                                else { admitted++; }
-                            }
-                        }
-                    }
+                    continue;
+                }
 
-                    for (var x = 0; x < columns.Length; x++)
+                for (var r = 0; r < reaches; r++)
+                {
+                    BarrelLipBuilder.FaceSearchDistance = Reaches[r];
+                    BarrelLipBuilder.ExtractColumns(
+                        grid, cache.Hydrodynamics, cache.Bathymetry, cache.Breakers, cache.Rollers, columns[r]);
+
+                    for (var x = 0; x < columns[r].Length; x++)
                     {
-                        if (!columns[x].HasLip) { continue; }
-                        lipColumns++;
-                        peakRadius = Mathf.Max(peakRadius, columns[x].Radius);
-                        peakCurl = Mathf.Max(peakCurl, columns[x].Curl);
-                        peakLipFace = Mathf.Max(peakLipFace, columns[x].Eta - columns[x].TroughEta);
-                        peakFaceLength = Mathf.Max(peakFaceLength, columns[x].FaceLength);
-                        if (columns[x].FaceLength > 11.9f) { pegged++; }
+                        if (!columns[r][x].HasLip)
+                        {
+                            continue;
+                        }
+
+                        lipColumns[r]++;
+                        peakRadius[r] = Mathf.Max(peakRadius[r], columns[r][x].Radius);
+                        peakFace[r] = Mathf.Max(peakFace[r], columns[r][x].Eta - columns[r][x].TroughEta);
+                        if (columns[r][x].Radius >= BarrelLipBuilder.MaxRadius - 0.01f)
+                        {
+                            pinned[r]++;
+                        }
+
+                        if (columns[r][x].FaceLength > Reaches[r] - 0.1f)
+                        {
+                            pegged[r]++;
+                        }
                     }
                 }
             }
 
-            Debug.Log($"PROBE swell={swell:F2} basinFace={peakFace:F3} lipFace={peakLipFace:F3} " +
-                      $"radius={peakRadius:F3} curl={peakCurl:F3} lipCols={lipColumns} " +
-                      $"maxRadius={BarrelLipBuilder.MaxRadius:F2} radiusPerFace={BarrelLipBuilder.RadiusPerFace:F2} " +
-                      $"peakRoller={peakRoller:F5} maxPhase={maxPhase} breakingCells={breakingCells} " +
-                      $"minBreakDepth={minBreakDepth:F2} energyOk={energyOk} tooDeep={tooDeep} admitted={admitted} " +
-                      $"k2={k2} k25={k25} k3={k3} deepEtaMax={deepEtaMax:F2} " +
-                      $"peakFaceLength={peakFaceLength:F2} pegged={pegged}");
+            BarrelLipBuilder.FaceSearchDistance = BarrelLipBuilder.DefaultFaceSearchDistance;
+            for (var r = 0; r < reaches; r++)
+            {
+                var peggedPercent = lipColumns[r] > 0 ? 100f * pegged[r] / lipColumns[r] : 0f;
+                var pinnedPercent = lipColumns[r] > 0 ? 100f * pinned[r] / lipColumns[r] : 0f;
+                Debug.Log($"PROBE swell={swell:F1} reach={Reaches[r]:F0} lipFace={peakFace[r]:F3} " +
+                          $"radius={peakRadius[r]:F3} lipCols={lipColumns[r]} " +
+                          $"pinned={pinnedPercent:F1}% pegged={peggedPercent:F1}% " +
+                          $"radiusPerFace={BarrelLipBuilder.RadiusPerFace:F2} maxRadius={BarrelLipBuilder.MaxRadius:F2}");
+            }
         }
     }
 }
