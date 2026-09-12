@@ -708,9 +708,12 @@ namespace GnarShredder.WaveLab
         // the envelope has to stay obvious in daylight.
         private void DrawZone(OarSide side, Localization.Key label)
         {
-            const float RestAlpha = 0.34f;
+            // Resting is a hint, not a control: a third of the wash was still
+            // reading as UI over the wave. Held is untouched -- the stroke has
+            // to be unmistakable the instant a thumb lands.
+            const float RestAlpha = 0.22f;
             const float HeldAlpha = 1f;
-            const float RestCaptionAlpha = 0.16f;
+            const float RestCaptionAlpha = 0.1f;
             const float HeldCaptionAlpha = 0.85f;
 
             var rect = OarZones.Zone(_guiSafe, side);
@@ -746,16 +749,15 @@ namespace GnarShredder.WaveLab
                 normal = { textColor = Color.white }
             };
 
-            _zoneTexture = MakePanel(48, 3, new Color(0.55f, 0.85f, 1f, 0.25f));
+            _zoneTexture = MakePanel(48, new Color(0.55f, 0.85f, 1f, 0.25f));
         }
 
-        // A flat wash with a brighter rim, baked into one small texture and
-        // stretched. IMGUI has no rounded-rect or outline primitive, and the
-        // rim is what makes the two halves read as two controls rather than as
-        // a tint over the bottom of the screen. Point-filtered and drawn
-        // unstretched at the corners is overkill here — the border is a
-        // deliberate soft glow at this scale.
-        private static Texture2D MakePanel(int size, int border, Color color)
+        // A wash that dissolves at its own rim, baked into one small texture
+        // and stretched. This used to draw a brighter border, which is what
+        // made the two halves read as two controls -- but a rim is chrome, and
+        // the zones are meant to be felt rather than looked at. The fade does
+        // the same separating job without drawing a line on the water.
+        private static Texture2D MakePanel(int size, Color color)
         {
             var texture = new Texture2D(size, size, TextureFormat.RGBA32, false)
             {
@@ -763,13 +765,18 @@ namespace GnarShredder.WaveLab
                 filterMode = FilterMode.Bilinear
             };
 
+            // Only the outer quarter dissolves; the middle stays flat so the
+            // zone still has a body to see when it lights up under a thumb.
+            const float Feather = 0.25f;
             for (var y = 0; y < size; y++)
             {
                 for (var x = 0; x < size; x++)
                 {
-                    var edge = Mathf.Min(Mathf.Min(x, y), Mathf.Min(size - 1 - x, size - 1 - y));
-                    var alpha = edge < border ? color.a * 3.4f : color.a;
-                    texture.SetPixel(x, y, new Color(color.r, color.g, color.b, Mathf.Clamp01(alpha)));
+                    var u = (x + 0.5f) / size;
+                    var v = (y + 0.5f) / size;
+                    var edge = Mathf.Min(Mathf.Min(u, 1f - u), Mathf.Min(v, 1f - v));
+                    var fade = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(edge / Feather));
+                    texture.SetPixel(x, y, new Color(color.r, color.g, color.b, color.a * fade));
                 }
             }
 

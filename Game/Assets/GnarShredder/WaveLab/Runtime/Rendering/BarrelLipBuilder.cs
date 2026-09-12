@@ -89,7 +89,15 @@ namespace GnarShredder.WaveLab
 
         public const float MinCurl = 0.08f;
         public const float MinRadius = 0.25f;
-        public const float MaxRadius = 4.2f;
+
+        /// <summary>Runaway guard on the vertical semi-axis, not a size setting.
+        /// It was 4.2, which a 5 m swell reaches at a Lip Height of 0.75 and
+        /// under -- so at the top of that dial a 5 m wave and a 3 m wave threw
+        /// exactly the same tube, both pinned here. Raised clear of the top of
+        /// the swell slider at the top of the dial so the curl grows with the
+        /// wave over the whole range instead of flattening out partway up
+        /// it.</summary>
+        public const float MaxRadius = 6.5f;
 
         /// <summary>Horizontal semi-axis as a fraction of the measured face
         /// length. Face length is the run of the shoaling slope, not the size of
@@ -116,9 +124,21 @@ namespace GnarShredder.WaveLab
         public const float MinRollerEnergy = 0.003f;
 
         /// <summary>Depth-limited breaking only: lips exist where shoaling makes
-        /// the wave break, never on wave-maker fronts crossing the 7 m basin. A
-        /// 3 m swell breaks near 4 m of water, so the gate sits above that.</summary>
+        /// the wave break, never on wave-maker fronts crossing the 7 m basin.
+        /// This is the floor of that gate -- a 3 m swell breaks near 4 m of
+        /// water, so it sits above that.</summary>
         public const float MaxBreakingDepth = 4.5f;
+
+        /// <summary>A flat ceiling was the whole reason the biggest waves threw
+        /// no curl. Breaking depth scales with the wave: a 5 m swell breaks
+        /// near 6.5 m of water, so 4.5 m rejected every one of its breaking
+        /// cells and the lip only appeared once the wave had been ground down
+        /// into the shallows -- by which point its face was no taller than a
+        /// 3 m swell's. Depth is admitted against the crest standing in it
+        /// instead, which lets the ceiling grow with the swell while still
+        /// rejecting the deep-basin fronts the flat gate existed to reject:
+        /// those carry a crest far too low for their depth.</summary>
+        public const float BreakingDepthPerCrest = 2.5f;
 
         /// <summary>A pitching crest stands above still water. Swash-zone bores
         /// sit at eta~0; anchoring curls there hides the whole profile under the
@@ -206,8 +226,9 @@ namespace GnarShredder.WaveLab
                     var phase = (BreakerPhase)Mathf.Clamp(
                         Mathf.RoundToInt(breakers[index].y), 0, (int)BreakerPhase.Dissipated);
                     var curl = PhaseCurl(phase);
-                    if (curl <= 0f || rollers[index] < MinRollerEnergy ||
-                        hydrodynamics[index].x > MaxBreakingDepth)
+                    var cellDepth = hydrodynamics[index].x;
+                    var ceiling = Mathf.Max(MaxBreakingDepth, hydrodynamics[index].w * BreakingDepthPerCrest);
+                    if (curl <= 0f || rollers[index] < MinRollerEnergy || cellDepth > ceiling)
                     {
                         continue;
                     }

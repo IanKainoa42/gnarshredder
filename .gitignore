@@ -42,3 +42,6 @@ Game/mono_crash.*.json
 
 # Agent workspace
 .learnings/
+
+# Scratch staging for build_ios.sh package relocation
+.build-temp/

@@ -224,22 +224,6 @@ namespace GnarShredder.WaveLab
 
             ApplyNeon();
             WaveLabFrameCapture.AttachIfRequested(gameObject);
-            if (WaveLabPlatform.HasTouch)
-            {
-                // Turning hard means leaning the device hard, and a hard lean
-                // walks straight into iOS's own autorotation threshold: the
-                // screen spins mid-turn and the tilt basis flips under the
-                // rider. Pin whichever landscape the app came up in so a lean
-                // stays a lean however far it goes.
-                var landscape = Screen.orientation == ScreenOrientation.LandscapeRight
-                    ? ScreenOrientation.LandscapeRight
-                    : ScreenOrientation.LandscapeLeft;
-                Screen.autorotateToPortrait = false;
-                Screen.autorotateToPortraitUpsideDown = false;
-                Screen.autorotateToLandscapeLeft = false;
-                Screen.autorotateToLandscapeRight = false;
-                Screen.orientation = landscape;
-            }
 
             if (Application.isMobilePlatform)
             {

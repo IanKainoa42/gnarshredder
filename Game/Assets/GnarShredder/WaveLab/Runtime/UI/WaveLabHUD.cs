@@ -51,6 +51,8 @@ namespace GnarShredder.WaveLab
         private static GUIStyle _chipStyle;
         private static GUIStyle _buttonStyle;
         private static GUIStyle _activeStyle;
+        private static GUIStyle _dockStyle;
+        private static GUIStyle _dockActiveStyle;
         private static GUIStyle _labelStyle;
         private static GUIStyle _valueStyle;
         private static GUIStyle _headerStyle;
@@ -357,6 +359,13 @@ namespace GnarShredder.WaveLab
         private static bool Press(Rect rect, string text, bool active = false) =>
             GUI.Button(rect, text, active ? _activeStyle : _buttonStyle);
 
+        /// <summary>The closed dock sits on the wave, not on a panel, so
+        /// its buttons carry no border and no hard edge: the fill fades out
+        /// into the water the way the oar zones do. Chrome on top of the
+        /// ride is the thing being removed here.</summary>
+        private static bool DockPress(Rect rect, string text, bool active = false) =>
+            GUI.Button(rect, text, active ? _dockActiveStyle : _dockStyle);
+
         /// <summary>Sheet state is static so the layout helpers stay callable
         /// without an instance, which means it also outlives a scene load. A
         /// second load would otherwise inherit whatever tab and scroll offset
@@ -421,18 +430,18 @@ namespace GnarShredder.WaveLab
             // lift sits on the closed dock beside Menu rather than three taps
             // down a tab. It moves the board only -- the wave keeps coming.
             var cells = controller.Surfer != null ? 3 : 2;
-            if (Press(Cell(dock, 0, cells), Localization.Get(Localization.Key.ButtonMenu)))
+            if (DockPress(Cell(dock, 0, cells), Localization.Get(Localization.Key.ButtonMenu)))
             {
                 _open = true;
             }
 
-            if (cells == 3 && Press(Cell(dock, 1, cells), Localization.Get(Localization.Key.ButtonPaddleOut)))
+            if (cells == 3 && DockPress(Cell(dock, 1, cells), Localization.Get(Localization.Key.ButtonPaddleOut)))
             {
                 controller.PaddleOut();
             }
 
             var pauseKey = controller.IsPaused ? Localization.Key.ButtonResume : Localization.Key.ButtonPause;
-            if (Press(Cell(dock, cells - 1, cells), Localization.Get(pauseKey), controller.IsPaused))
+            if (DockPress(Cell(dock, cells - 1, cells), Localization.Get(pauseKey), controller.IsPaused))
             {
                 controller.TogglePause();
             }
@@ -1397,6 +1406,27 @@ namespace GnarShredder.WaveLab
                 active = { background = MakeTexture(new Color(0.16f, 0.58f, 0.82f, 0.98f)), textColor = Color.white },
                 fontStyle = FontStyle.Bold
             };
+            // Borderless and feathered: a zero border stops IMGUI nine-slicing
+            // the skin's framed background in, and the fade texture carries the
+            // fill out to nothing at the rim, so the dock reads as a lit patch
+            // of water rather than a control panel bolted over the wave.
+            var dockFill = MakeFadeTexture(64, new Color(0.05f, 0.16f, 0.24f, 0.72f));
+            var dockLit = MakeFadeTexture(64, new Color(0.1f, 0.42f, 0.62f, 0.85f));
+            _dockStyle = new GUIStyle(_buttonStyle)
+            {
+                border = new RectOffset(0, 0, 0, 0),
+                normal = { background = dockFill, textColor = new Color(0.85f, 0.95f, 1f, 0.95f) },
+                hover = { background = dockLit, textColor = Color.white },
+                active = { background = dockLit, textColor = Color.white },
+                focused = { background = dockFill, textColor = new Color(0.85f, 0.95f, 1f, 0.95f) }
+            };
+            _dockActiveStyle = new GUIStyle(_dockStyle)
+            {
+                normal = { background = dockLit, textColor = Color.white },
+                hover = { background = dockLit, textColor = Color.white },
+                active = { background = dockLit, textColor = Color.white },
+                fontStyle = FontStyle.Bold
+            };
             _labelStyle = new GUIStyle(GUI.skin.label)
             {
                 fontSize = isTouch ? 17 : 16,
@@ -1438,6 +1468,36 @@ namespace GnarShredder.WaveLab
         {
             var texture = new Texture2D(1, 1);
             texture.SetPixel(0, 0, color);
+            texture.Apply();
+            return texture;
+        }
+
+        /// <summary>A square fill whose alpha falls to nothing at the rim.
+        /// Stretched across a button it gives a soft-edged wash with no outline
+        /// to draw the eye -- the opposite of the skin's framed background.</summary>
+        private static Texture2D MakeFadeTexture(int size, Color color)
+        {
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+
+            // The plateau keeps the middle at full strength so the label stays
+            // readable; only the outer fifth dissolves.
+            const float Feather = 0.2f;
+            for (var y = 0; y < size; y++)
+            {
+                for (var x = 0; x < size; x++)
+                {
+                    var u = (x + 0.5f) / size;
+                    var v = (y + 0.5f) / size;
+                    var edge = Mathf.Min(Mathf.Min(u, 1f - u), Mathf.Min(v, 1f - v));
+                    var fade = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(edge / Feather));
+                    texture.SetPixel(x, y, new Color(color.r, color.g, color.b, color.a * fade));
+                }
+            }
+
             texture.Apply();
             return texture;
         }
