@@ -26,8 +26,16 @@ namespace GnarShredder.WaveLab
         /// <summary>Composure comes back over two seconds of clean riding.</summary>
         public const float RecoverRate = 0.5f;
 
-        /// <summary>How long the rider is in the water before remounting.</summary>
-        public const float RecoverySeconds = 2.5f;
+        /// <summary>How long the rider is in the water before remounting, from
+        /// a stumble to a full beating. A clip has to hand the wave back almost
+        /// at once or it reads as a punishment for nothing; going over the falls
+        /// on a big one has to hold them under long enough to be worth
+        /// avoiding.</summary>
+        public const float MinRecoverySeconds = 1.4f;
+
+        public static float MaxRecoverySeconds = DefaultMaxRecoverySeconds;
+
+        public const float DefaultMaxRecoverySeconds = 4.2f;
 
         /// <summary>How long a fall stays in progress after the rider's pose
         /// stops being a standing one. The pose is re-derived from board speed
@@ -137,6 +145,131 @@ namespace GnarShredder.WaveLab
         {
             var excess = Mathf.Max(0f, stress - Tolerance);
             return excess > 0f ? 1f / (excess * excess * DrainRate) : float.PositiveInfinity;
+        }
+
+        // --- The lip on the body -------------------------------------------
+        //
+        // Deliberately not a stress. The square-law drain above exists so that
+        // no spike throws a rider, and a barrel landing on somebody's chest is
+        // precisely the spike that must. It also sits outside the crouch
+        // discount: folding up small is the most stable stance there is against
+        // a rail or a bore, and no help at all against water landing on your
+        // head.
+
+        /// <summary>Severity at which the water simply takes the rider. No
+        /// meter, no curve — it landed on them.</summary>
+        public static float KnockdownSeverity = DefaultKnockdownSeverity;
+
+        public const float DefaultKnockdownSeverity = 0.55f;
+
+        /// <summary>Below this the lip is spray on the back and costs nothing.</summary>
+        public static float StaggerSeverity = DefaultStaggerSeverity;
+
+        public const float DefaultStaggerSeverity = 0.12f;
+
+        /// <summary>Balance per second a hit just short of a knockdown costs. A
+        /// rider is under a lip for about half a second — the landing zone is a
+        /// couple of metres wide and the water arrives at several metres a
+        /// second — so this is set so that half a second mid-band costs about
+        /// two thirds of the meter: one clip is ridable, a second one on what is
+        /// left is not. That is the whole point of a stagger.</summary>
+        public const float StaggerDrain = 2.6f;
+
+        /// <summary>Severity that counts as the worst hit in the ocean. Caps how
+        /// violent a tumble can get, so an outlier column cannot fling a rider
+        /// across the pool.</summary>
+        public const float SeverityCeiling = 1.2f;
+
+        /// <summary>The impact a fall off the balance meter alone carries — a
+        /// pearl, a rail, a bore. Keeps those tumbles at the weight they have
+        /// always had instead of downgrading them to a stumble.</summary>
+        public const float BaseImpact = 0.3f;
+
+        /// <summary>Did that hit take them outright?</summary>
+        public static bool Knockdown(float severity)
+        {
+            return severity >= KnockdownSeverity;
+        }
+
+        /// <summary>A hit that breaks the stance without ending the ride. The
+        /// rider drops into the crouch and can ride out of it.</summary>
+        public static bool Staggers(float severity)
+        {
+            return severity > StaggerSeverity && severity < KnockdownSeverity;
+        }
+
+        /// <summary>Balance after a frame under a lip that did not take them
+        /// outright. Zero at a knockdown, untouched below a stagger.</summary>
+        public static float StepLipHit(float balance, float severity, float deltaTime)
+        {
+            if (Knockdown(severity))
+            {
+                return 0f;
+            }
+
+            var span = Mathf.Max(KnockdownSeverity - StaggerSeverity, 1e-4f);
+            var share = (severity - StaggerSeverity) / span;
+            if (share <= 0f)
+            {
+                return Mathf.Clamp01(balance);
+            }
+
+            return Mathf.Clamp01(balance - share * StaggerDrain * deltaTime);
+        }
+
+        /// <summary>How hard that hit was, 0 to 1 — the single number every
+        /// part of the tumble is scaled by.</summary>
+        public static float Impact(float severity)
+        {
+            return Mathf.Clamp01(severity / Mathf.Max(SeverityCeiling, 1e-4f));
+        }
+
+        public static float RecoveryFor(float impact)
+        {
+            return Mathf.Lerp(MinRecoverySeconds, MaxRecoverySeconds, Mathf.Clamp01(impact));
+        }
+
+        /// <summary>How hard the rider is thrown off the board, m/s.</summary>
+        public const float MinThrowSpeed = 1f;
+
+        public static float MaxThrowSpeed = DefaultMaxThrowSpeed;
+
+        public const float DefaultMaxThrowSpeed = 5f;
+
+        public static float ThrowFor(float impact)
+        {
+            return Mathf.Lerp(MinThrowSpeed, MaxThrowSpeed, Mathf.Clamp01(impact));
+        }
+
+        /// <summary>How far the hit picks them up off the deck, m/s.</summary>
+        public const float MinLiftSpeed = 0.8f;
+
+        public const float MaxLiftSpeed = 3.2f;
+
+        public static float LiftFor(float impact)
+        {
+            return Mathf.Lerp(MinLiftSpeed, MaxLiftSpeed, Mathf.Clamp01(impact));
+        }
+
+        /// <summary>Tumble rate, degrees per second.</summary>
+        public const float MinSpinDegrees = 220f;
+
+        public static float MaxSpinDegrees = DefaultMaxSpinDegrees;
+
+        public const float DefaultMaxSpinDegrees = 900f;
+
+        public static float SpinFor(float impact)
+        {
+            return Mathf.Lerp(MinSpinDegrees, MaxSpinDegrees, Mathf.Clamp01(impact));
+        }
+
+        public static void ResetToDefaults()
+        {
+            KnockdownSeverity = DefaultKnockdownSeverity;
+            StaggerSeverity = DefaultStaggerSeverity;
+            MaxRecoverySeconds = DefaultMaxRecoverySeconds;
+            MaxThrowSpeed = DefaultMaxThrowSpeed;
+            MaxSpinDegrees = DefaultMaxSpinDegrees;
         }
     }
 }

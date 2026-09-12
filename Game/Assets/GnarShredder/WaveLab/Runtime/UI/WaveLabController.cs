@@ -490,6 +490,13 @@ namespace GnarShredder.WaveLab
                 $"eta={centre.SurfaceHeight:F2} slope={slope:F3} depth={centre.Depth:F2} " +
                 $"brk={centre.BreakerPhase} roller={centre.RollerEnergy:F3} sub={Surfer.SubmergedFraction:F2} " +
                 $"paddle={Surfer.PaddleEffort:F2} sprint={Surfer.Sprinting} z={board.z:F1} " +
+                // The lip is measured off drawn geometry rather than the height
+                // field, so "is it firing at all" cannot be answered by any
+                // water probe. Printed here because a severity stuck at 0.00
+                // through a barrel and a severity of 0.00 because there is no
+                // barrel look identical from the outside.
+                $"lip={(Rider == null ? 0f : Rider.LipSeverity):F2} " +
+                $"lipbody={(Rider == null ? 0f : Rider.LipBodyFraction):F2} " +
                 $"profile=[{profile}]");
         }
 
@@ -1012,6 +1019,10 @@ namespace GnarShredder.WaveLab
             Surfer = SurferRig.Build(transform, _query, preset, Grid, Stance);
             _surferObject = Surfer.gameObject;
             _rider = Surfer.GetComponentInChildren<StickRider>();
+            // The lip is the only thing that knows water is hanging over the
+            // rider's head: the heightfield is single-valued, so at their own
+            // position it reports the low face they are standing on.
+            _rider?.BindLip(_barrelRenderer);
             CameraRig?.SetFollowTarget(Surfer.transform);
 
             // "There's no surfer" has been reported five times and has never

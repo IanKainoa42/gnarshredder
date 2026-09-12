@@ -164,6 +164,36 @@ namespace GnarShredder.WaveLab.Tests
         }
 
         [Test]
+        public void TheShoulderOfABarrelStillHitsWithItsOwnCurl()
+        {
+            // The feather is there to stop the water shader's bilinear read
+            // tearing wedges off a strip end — a rendering artefact, not thinner
+            // water. Gameplay asks DrawsLip whether a lip is there and then
+            // takes the column's own curl, so a rider two columns in from the
+            // shoulder is hit by a full barrel rather than a third of one.
+            var columns = new LipColumn[Grid.Width];
+            for (var x = 0; x < Grid.Width; x++)
+            {
+                columns[x] = FullCurlColumn(crestZ: 0.5f, radius: 0.5f);
+            }
+
+            var pixels = new Color[Grid.Width];
+            BarrelLipBuilder.WriteFaceColumns(columns, pixels);
+
+            Assert.That(BarrelLipBuilder.DrawsLip(pixels, 0), Is.False, "nothing is drawn at the strip end");
+            for (var x = 1; x <= 6; x++)
+            {
+                Assert.That(BarrelLipBuilder.DrawsLip(pixels, x), Is.True, $"column {x} draws a lip");
+                Assert.That(columns[x].Curl, Is.EqualTo(1f), $"column {x} hits with a full curl");
+            }
+
+            Assert.That(pixels[1].b, Is.LessThan(columns[1].Curl),
+                "the drawn strength is feathered even where the curl is not");
+            Assert.That(BarrelLipBuilder.DrawsLip(pixels, -1), Is.False);
+            Assert.That(BarrelLipBuilder.DrawsLip(pixels, Grid.Width), Is.False);
+        }
+
+        [Test]
         public void TinyFaceProducesNoLipAtAll()
         {
             // A 5 cm crest is swash, not a wave: below MinCrestEta nothing is

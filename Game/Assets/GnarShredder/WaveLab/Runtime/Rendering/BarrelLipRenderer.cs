@@ -116,6 +116,43 @@ namespace GnarShredder.WaveLab
         /// drawn, feathered to zero over the last columns of a strip.</summary>
         public float DrawnCurl(int x) => _facePixels[x].b;
 
+        /// <summary>The lip column standing over a world position, if one is
+        /// drawn there — so a rider can only be felled by a barrel the player
+        /// actually watched land on them. <paramref name="crest"/> is the world x
+        /// of that column paired with its crest z.
+        ///
+        /// The drawn curl gates this but deliberately does not replace the
+        /// column's own: <see cref="BarrelLipBuilder.WriteFaceColumns"/> fades
+        /// the strength to zero over the last three columns of every strip, and
+        /// that fade exists to stop the water shader's bilinear read tearing
+        /// wedges off the strip ends. It is a rendering artefact, not thinner
+        /// water. Handing it to the rider would make the lip three times weaker
+        /// exactly at the shoulder of the barrel — which is where it is ridden.</summary>
+        public bool TryDrawnColumn(Vector3 world, out LipColumn column, out Vector2 crest)
+        {
+            column = default;
+            crest = new Vector2(world.x, world.z);
+            if (_mesh == null)
+            {
+                return false;
+            }
+
+            var cell = _grid.WorldToCell(new Vector2(world.x, world.z));
+            if (cell.x < 0 || cell.x >= _grid.Width)
+            {
+                return false;
+            }
+
+            if (!BarrelLipBuilder.DrawsLip(_facePixels, cell.x))
+            {
+                return false;
+            }
+
+            column = _smoothedTwice[cell.x];
+            crest = new Vector2(_grid.CellToWorld(cell.x, 0).x, column.CrestZ);
+            return column.HasLip;
+        }
+
         private static float _globalMeshVisible = 1f;
 
         public static float MeshVisibleValue

@@ -129,6 +129,30 @@ namespace GnarShredder.WaveLab
             new Dial("Wave Lip", "lipRunLength", "Lip Run Length", 3f, 25f, "0.0",
                 () => BarrelLipBuilder.RunTaperEnd, v => BarrelLipBuilder.RunTaperEnd = v, BarrelLipBuilder.DefaultRunTaperEnd),
 
+            // Wipeout: what it takes for the lip to knock the rider down, and
+            // how violently it does it. The first four measure the hit (gain,
+            // how far the water reaches past where it lands, and the wave size
+            // and closing speed that count as "full"); the last five decide what
+            // the hit costs.
+            new Dial("Wipeout", "lipBite", "Lip Bite", 0f, 3f, "0.00",
+                () => LipImpact.Bite, v => LipImpact.Bite = v, LipImpact.DefaultBite),
+            new Dial("Wipeout", "lipReach", "Lip Reach", 0.2f, 4f, "0.00",
+                () => LipImpact.Reach, v => LipImpact.Reach = v, LipImpact.DefaultReach),
+            new Dial("Wipeout", "lipSizeRef", "Lip Size Ref", 0.5f, 4f, "0.00",
+                () => LipImpact.SizeReference, v => LipImpact.SizeReference = v, LipImpact.DefaultSizeReference),
+            new Dial("Wipeout", "lipClosingRef", "Lip Closing Ref", 2f, 12f, "0.0",
+                () => LipImpact.ClosingReference, v => LipImpact.ClosingReference = v, LipImpact.DefaultClosingReference),
+            new Dial("Wipeout", "knockdown", "Knockdown Severity", 0.1f, 1.5f, "0.00",
+                () => WipeoutSolver.KnockdownSeverity, v => WipeoutSolver.KnockdownSeverity = v, WipeoutSolver.DefaultKnockdownSeverity),
+            new Dial("Wipeout", "stagger", "Stagger Severity", 0.02f, 0.6f, "0.00",
+                () => WipeoutSolver.StaggerSeverity, v => WipeoutSolver.StaggerSeverity = v, WipeoutSolver.DefaultStaggerSeverity),
+            new Dial("Wipeout", "tumbleThrow", "Tumble Throw", 1f, 12f, "0.0",
+                () => WipeoutSolver.MaxThrowSpeed, v => WipeoutSolver.MaxThrowSpeed = v, WipeoutSolver.DefaultMaxThrowSpeed),
+            new Dial("Wipeout", "tumbleSpin", "Tumble Spin", 220f, 1800f, "0",
+                () => WipeoutSolver.MaxSpinDegrees, v => WipeoutSolver.MaxSpinDegrees = v, WipeoutSolver.DefaultMaxSpinDegrees),
+            new Dial("Wipeout", "holdDown", "Hold Down", 1.4f, 8f, "0.0",
+                () => WipeoutSolver.MaxRecoverySeconds, v => WipeoutSolver.MaxRecoverySeconds = v, WipeoutSolver.DefaultMaxRecoverySeconds),
+
             // Turning. The group Ian reaches for first: "very sharp and slows
             // you down" was every one of these compounding at once.
             new Dial("Turning", "steerTorque", "Steer Torque", 0f, 800f, "0",

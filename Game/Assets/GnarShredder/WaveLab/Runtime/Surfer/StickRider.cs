@@ -91,8 +91,22 @@ namespace GnarShredder.WaveLab
         /// <summary>How deep the wash holds the rider's root below the surface.</summary>
         private const float WashDepth = 0.35f;
 
+        /// <summary>How much of the throw a lip hit aims shoreward, on top of
+        /// the shove off the rail. The rail decides which way a rider falls; the
+        /// lip decides how far in front of the wave they land.</summary>
+        private const float LipShoveShare = 0.8f;
+
+        /// <summary>Standing height used when the rig has not been built yet —
+        /// thigh plus shin plus chest plus head, near enough.</summary>
+        private const float StandingHeight = 1.5f;
+
+        /// <summary>Half the head, so the body segment ends at the crown rather
+        /// than the neck joint.</summary>
+        private const float HeadTopOffset = 0.12f;
+
         private SurfboardBody _board;
         private WaterQueryService _water;
+        private BarrelLipRenderer _lip;
         private Material _material;
         private float _rideTimer;
 
@@ -136,6 +150,17 @@ namespace GnarShredder.WaveLab
         /// hold the riding shot on somebody being rag-dolled.</summary>
         public bool Wiped => _wipeoutTimer > 0f;
 
+        /// <summary>How hard the lip is landing on the rider's body this frame.
+        /// Zero clear of the curl, about <see
+        /// cref="WipeoutSolver.KnockdownSeverity"/> when it has them. Read by
+        /// the HUD, and the reason a wipeout under the lip is violent rather
+        /// than the same polite spill as running the nose under.</summary>
+        public float LipSeverity { get; private set; }
+
+        /// <summary>Fraction of the rider's body the falling water covered on
+        /// the last measured hit. Diagnostic.</summary>
+        public float LipBodyFraction { get; private set; }
+
         /// <summary>Whether a pop-up would actually be accepted right now: the
         /// board is running with a wave and carrying enough speed for
         /// <see cref="RiderPoseSolver"/> to stand the rider up. The gesture
@@ -154,6 +179,16 @@ namespace GnarShredder.WaveLab
         public void BindWater(WaterQueryService water)
         {
             _water = water;
+        }
+
+        /// <summary>The overturning lip, so the rider can be hit by it. The
+        /// heightfield cannot fold over itself, so this geometry is the only
+        /// description of water hanging above the rider's head — see
+        /// <see cref="LipImpact"/>. Optional: without it the rider simply never
+        /// takes a lip hit.</summary>
+        public void BindLip(BarrelLipRenderer lip)
+        {
+            _lip = lip;
         }
 
         public void Awake()
@@ -243,10 +278,42 @@ namespace GnarShredder.WaveLab
                     Stress *= CrouchStressRelief;
                 }
                 Balance = WipeoutSolver.Step(Balance, Stress, Time.deltaTime);
+
+                // The lip is measured after the crouch discount and kept out of
+                // the stress budget on purpose. That budget's square-law drain
+                // exists so no spike can throw a rider, and several tonnes of
+                // water landing on somebody's chest is exactly the spike that
+                // has to — a crouch is the most stable stance there is against a
+                // rail, and no help at all against the ceiling coming down.
+                var hit = MeasureLipHit();
+                LipSeverity = footed ? hit.Severity : 0f;
+                LipBodyFraction = footed ? hit.BodyFraction : 0f;
+                if (footed && WipeoutSolver.Knockdown(LipSeverity))
+                {
+                    BeginWipeout(WipeoutSolver.Impact(LipSeverity), hit.Push);
+                    return;
+                }
+
+                if (footed)
+                {
+                    Balance = WipeoutSolver.StepLipHit(Balance, LipSeverity, Time.deltaTime);
+                }
+
                 if (Balance <= 0f && footed)
                 {
-                    BeginWipeout();
+                    var impact = Mathf.Max(WipeoutSolver.BaseImpact, WipeoutSolver.Impact(LipSeverity));
+                    BeginWipeout(impact, hit.Push);
                     return;
+                }
+
+                // Clipped but still aboard: the stance breaks and they ride it
+                // out of a crouch. Restarting the crouch dwell rather than
+                // writing the pose is what makes it stick — the solver re-derives
+                // the pose every frame and would stand them straight back up.
+                if (footed && WipeoutSolver.Staggers(LipSeverity) && StandsOnTheBoard(Pose))
+                {
+                    _standSeconds = 0f;
+                    Pose = RiderPose.PopUp;
                 }
             }
 
@@ -260,17 +327,82 @@ namespace GnarShredder.WaveLab
             return pose == RiderPose.PopUp || pose == RiderPose.Riding || pose == RiderPose.Carving;
         }
 
-        private void BeginWipeout()
+        /// <summary>What the drawn lip is doing to this rider's body. Measured
+        /// against the real rig — the feet on the deck and the top of the head —
+        /// so a crouched rider genuinely presents less of themselves to it.</summary>
+        private LipHit MeasureLipHit()
         {
-            _wipeoutTimer = WipeoutSolver.RecoverySeconds;
+            if (_lip == null || _board == null)
+            {
+                return default;
+            }
+
+            var position = transform.position;
+            if (!_lip.TryDrawnColumn(position, out var column, out var crest))
+            {
+                return default;
+            }
+
+            // Both sides are taken as drawn, in world space. The rider root
+            // carries SurferRig.VisualLift and the lip mesh does not, so this
+            // comparison is the one the player is looking at — do not "correct"
+            // the lift out of it without also displacing the lip.
+            var bottom = position.y;
+            var top = _head != null ? _head.position.y + HeadTopOffset : bottom + StandingHeight;
+            var sample = _board.CenterSample;
+            var velocity = _board.Body != null ? _board.Body.linearVelocity : Vector3.zero;
+            return LipImpact.Measure(
+                column, crest, position, bottom, top, velocity, Celerity(sample));
+        }
+
+        /// <summary>How fast the wave is running where the board is. The crest
+        /// sheet knows when it is alive; otherwise shallow-water speed from the
+        /// total depth, which is the same measure the lip renderer is led by.</summary>
+        private static float Celerity(WaveSample sample)
+        {
+            if (!sample.IsValid)
+            {
+                return 0f;
+            }
+
+            if (sample.HasCrestSheet)
+            {
+                var crest = new Vector2(sample.CrestVelocity.x, sample.CrestVelocity.z);
+                if (crest.sqrMagnitude > 1e-4f)
+                {
+                    return crest.magnitude;
+                }
+            }
+
+            return Mathf.Sqrt(9.81f * Mathf.Max(0.05f, sample.Depth + sample.SurfaceHeight));
+        }
+
+        /// <summary>Puts the rider in the water. <paramref name="impact"/> is how
+        /// hard they were hit, 0 to 1: it sets how far they are thrown, how fast
+        /// they tumble and how long the wash keeps them, so a clip is a stumble
+        /// and a barrel to the chest is a beating. <paramref name="push"/> is the
+        /// direction the water was travelling, zero for a fall that was nobody's
+        /// fault but the rider's.</summary>
+        private void BeginWipeout(float impact, Vector3 push)
+        {
+            impact = Mathf.Clamp01(impact);
+            _wipeoutTimer = WipeoutSolver.RecoveryFor(impact);
 
             // The deck's normal is where the rider's weight is not: a board
             // rolled onto its right rail throws them off to the left.
             var lean = Vector3.ProjectOnPlane(_board.transform.up, Vector3.up);
             var away = lean.sqrMagnitude > 1e-3f ? -lean.normalized : _board.transform.forward;
             var velocity = _board.Body != null ? _board.Body.linearVelocity : Vector3.zero;
-            _tumbleVelocity = velocity + away * 1.6f + Vector3.up * 1.2f;
-            _tumbleSpin = Vector3.Cross(Vector3.up, away).normalized * 320f;
+            var shove = Vector3.ProjectOnPlane(push, Vector3.up);
+            shove = shove.sqrMagnitude > 1e-6f ? shove.normalized : Vector3.zero;
+            var throwSpeed = WipeoutSolver.ThrowFor(impact);
+            var thrown = away * throwSpeed + shove * (throwSpeed * LipShoveShare);
+            _tumbleVelocity = velocity + thrown + Vector3.up * WipeoutSolver.LiftFor(impact);
+            // Tumble about an axis across whichever way they were actually
+            // thrown, so a rider driven shoreward by the lip goes over the falls
+            // rather than cartwheeling off the rail they were not on.
+            var axis = thrown.sqrMagnitude > 1e-6f ? thrown.normalized : away;
+            _tumbleSpin = Vector3.Cross(Vector3.up, axis).normalized * WipeoutSolver.SpinFor(impact);
 
             // The board is deliberately not touched: standing is the input
             // layer's flag and writing it here would be overwritten next frame
@@ -322,6 +454,8 @@ namespace GnarShredder.WaveLab
             _standGrace = 0f;
             Balance = 1f;
             Stress = 0f;
+            LipSeverity = 0f;
+            LipBodyFraction = 0f;
             Pose = RiderPose.Prone;
             _rideTimer = 0f;
             _standRequest = 0f;

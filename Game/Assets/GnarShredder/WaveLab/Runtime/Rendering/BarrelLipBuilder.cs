@@ -382,6 +382,19 @@ namespace GnarShredder.WaveLab
         /// each end of a strip (and at a jump to a different crest).</summary>
         public const int FaceFeatherColumns = 3;
 
+        /// <summary>Is a lip drawn in column <paramref name="x"/>, per the face
+        /// texture the mesh was written with? The gate gameplay asks before
+        /// letting a lip land on anybody: the strength carries the
+        /// <see cref="FaceFeatherColumns"/> fade, so the one column at each end
+        /// of a strip that draws nothing hits nobody, while every column that
+        /// draws something hits with its column's own curl. Reading the faded
+        /// strength *as* the curl would make a barrel three times weaker exactly
+        /// at its shoulder, which is where it is ridden.</summary>
+        public static bool DrawsLip(Color[] facePixels, int x)
+        {
+            return facePixels != null && x >= 0 && x < facePixels.Length && facePixels[x].b > 0f;
+        }
+
         /// <summary>
         /// The water shader samples the column texture bilinearly, so between a
         /// lip pixel and a clear one it reads a crest z and face length blended
