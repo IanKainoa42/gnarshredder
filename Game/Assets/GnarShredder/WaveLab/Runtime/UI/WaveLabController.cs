@@ -685,31 +685,49 @@ namespace GnarShredder.WaveLab
 
         public void SetSwellHeight(float value)
         {
-            swellHeight = Mathf.Clamp(value, WaveSimulationSettings.MinimumSwellHeight, WaveSimulationSettings.MaximumSwellHeight);
+            var clamped = Mathf.Clamp(value, WaveSimulationSettings.MinimumSwellHeight, WaveSimulationSettings.MaximumSwellHeight);
+            // A press that later promotes to a drag re-sends the value the
+            // dial started on, so an unchanged set has to be free: without
+            // this guard one scroll attempt rebuilds the swell twice.
+            if (Mathf.Approximately(clamped, swellHeight)) { return; }
+
+            swellHeight = clamped;
             ResetSimulation();
         }
 
         public void SetSwellPeriod(float value)
         {
-            swellPeriod = Mathf.Clamp(value, WaveSimulationSettings.MinimumSwellPeriod, WaveSimulationSettings.MaximumSwellPeriod);
+            var clamped = Mathf.Clamp(value, WaveSimulationSettings.MinimumSwellPeriod, WaveSimulationSettings.MaximumSwellPeriod);
+            if (Mathf.Approximately(clamped, swellPeriod)) { return; }
+
+            swellPeriod = clamped;
             ResetSimulation();
         }
 
         public void SetDirection(float value)
         {
-            directionDegrees = Mathf.Clamp(value, WaveSimulationSettings.MinimumDirectionDegrees, WaveSimulationSettings.MaximumDirectionDegrees);
+            var clamped = Mathf.Clamp(value, WaveSimulationSettings.MinimumDirectionDegrees, WaveSimulationSettings.MaximumDirectionDegrees);
+            if (Mathf.Approximately(clamped, directionDegrees)) { return; }
+
+            directionDegrees = clamped;
             ResetSimulation();
         }
 
         public void SetTide(float value)
         {
-            tide = Mathf.Clamp(value, WaveSimulationSettings.MinimumTide, WaveSimulationSettings.MaximumTide);
+            var clamped = Mathf.Clamp(value, WaveSimulationSettings.MinimumTide, WaveSimulationSettings.MaximumTide);
+            if (Mathf.Approximately(clamped, tide)) { return; }
+
+            tide = clamped;
             ResetSimulation();
         }
 
         public void SetGroupInterval(float value)
         {
-            groupInterval = Mathf.Clamp(value, WaveSimulationSettings.MinimumGroupInterval, WaveSimulationSettings.MaximumGroupInterval);
+            var clamped = Mathf.Clamp(value, WaveSimulationSettings.MinimumGroupInterval, WaveSimulationSettings.MaximumGroupInterval);
+            if (Mathf.Approximately(clamped, groupInterval)) { return; }
+
+            groupInterval = clamped;
             ResetSimulation();
         }
 

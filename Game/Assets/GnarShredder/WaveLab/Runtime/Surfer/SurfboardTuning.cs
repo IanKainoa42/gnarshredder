@@ -105,9 +105,10 @@ namespace GnarShredder.WaveLab
             SteerTorque = 115f,
             RightingTorque = 175f,
             PlaningLift = 6f,
-            // Sprint terminal speed ≈ 1.79 × 1.7 ≈ 3.0 m/s — the sprint is what
-            // gets a wave caught.
-            SprintThrust = 1.79f,
+            // Held out with PaddleThrust for the same reason: Ian's 1.79 was
+            // tuned against his 45, where it lands near 1.8 m/s. Riding it on
+            // top of the shipped 75 gives ~3.0 m/s, a sprint nobody has felt.
+            SprintThrust = 1.4f,
             SitPivotBoost = 1.7f,
             // Tau = mass/SitDrag ≈ 0.6 s: sitting sheds way quickly, which is
             // exactly what makes the pivot feel planted.
