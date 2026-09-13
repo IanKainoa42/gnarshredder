@@ -15,6 +15,9 @@
 // difference does not go away by sharing the math - a point load against a
 // bilinear tap still leaves a sub-cell offset - so this makes the two agree on
 // the displacement, not on the sample.
+//
+// DrawnWaterField.cs mirrors this file and WaterSurface.shader's vertex stage on
+// the CPU so the lip mesh roots on the drawn water. Change one, change the other.
 
 /// Crest steepening in breaking cells. Driven by continuous fields only: the
 /// mask channel (0/0.5/1) and roller interpolate meaningfully, while the phase

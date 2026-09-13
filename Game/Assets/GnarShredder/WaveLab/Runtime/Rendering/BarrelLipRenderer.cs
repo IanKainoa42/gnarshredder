@@ -43,6 +43,7 @@ namespace GnarShredder.WaveLab
         private readonly List<Vector2> _uv2s = new List<Vector2>();
         private readonly List<int> _triangles = new List<int>();
         private readonly Color[] _facePixels;
+        private readonly float[] _crestLeads;
 
         private Mesh _mesh;
         private Texture2D _faceColumns;
@@ -58,6 +59,7 @@ namespace GnarShredder.WaveLab
             _smoothed = new LipColumn[grid.Width];
             _smoothedTwice = new LipColumn[grid.Width];
             _facePixels = new Color[grid.Width];
+            _crestLeads = new float[grid.Width];
 
             // Player builds strip unreferenced shaders, so the material must come
             // from the shipped Resources asset; Shader.Find is editor-only fallback.
@@ -127,7 +129,9 @@ namespace GnarShredder.WaveLab
         /// that fade exists to stop the water shader's bilinear read tearing
         /// wedges off the strip ends. It is a rendering artefact, not thinner
         /// water. Handing it to the rider would make the lip three times weaker
-        /// exactly at the shoulder of the barrel — which is where it is ridden.</summary>
+        /// exactly at the shoulder of the barrel — which is where it is ridden.
+        /// A strip shorter than <see cref="BarrelLipBuilder.MinStripColumns"/>
+        /// is not drawn at all, so it fells nobody either.</summary>
         public bool TryDrawnColumn(Vector3 world, out LipColumn column, out Vector2 crest)
         {
             column = default;
@@ -295,7 +299,19 @@ namespace GnarShredder.WaveLab
                 }
             }
 
-            BarrelLipBuilder.BuildMesh(_grid, _smoothedTwice, _vertices, _normals, _uvs, _triangles, _uv2s);
+            // Both lip roots weld onto the water as drawn: this cache, run
+            // forward by the same lead the columns were given above.
+            for (var x = 0; x < _smoothedTwice.Length; x++)
+            {
+                var column = _smoothedTwice[x];
+                _crestLeads[x] = column.HasLip && lead > 0f
+                    ? column.Direction.y * CrestSpeed(cache, x, column) * lead
+                    : 0f;
+            }
+
+            var water = new DrawnWaterField(_grid, cache.HydrodynamicsSpan, cache.BreakersSpan, cache.RollersSpan);
+            BarrelLipBuilder.BuildMesh(
+                _grid, _smoothedTwice, _vertices, _normals, _uvs, _triangles, _uv2s, water, _crestLeads);
             _mesh.Clear();
             _mesh.SetVertices(_vertices);
             _mesh.SetNormals(_normals);

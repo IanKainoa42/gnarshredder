@@ -23,9 +23,11 @@ namespace GnarShredder.WaveLab
         public float Radius;
 
         /// <summary>0..1 strength of the lip. Every drawn column throws the
-        /// full profile; the curl scales the tube about the plateau edge, so a
-        /// strip shrinks to a point at its ends instead of un-throwing into a
-        /// flat wedge. Also the water shader's face-remap strength.</summary>
+        /// full profile; the curl, faded over the last
+        /// <see cref="BarrelLipBuilder.FaceFeatherColumns"/> of a strip, scales
+        /// the tube about the plateau edge, so a strip shrinks to a point at its
+        /// ends instead of un-throwing into a flat wedge. The same faded curl is
+        /// the water shader's face-remap strength.</summary>
         public float Curl;
 
         /// <summary>Horizontal distance from <see cref="CrestZ"/> to the
@@ -42,8 +44,10 @@ namespace GnarShredder.WaveLab
     /// Builds a real overturning-lip surface from the cached wave field. The
     /// water heightfield is single-valued and can never fold over itself, so
     /// the barrel is a separate mesh: for each grid column the strongest
-    /// breaking cell anchors an elliptical curl that roots on the face below
-    /// the crest, jacks above it, throws forward and plunges onto the trough.
+    /// breaking cell anchors a curl that rises out of the drawn water at the
+    /// plateau edge, jacks above it, throws forward along an ellipse and
+    /// plunges onto the trough, with a skin over its back that runs down to
+    /// the water behind the crest.
     /// The same per-column face measurements also drive the water surface's
     /// face remap (<see cref="WriteFaceColumns"/>), so the wall under the lip
     /// stands up vertical instead of sloping away as a mound. Pure geometry —
@@ -60,9 +64,23 @@ namespace GnarShredder.WaveLab
         public const float DefaultRadiusPerFace = 0.5f;
         public const float DefaultRunTaperEnd = 9f;
 
-        /// <summary>Ellipse angle where the lip roots: 200°, on the face just
-        /// below and behind the plateau edge, so the seam hides under the crest.</summary>
+        /// <summary>Ellipse angle the sweep is measured from, 200°. The lip used
+        /// to root there, on the face under the crest, hiding its seam in the
+        /// water; it now rises out of the drawn surface at the plateau edge, and
+        /// this angle only keeps the throw -- and uv.y along it, which the
+        /// plunge foam and shredding key on -- where they always were.</summary>
         public const float RootAngle = 200f * Mathf.Deg2Rad;
+
+        /// <summary>Rows in the skin over the back of the lip, from the water
+        /// behind the crest up to the apex.</summary>
+        public const int BackSkinSteps = 8;
+
+        /// <summary>How far behind the plateau edge the back skin roots, in
+        /// horizontal throws. It arrives level at the apex, as the tube does,
+        /// and must bend over it no tighter than the tube's inner wall: a
+        /// smooth ramp off the water much shorter than 1.45 throws dips
+        /// through the lip it is covering.</summary>
+        public const float BackSkinReach = 1.6f;
 
         private static float _maxSweepDegrees = DefaultMaxSweepDegrees;
 
@@ -84,8 +102,7 @@ namespace GnarShredder.WaveLab
         public static float MaxSweep = DefaultMaxSweepDegrees * Mathf.Deg2Rad;
 
         /// <summary>Tube centre sits this many horizontal semi-axes ahead of
-        /// the plateau edge. With the 200° root that buries the root ~0.2 a
-        /// behind the edge.</summary>
+        /// the plateau edge, so the apex and the plunge both land that far out.</summary>
         public const float CentreForward = 0.92f;
 
         public const float MinCurl = 0.08f;
@@ -118,7 +135,13 @@ namespace GnarShredder.WaveLab
         /// face that read as a lip rotated 90 degrees into the wave.</summary>
         public const float MaxNeighborZGap = 2f;
 
-        public const int MinStripColumns = 3;
+        /// <summary>Strips narrower than this draw nothing: no tube, no face
+        /// remap, no spray, and so no knockdown. Seven is the narrowest strip
+        /// whose middle column reaches full strength under the
+        /// <see cref="FaceFeatherColumns"/> fade (0, ⅓, ⅔, 1, ⅔, ⅓, 0) — a
+        /// shorter run only ever drew a ⅓–⅔ bump. In columns, so about 2.2 m
+        /// on the Mac grid and 2.6 m on mobile.</summary>
+        public const int MinStripColumns = 7;
 
         /// <summary>A real breaker sheds roller energy; phase-flagged cells with
         /// none (transient flags on deep-water swell fronts) draw no lip.</summary>
@@ -324,6 +347,15 @@ namespace GnarShredder.WaveLab
             }
         }
 
+        /// <summary>Each strip writes its columns' tubes, root to plunge
+        /// (<see cref="ProfileSteps"/> + 1 rows each), then its columns' back
+        /// skins, water to apex (<see cref="BackSkinSteps"/> + 1 rows each).</summary>
+        /// <param name="water">The field the water shader is drawing. Both lip
+        /// roots weld onto it; the default leaves them on the columns' own
+        /// crest, over flat water at crest height.</param>
+        /// <param name="crestLeads">World z each column's crest was led past the
+        /// field in <paramref name="water"/>, so the weld reads that stale field
+        /// where the crest actually was.</param>
         public static void BuildMesh(
             in WaveGridDescriptor grid,
             LipColumn[] columns,
@@ -331,7 +363,9 @@ namespace GnarShredder.WaveLab
             List<Vector3> normals,
             List<Vector2> uvs,
             List<int> triangles,
-            List<Vector2> uv2s = null)
+            List<Vector2> uv2s = null,
+            DrawnWaterField water = default,
+            float[] crestLeads = null)
         {
             vertices.Clear();
             normals.Clear();
@@ -342,7 +376,7 @@ namespace GnarShredder.WaveLab
             var stripStart = -1;
             for (var x = 0; x <= columns.Length; x++)
             {
-                var valid = x < columns.Length && columns[x].HasLip && columns[x].Curl >= MinCurl;
+                var valid = IsLipColumn(columns, x);
                 var splits = valid && stripStart >= 0 &&
                              Mathf.Abs(columns[x].CrestZ - columns[x - 1].CrestZ) > MaxNeighborZGap;
                 if (valid && !splits)
@@ -357,7 +391,7 @@ namespace GnarShredder.WaveLab
 
                 if (stripStart >= 0)
                 {
-                    EmitStrip(grid, columns, stripStart, x - 1, vertices, normals, uvs, triangles, uv2s);
+                    EmitStrip(grid, columns, stripStart, x - 1, vertices, normals, uvs, triangles, uv2s, water, crestLeads);
                 }
 
                 stripStart = splits ? x : -1;
@@ -400,7 +434,8 @@ namespace GnarShredder.WaveLab
         /// texture the mesh was written with? The gate gameplay asks before
         /// letting a lip land on anybody: the strength carries the
         /// <see cref="FaceFeatherColumns"/> fade, so the one column at each end
-        /// of a strip that draws nothing hits nobody, while every column that
+        /// of a strip that draws nothing hits nobody, nor does a strip shorter
+        /// than <see cref="MinStripColumns"/>, while every column that
         /// draws something hits with its column's own curl. Reading the faded
         /// strength *as* the curl would make a barrel three times weaker exactly
         /// at its shoulder, which is where it is ridden.</summary>
@@ -432,16 +467,65 @@ namespace GnarShredder.WaveLab
             return run / (float)FaceFeatherColumns;
         }
 
+        /// <summary>A lip column on a strip at least <see cref="MinStripColumns"/>
+        /// wide — the one gate the mesh, the face texture, the spray and the
+        /// knockdown all read, so a short run vanishes from every one.</summary>
         private static bool IsDrawn(LipColumn[] columns, int x)
+        {
+            if (!IsLipColumn(columns, x))
+            {
+                return false;
+            }
+
+            var run = 1;
+            for (var left = x; run < MinStripColumns && SameCrest(columns, left, left - 1); left--)
+            {
+                run++;
+            }
+
+            for (var right = x; run < MinStripColumns && SameCrest(columns, right, right + 1); right++)
+            {
+                run++;
+            }
+
+            return run >= MinStripColumns;
+        }
+
+        private static bool IsLipColumn(LipColumn[] columns, int x)
         {
             return x >= 0 && x < columns.Length && columns[x].HasLip && columns[x].Curl >= MinCurl;
         }
 
+        /// <summary>Neighbours on one strip — the split rule
+        /// <see cref="BuildMesh"/> segments by.</summary>
         private static bool SameCrest(LipColumn[] columns, int a, int b)
         {
-            return IsDrawn(columns, a) && IsDrawn(columns, b) &&
+            return IsLipColumn(columns, a) && IsLipColumn(columns, b) &&
                    Mathf.Abs(columns[a].CrestZ - columns[b].CrestZ) <= MaxNeighborZGap;
         }
+
+        /// <summary>Samples per column profile, dense enough that rows placed
+        /// along it by arc length stay on the curve.</summary>
+        private const int RiseSamples = 12;
+        private const int ThrowSamples = 24;
+        private const int SkinSamples = 16;
+        private const float HalfPi = Mathf.PI * 0.5f;
+
+        /// <summary>The back skin clears the tube's inner wall by this share of
+        /// the jack at the plateau edge, closing to nothing at the apex, and
+        /// the water behind the crest by the smaller one. Shares, not metres,
+        /// so a partial curl stays an exact scale of the full one.</summary>
+        private const float SkinThicknessPerJack = 0.1f;
+        private const float SkinClearancePerJack = 0.04f;
+
+        private static readonly Vector2[] ProfilePoints = new Vector2[RiseSamples + ThrowSamples + 1];
+        private static readonly float[] ProfileArc = new float[RiseSamples + ThrowSamples + 1];
+        private static readonly float[] ProfileUv = new float[RiseSamples + ThrowSamples + 1];
+        private static readonly float[] ProfileWeld = new float[RiseSamples + ThrowSamples + 1];
+        private static readonly List<Vector3> SkinVertices = new List<Vector3>();
+        private static readonly List<Vector3> SkinNormals = new List<Vector3>();
+        private static readonly List<Vector2> SkinUvs = new List<Vector2>();
+        private static readonly List<Vector2> SkinUv2s = new List<Vector2>();
 
         private static void EmitStrip(
             in WaveGridDescriptor grid,
@@ -452,7 +536,9 @@ namespace GnarShredder.WaveLab
             List<Vector3> normals,
             List<Vector2> uvs,
             List<int> triangles,
-            List<Vector2> uv2s = null)
+            List<Vector2> uv2s,
+            in DrawnWaterField water,
+            float[] crestLeads)
         {
             if (last - first + 1 < MinStripColumns)
             {
@@ -460,7 +546,16 @@ namespace GnarShredder.WaveLab
             }
 
             var rows = ProfileSteps + 1;
+            var skinRows = BackSkinSteps + 1;
             var baseIndex = vertices.Count;
+            var welded = water.IsValid;
+            // The water's neon rungs fall every fourth cell.
+            var rungX = 4f * Mathf.Max(grid.CellSize.x, 1e-4f);
+            var rungZ = 4f * Mathf.Max(grid.CellSize.y, 1e-4f);
+            SkinVertices.Clear();
+            SkinNormals.Clear();
+            SkinUvs.Clear();
+            SkinUv2s.Clear();
             for (var x = first; x <= last; x++)
             {
                 var column = columns[x];
@@ -471,42 +566,315 @@ namespace GnarShredder.WaveLab
                 var organicWobble = 1.0f + 0.035f * Mathf.Sin(along * Mathf.PI * 3.5f + worldX * 0.4f);
                 var a = HorizontalRadius(column) * organicWobble;
                 var b = column.Radius * organicWobble;
-                var cellX = (worldX - grid.Origin.x) / Mathf.Max(grid.Size.x, 1e-4f) * (grid.Width - 1f) * 0.25f;
-                var crestCellY = (column.CrestZ - grid.Origin.y) / Mathf.Max(grid.Size.y, 1e-4f) * (grid.Height - 1f) * 0.25f;
+                var cellX = (worldX - grid.Origin.x) / rungX;
+                var crestCellY = (column.CrestZ - grid.Origin.y) / rungZ;
 
-                // Tube centre: ahead of the plateau edge, bottom resting on the trough.
-                var centre = new Vector3(worldX, column.TroughEta + b, column.CrestZ)
-                             + forward * (a * CentreForward);
                 // The curl scales the whole profile about the plateau edge —
                 // the point where the tube leaves the water. Scaling the sweep
                 // angle instead left partially-curled columns as short arcs
                 // while their neighbours reached the trough, and the surface
                 // joining them was a flat wedge several metres long along the
                 // crest: the "triangles off the peak", one at each strip end.
+                // The scale fades over the strip's last columns exactly as the
+                // water's face remap and the splash sparks do: thrown at its
+                // full curl, every strip end stood open like a cut pipe and a
+                // three-column run was a full-height fin beside the barrel.
                 var pivot = new Vector3(worldX, column.Eta, column.CrestZ);
-                var scale = Mathf.Clamp01(column.Curl);
+                var faceStrength = IsDrawn(columns, x) ? column.Curl * FaceFeather(columns, x) : 0f;
+                var scale = Mathf.Clamp01(faceStrength);
+
+                // The weld. The pivot is the crest the columns measured, not
+                // the one on screen: the shader nudges, stands up and chops that
+                // surface, and the cache it was measured in is a readback the
+                // crest has since run ahead of. Row 0 goes where the water is
+                // drawn and the offset fades out by the apex, so the throw and
+                // the plunge -- which the splash particles also trace -- stay put.
+                var lead = crestLeads != null && x < crestLeads.Length ? crestLeads[x] : 0f;
+                var weld = Vector3.zero;
+                var rootNormal = Vector3.Normalize(Vector3.up * 0.85f + forward * 0.52f);
+                if (welded)
+                {
+                    var cachedCrest = new Vector2(worldX, column.CrestZ - lead);
+                    var drawn = water.Sample(cachedCrest, cachedCrest.y, column.FaceLength, faceStrength);
+                    weld = drawn.Position + new Vector3(0f, 0f, lead) - pivot;
+                    // Shade from the plateau side: right at the edge the remap
+                    // steepens the drawn normal twelvefold, and it flips between
+                    // up and shoreward as the crest crosses cells.
+                    rootNormal = water.Sample(cachedCrest).Normal;
+                }
+
+                // A column fading out folds onto the water it rises from. Its
+                // crest is the last one the lip measured, which a decaying lip
+                // keeps while the wave under it falls away: welded at the root
+                // and shrunk to nothing above, it hung a needle up to 1.7 m
+                // tall from the water to that crest.
+                pivot += weld * (1f - scale);
+                weld *= scale;
+
+                var profileEnd = BuildFrontProfile(column, a, b, out var apexT);
+                var profileArc = ProfileArc[profileEnd];
+                // Read before EmitBackSkin: the skin reuses ProfilePoints.
+                var apex = ProfilePoints[RiseSamples];
+                var apexArc = ProfileArc[RiseSamples];
+                var segment = 0;
                 for (var row = 0; row < rows; row++)
                 {
-                    var t = row / (float)ProfileSteps;
-                    var theta = RootAngle - t * MaxSweep;
-                    var cos = Mathf.Cos(theta);
-                    var sin = Mathf.Sin(theta);
-                    var full = centre + forward * (a * cos) + Vector3.up * (b * sin);
-                    vertices.Add(pivot + (full - pivot) * scale);
-                    // Outward ellipse normal, smoothly blended with wave face normal at root (t <= 0.20)
-                    var ellipseNormal = (forward * (cos / a) + Vector3.up * (sin / b)).normalized;
-                    var rootBlend = Mathf.SmoothStep(0f, 1f, t / 0.20f);
-                    var faceNormal = Vector3.Normalize(Vector3.up * 0.85f + forward * 0.52f);
-                    var blendedNormal = Vector3.Normalize(Vector3.Lerp(faceNormal, ellipseNormal, rootBlend));
-                    normals.Add(blendedNormal);
+                    var fraction = row / (float)ProfileSteps;
+                    var blend = Locate(profileEnd, fraction, ref segment);
+                    var local = Vector2.LerpUnclamped(ProfilePoints[segment], ProfilePoints[segment + 1], blend);
+                    var t = Mathf.LerpUnclamped(ProfileUv[segment], ProfileUv[segment + 1], blend);
+                    var weldWeight = Mathf.LerpUnclamped(ProfileWeld[segment], ProfileWeld[segment + 1], blend);
+                    vertices.Add(pivot + (forward * local.x + Vector3.up * local.y) * scale + weld * weldWeight);
+                    normals.Add(BlendNormal(
+                        rootNormal, ProfileNormal(profileEnd, segment, forward), Mathf.SmoothStep(0f, 1f, t / 0.20f)));
                     uvs.Add(new Vector2(along, t));
-                    uv2s?.Add(new Vector2(cellX, crestCellY));
+                    uv2s?.Add(new Vector2(cellX, RungCoordinate(crestCellY, profileArc * fraction * scale, fraction, rungZ)));
                 }
+
+                var apexFraction = profileArc > 1e-6f ? apexArc / profileArc : 0f;
+                EmitBackSkin(
+                    grid, column, water, pivot, forward, apex, scale, lead, along, apexT,
+                    cellX, RungCoordinate(crestCellY, apexArc * scale, apexFraction, rungZ), rungX, rungZ);
             }
 
-            for (var x = 0; x < last - first; x++)
+            vertices.AddRange(SkinVertices);
+            normals.AddRange(SkinNormals);
+            uvs.AddRange(SkinUvs);
+            uv2s?.AddRange(SkinUv2s);
+
+            var stripColumns = last - first + 1;
+            AddRowGrid(triangles, baseIndex, stripColumns, rows);
+            AddRowGrid(triangles, baseIndex + stripColumns * rows, stripColumns, skinRows);
+        }
+
+        /// <summary>
+        /// One column's tube at full throw, in (forward, up) metres from the
+        /// plateau edge. The rise is the inner wall: out of the water at the
+        /// edge, straight up the face the remap has stood vertical, and over
+        /// level into the apex. The throw is the original ellipse from its apex
+        /// to the plunge. Returns the last sample's index; the apex is sample
+        /// <see cref="RiseSamples"/>.
+        /// </summary>
+        private static int BuildFrontProfile(in LipColumn column, float a, float b, out float apexT)
+        {
+            var centre = new Vector2(a * CentreForward, column.TroughEta + b - column.Eta);
+            var sweep = Mathf.Max(MaxSweep, 1e-3f);
+            // The curl-angle dial floors at 160°, past the apex; if it ever
+            // stopped short, the throw would collapse onto the apex.
+            var endTheta = Mathf.Min(RootAngle - sweep, HalfPi);
+            apexT = Mathf.Clamp01((RootAngle - HalfPi) / sweep);
+            var apex = new Vector2(centre.x, centre.y + b);
+            for (var k = 0; k <= RiseSamples; k++)
             {
-                for (var row = 0; row < ProfileSteps; row++)
+                var p = k / (float)RiseSamples;
+                Vector2 point;
+                if (apex.y > 0f)
+                {
+                    var phi = Mathf.PI - p * HalfPi;
+                    point = new Vector2(apex.x * (1f + Mathf.Cos(phi)), apex.y * Mathf.Sin(phi));
+                }
+                else
+                {
+                    // An apex at or under its crest has no wall to climb: ease over.
+                    point = new Vector2(apex.x * p, apex.y * p * p * (3f - 2f * p));
+                }
+
+                ProfilePoints[k] = point;
+                ProfileUv[k] = apexT * p;
+                ProfileWeld[k] = 1f - Mathf.SmoothStep(0f, 1f, p);
+                ProfileArc[k] = k == 0 ? 0f : ProfileArc[k - 1] + Vector2.Distance(ProfilePoints[k - 1], point);
+            }
+
+            for (var k = 1; k <= ThrowSamples; k++)
+            {
+                var theta = Mathf.LerpUnclamped(HalfPi, endTheta, k / (float)ThrowSamples);
+                var index = RiseSamples + k;
+                ProfilePoints[index] = centre + new Vector2(a * Mathf.Cos(theta), b * Mathf.Sin(theta));
+                ProfileUv[index] = (RootAngle - theta) / sweep;
+                ProfileWeld[index] = 0f;
+                ProfileArc[index] = ProfileArc[index - 1] + Vector2.Distance(ProfilePoints[index - 1], ProfilePoints[index]);
+            }
+
+            return RiseSamples + ThrowSamples;
+        }
+
+        /// <summary>
+        /// The back of the lip. The tube alone is a sheet one vertex thick, and
+        /// from behind the wave it stood on the crest like a fin. This skin
+        /// roots on the drawn water behind the plateau edge, ramps up the back
+        /// of the wave and meets the tube at its apex on the same tangent, so
+        /// from behind, crest and throw read as one surface. A lip that does
+        /// not stand above its crest (Lip Height 0.5 puts the apex level with
+        /// it) has no fin to hide, and the skin collapses to a point rather
+        /// than lie coplanar with the water and fight it.
+        /// </summary>
+        private static void EmitBackSkin(
+            in WaveGridDescriptor grid,
+            in LipColumn column,
+            in DrawnWaterField water,
+            Vector3 pivot,
+            Vector3 forward,
+            Vector2 apex,
+            float scale,
+            float lead,
+            float along,
+            float apexT,
+            float apexCellX,
+            float apexCellY,
+            float rungX,
+            float rungZ)
+        {
+            var skinRows = BackSkinSteps + 1;
+            var throwS = apex.x * scale;
+            var jackS = apex.y * scale;
+            var gate = DrawnWaterField.HlslSmoothStep(0.05f, 0.25f, apex.y / Mathf.Max(apex.x, 1e-4f));
+            if (gate <= 0f)
+            {
+                var apexWorld = pivot + forward * throwS + Vector3.up * jackS;
+                for (var row = 0; row < skinRows; row++)
+                {
+                    SkinVertices.Add(apexWorld);
+                    SkinNormals.Add(Vector3.up);
+                    SkinUvs.Add(new Vector2(along, apexT));
+                    SkinUv2s.Add(new Vector2(apexCellX, apexCellY));
+                }
+
+                return;
+            }
+
+            var reach = Mathf.Max(BackSkinReach * apex.x, 2f * apex.y) * scale;
+            var behind = new Vector2(pivot.x, pivot.z) - column.Direction * reach;
+            var welded = water.IsValid;
+            var rootY = 0f;
+            var rootSlope = 0f;
+            var rootResidual = Vector3.zero;
+            var rootNormal = Vector3.up;
+            if (welded)
+            {
+                var drawn = water.Sample(new Vector2(behind.x, behind.y - lead));
+                var root = drawn.Position + new Vector3(0f, 0f, lead);
+                rootY = root.y - pivot.y;
+                rootSlope = Mathf.Clamp(Vector2.Dot(drawn.Gradient, column.Direction), -0.5f, 1f);
+                rootResidual = root - (pivot - forward * reach + Vector3.up * rootY);
+                rootNormal = drawn.Normal;
+            }
+
+            // A Hermite ramp that leaves the water on its own slope and arrives
+            // level at the apex, lifted wherever it would cut the tube's inner
+            // wall or dip under the water behind the crest.
+            var span = reach + throwS;
+            for (var k = 0; k <= SkinSamples; k++)
+            {
+                var q = k / (float)SkinSamples;
+                var q2 = q * q;
+                var q3 = q2 * q;
+                var offset = -reach + span * q;
+                var y = rootY * (2f * q3 - 3f * q2 + 1f) +
+                        rootSlope * span * (q3 - 2f * q2 + q) +
+                        jackS * (3f * q2 - 2f * q3);
+                if (k > 0)
+                {
+                    float floor;
+                    if (offset >= 0f)
+                    {
+                        var towardApex = offset / Mathf.Max(throwS, 1e-4f) - 1f;
+                        floor = jackS * Mathf.Sqrt(Mathf.Max(0f, 1f - towardApex * towardApex)) +
+                                SkinThicknessPerJack * jackS * Mathf.Clamp01(-towardApex);
+                    }
+                    else
+                    {
+                        var ground = welded
+                            ? water.RawEta(new Vector2(pivot.x + forward.x * offset, pivot.z + forward.z * offset - lead)) - pivot.y
+                            : 0f;
+                        floor = ground + SkinClearancePerJack * jackS * Mathf.SmoothStep(0f, 1f, q / 0.25f);
+                    }
+
+                    // Past the gate the ramp stands on its own; inside it the
+                    // skin settles onto the floor as the jack falls away.
+                    y = floor + gate * Mathf.Max(0f, y - floor);
+                }
+
+                ProfilePoints[k] = new Vector2(offset, y);
+                ProfileWeld[k] = 1f - Mathf.SmoothStep(0f, 1f, q);
+                ProfileArc[k] = k == 0 ? 0f : ProfileArc[k - 1] + Vector2.Distance(ProfilePoints[k - 1], ProfilePoints[k]);
+            }
+
+            var rootCellX = (behind.x - grid.Origin.x) / rungX;
+            var rootCellY = (behind.y - grid.Origin.y) / rungZ;
+            var segment = 0;
+            for (var row = 0; row < skinRows; row++)
+            {
+                var fraction = row / (float)BackSkinSteps;
+                var blend = Locate(SkinSamples, fraction, ref segment);
+                var local = Vector2.LerpUnclamped(ProfilePoints[segment], ProfilePoints[segment + 1], blend);
+                var weldWeight = Mathf.LerpUnclamped(ProfileWeld[segment], ProfileWeld[segment + 1], blend);
+                SkinVertices.Add(pivot + forward * local.x + Vector3.up * local.y + rootResidual * weldWeight);
+                SkinNormals.Add(BlendNormal(
+                    rootNormal, ProfileNormal(SkinSamples, segment, forward), Mathf.SmoothStep(0f, 1f, fraction / 0.3f)));
+                SkinUvs.Add(new Vector2(along, apexT * fraction));
+                SkinUv2s.Add(new Vector2(
+                    Mathf.LerpUnclamped(rootCellX, apexCellX, fraction),
+                    Mathf.LerpUnclamped(rootCellY, apexCellY, fraction)));
+            }
+        }
+
+        /// <summary>Walks <paramref name="segment"/> forward to the profile span
+        /// holding <paramref name="fraction"/> of the arc; returns the blend
+        /// within it.</summary>
+        private static float Locate(int last, float fraction, ref int segment)
+        {
+            var target = ProfileArc[last] * fraction;
+            while (segment < last - 1 && ProfileArc[segment + 1] < target)
+            {
+                segment++;
+            }
+
+            var span = ProfileArc[segment + 1] - ProfileArc[segment];
+            return span > 1e-6f ? Mathf.Clamp01((target - ProfileArc[segment]) / span) : 0f;
+        }
+
+        /// <summary>Unit normal of a profile span, turned off its tangent to
+        /// the outside of the tube -- and, on the back skin, up off the wave.</summary>
+        private static Vector3 ProfileNormal(int last, int segment, Vector3 forward)
+        {
+            var tangent = ProfilePoints[segment + 1] - ProfilePoints[segment];
+            for (var widen = 1; tangent.sqrMagnitude < 1e-12f && widen <= last; widen++)
+            {
+                tangent = ProfilePoints[Mathf.Min(last, segment + 1 + widen)] - ProfilePoints[Mathf.Max(0, segment - widen)];
+            }
+
+            if (tangent.sqrMagnitude < 1e-12f)
+            {
+                return Vector3.up;
+            }
+
+            tangent.Normalize();
+            return forward * -tangent.y + Vector3.up * tangent.x;
+        }
+
+        /// <summary>Blends the water's normal at a weld into the profile's. The
+        /// two can face opposite ways -- water up, the inner wall back toward
+        /// the sea -- and a straight lerp between them passes through zero, so
+        /// the blend bows through up.</summary>
+        private static Vector3 BlendNormal(Vector3 water, Vector3 profile, float blend)
+        {
+            return Vector3.Normalize(
+                Vector3.LerpUnclamped(water, profile, blend) + Vector3.up * (2f * blend * (1f - blend)));
+        }
+
+        /// <summary>Neon rung coordinate along a profile: starts on the water's
+        /// own rung at the root, advances one rung per rung spacing of arc
+        /// there, and tightens toward the plunge as the throw accelerates.</summary>
+        private static float RungCoordinate(float rootCell, float arc, float fraction, float rungSpacing)
+        {
+            return rootCell + arc / rungSpacing * (1f + 0.85f * fraction * fraction);
+        }
+
+        private static void AddRowGrid(List<int> triangles, int baseIndex, int columnCount, int rows)
+        {
+            for (var x = 0; x < columnCount - 1; x++)
+            {
+                for (var row = 0; row < rows - 1; row++)
                 {
                     var a = baseIndex + x * rows + row;
                     var b = a + rows;

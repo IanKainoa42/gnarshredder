@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using NUnit.Framework;
 using UnityEngine;
@@ -10,8 +11,9 @@ namespace GnarShredder.WaveLab.Tests
     /// <summary>
     /// Not part of the regression suite ([Explicit]): loads the Wave Lab scene
     /// on the Reef preset and saves frames of the breaking wave from
-    /// down-the-line and front-on angles to TestResults/BarrelFrames, so the
-    /// overturning lip can be reviewed by a human.
+    /// down-the-line, front-on, pocket and behind-the-crest angles to
+    /// TestResults/BarrelFrames, so the overturning lip can be reviewed by a
+    /// human. Every shot has a same-tick _nolip twin to attribute artifacts.
     /// </summary>
     public sealed class BarrelCaptureTests
     {
@@ -29,6 +31,10 @@ namespace GnarShredder.WaveLab.Tests
             root.SetSwellHeight(2.2f);
             root.SetSwellPeriod(6.5f);
             root.SetSpeed(4f);
+            // Ian's saved Lip Height, not the 0.5 default: at 0.5 the apex sits
+            // level with the crest and the back skin has nothing to cover.
+            var savedLipHeight = BarrelLipBuilder.RadiusPerFace;
+            BarrelLipBuilder.RadiusPerFace = 0.88f;
 
             var camera = root.CameraRig.Camera;
             // Drive the camera directly; the rig's view logic would fight us.
@@ -87,20 +93,20 @@ namespace GnarShredder.WaveLab.Tests
                 {
                     side = -side;
                 }
-                if (captured % 3 == 0)
+                if (captured % 4 == 0)
                 {
                     // Down-the-line: off the shoulder, above the crest, looking
                     // along it into the pitching lip.
                     camera.transform.position = target + side * 10f + Vector3.up * (radius * 1.2f + 0.8f) + forward * radius;
                     camera.transform.LookAt(target + forward * (radius * 0.5f));
                 }
-                else if (captured % 3 == 1)
+                else if (captured % 4 == 1)
                 {
                     // Front-on from over the flats, looking into the tube opening.
                     camera.transform.position = target + forward * (radius * 2f + 6f) + Vector3.up * (radius + 1.2f);
                     camera.transform.LookAt(target - Vector3.up * (radius * 0.3f));
                 }
-                else
+                else if (captured % 4 == 2)
                 {
                     // Pocket view: surfer's eye out in front of the door, down
                     // the line, looking back into the oncoming curl.
@@ -113,8 +119,18 @@ namespace GnarShredder.WaveLab.Tests
                     camera.transform.position = eye;
                     camera.transform.LookAt(target - side * 4f);
                 }
+                else
+                {
+                    // Behind the crest at paddling range: the back skin and the
+                    // weld from where a rider sees them, not from 14 m up.
+                    var eye = target - forward * 3.5f + side * 1.5f;
+                    eye.y = target.y + 0.8f;
+                    camera.transform.position = eye;
+                    camera.transform.LookAt(target + forward * (radius * 0.6f) + Vector3.up * (radius * 0.4f));
+                }
 
                 Snap(camera, renderTexture, texture, Path.Combine(directory, $"barrel{captured:00}.png"));
+                SnapWithoutLip(lip, camera, renderTexture, texture, Path.Combine(directory, $"barrel{captured:00}_nolip.png"));
 
                 // Wide companion shot: same moment from high on the flank so the
                 // whole wave (not just the lip) is in frame.
@@ -123,6 +139,7 @@ namespace GnarShredder.WaveLab.Tests
                 camera.transform.position = target + side * 14f + Vector3.up * 6f - forward * 10f;
                 camera.transform.LookAt(target);
                 Snap(camera, renderTexture, texture, Path.Combine(directory, $"barrel{captured:00}_wide.png"));
+                SnapWithoutLip(lip, camera, renderTexture, texture, Path.Combine(directory, $"barrel{captured:00}_wide_nolip.png"));
                 camera.transform.SetPositionAndRotation(closePosition, closeRotation);
 
                 // Eta transect through the target along the travel direction —
@@ -137,7 +154,10 @@ namespace GnarShredder.WaveLab.Tests
                     transect.Append($"{offset:+0;-0}:{eta:F2} ");
                 }
 
+                Debug.Log($"BarrelCapture sawtooth{captured:00} {SawtoothReport()}");
+                DumpLip(root, lip, Path.Combine(directory, $"barrel{captured:00}"));
                 Debug.Log($"BarrelCapture frame{captured:00} tick={root.Solver.Tick} vertices={lip.VertexCount} " +
+                          $"lipHeight={BarrelLipBuilder.RadiusPerFace:F2} " +
                           $"target={target} radius={lip.StrongestLipRadius:F2} curl={lip.StrongestLipCurl:F2} " +
                           $"transect[{transect}]");
                 captured++;
@@ -151,10 +171,138 @@ namespace GnarShredder.WaveLab.Tests
                 }
             }
 
+            BarrelLipBuilder.RadiusPerFace = savedLipHeight;
             Assert.That(captured, Is.GreaterThan(0),
                 $"no breaking wave with a big lip ever appeared to photograph (max vertices seen: {maxVerticesSeen})");
             Object.Destroy(renderTexture);
             Object.Destroy(texture);
+        }
+
+        /// <summary>Where the column-to-column sawtooth lives in the lip mesh on
+        /// screen: the worst second difference across neighbouring columns for
+        /// each tube row and each back-skin row, and how many skin columns
+        /// collapsed to a point beside a live one.</summary>
+        private static string SawtoothReport()
+        {
+            var lipObject = GameObject.Find("Barrel Lip");
+            var mesh = lipObject != null ? lipObject.GetComponent<MeshFilter>().sharedMesh : null;
+            if (mesh == null || mesh.vertexCount == 0)
+            {
+                return "no mesh";
+            }
+
+            var vertices = mesh.vertices;
+            var uvs = mesh.uv;
+            var rows = BarrelLipBuilder.ProfileSteps + 1;
+            var skinRows = BarrelLipBuilder.BackSkinSteps + 1;
+
+            // BuildMesh writes each strip's tube columns, then its skin columns.
+            // A tube column ends on the plunge (uv.y = 1); a skin column ends on
+            // the apex, short of it.
+            var runs = new List<(bool front, List<int> starts)>();
+            for (var i = 0; i < vertices.Length;)
+            {
+                var front = i + rows <= vertices.Length && uvs[i + rows - 1].y > 0.999f;
+                if (runs.Count == 0 || runs[runs.Count - 1].front != front)
+                {
+                    runs.Add((front, new List<int>()));
+                }
+
+                runs[runs.Count - 1].starts.Add(i);
+                i += front ? rows : skinRows;
+            }
+
+            var frontWorst = new float[rows];
+            var skinWorst = new float[skinRows];
+            var collapsedBesideLive = 0;
+            foreach (var (front, starts) in runs)
+            {
+                var worst = front ? frontWorst : skinWorst;
+                for (var c = 1; c + 1 < starts.Count; c++)
+                {
+                    for (var r = 0; r < worst.Length; r++)
+                    {
+                        var d2 = (vertices[starts[c - 1] + r] - 2f * vertices[starts[c] + r] + vertices[starts[c + 1] + r]).magnitude;
+                        worst[r] = Mathf.Max(worst[r], d2);
+                    }
+                }
+
+                if (!front)
+                {
+                    for (var c = 0; c < starts.Count; c++)
+                    {
+                        var collapsed = Collapsed(vertices, starts[c], skinRows);
+                        var besideLive = (c > 0 && !Collapsed(vertices, starts[c - 1], skinRows)) ||
+                                         (c + 1 < starts.Count && !Collapsed(vertices, starts[c + 1], skinRows));
+                        collapsedBesideLive += collapsed && besideLive ? 1 : 0;
+                    }
+                }
+            }
+
+            string Join(float[] values)
+            {
+                var text = new System.Text.StringBuilder();
+                foreach (var value in values)
+                {
+                    text.Append(value.ToString("F2")).Append(' ');
+                }
+
+                return text.ToString();
+            }
+
+            return $"strips={runs.Count / 2} tubeRows[{Join(frontWorst)}] skinRows[{Join(skinWorst)}] collapsedBesideLive={collapsedBesideLive}";
+        }
+
+        /// <summary>The lip mesh on screen and the columns it was built from, as
+        /// CSV, for offline plots of what the sawtooth probe only summarizes.</summary>
+        private static void DumpLip(WaveLabController root, BarrelLipRenderer lip, string stem)
+        {
+            var lipObject = GameObject.Find("Barrel Lip");
+            var mesh = lipObject != null ? lipObject.GetComponent<MeshFilter>().sharedMesh : null;
+            if (mesh == null)
+            {
+                return;
+            }
+
+            var vertices = mesh.vertices;
+            var uvs = mesh.uv;
+            var text = new System.Text.StringBuilder("i,x,y,z,u,v\n");
+            for (var i = 0; i < vertices.Length; i++)
+            {
+                text.Append(System.FormattableString.Invariant(
+                    $"{i},{vertices[i].x},{vertices[i].y},{vertices[i].z},{uvs[i].x},{uvs[i].y}\n"));
+            }
+
+            File.WriteAllText(stem + "_mesh.csv", text.ToString());
+
+            var grid = root.Grid;
+            text.Clear().Append("x,worldX,crestZ,eta,radius,curl,faceLength,troughEta,dirX,dirY,drawnCurl\n");
+            for (var x = 0; x < grid.Width; x++)
+            {
+                var world = grid.CellToWorld(x, grid.Height / 2);
+                if (lip.TryDrawnColumn(new Vector3(world.x, 0f, world.y), out var c, out var crest))
+                {
+                    text.Append(System.FormattableString.Invariant(
+                        $"{x},{crest.x},{c.CrestZ},{c.Eta},{c.Radius},{c.Curl},{c.FaceLength},{c.TroughEta},{c.Direction.x},{c.Direction.y},{lip.DrawnCurl(x)}\n"));
+                }
+            }
+
+            File.WriteAllText(stem + "_columns.csv", text.ToString());
+        }
+
+        private static bool Collapsed(Vector3[] vertices, int start, int count)
+        {
+            return (vertices[start + count - 1] - vertices[start]).sqrMagnitude < 1e-8f;
+        }
+
+        /// <summary>Same tick with the lip mesh hidden: whatever is still in
+        /// this frame belongs to the water, not the lip.</summary>
+        private static void SnapWithoutLip(BarrelLipRenderer lip, Camera camera, RenderTexture renderTexture, Texture2D texture, string path)
+        {
+            var visible = BarrelLipRenderer.GlobalMeshVisible;
+            lip.SetMeshVisible(false);
+            Snap(camera, renderTexture, texture, path);
+            lip.SetMeshVisible(visible);
         }
 
         private static void Snap(Camera camera, RenderTexture renderTexture, Texture2D texture, string path)

@@ -59,20 +59,52 @@ namespace GnarShredder.WaveLab.Tests
             var pinned = 0;
             var peakSubsteps = 0;
 
-            for (var frame = 0; frame < 1800; frame++)
+            // Peel budget: a surface peel can only curl the water rows already
+            // inside the face, so what matters is how many render rows a
+            // committed curl's face spans against the arc it has to wrap.
+            var rowSpacing = (grid.CellToWorld(0, grid.Height - 1).y - grid.CellToWorld(0, 0).y) /
+                             (WaterSurfaceRenderer.GridResolution - 1);
+            var faceLengths = new System.Collections.Generic.List<float>();
+            var radii = new System.Collections.Generic.List<float>();
+            var arcs = new System.Collections.Generic.List<float>();
+            var donorRows = new System.Collections.Generic.List<float>();
+
+            // The clock runs on real time, so a frame count is not a duration:
+            // once the post window fell from 39 ms to a few ms a frame, 1800
+            // frames covered seconds of sim and no wave reached the reef. Warm
+            // up and sample on sim time, rebasing if the swell change reset it.
+            const float WarmupSeconds = 10f;
+            const float SampleSeconds = 60f;
+            var simStart = float.NaN;
+            var lastSim = float.NaN;
+            var wallStart = Time.realtimeSinceStartup;
+            for (var frame = 0; Time.realtimeSinceStartup - wallStart < 240f; frame++)
             {
                 yield return null;
-                if (frame < 240)
-                {
-                    continue;
-                }
-
-                peakSubsteps = Mathf.Max(peakSubsteps, root.Solver != null ? root.Solver.LastSubstepCount : 0);
                 var cache = root.Query.Cache;
                 if (!cache.HasData)
                 {
                     continue;
                 }
+
+                if (float.IsNaN(simStart) || cache.SimTime < lastSim)
+                {
+                    simStart = cache.SimTime;
+                }
+
+                lastSim = cache.SimTime;
+                var elapsed = cache.SimTime - simStart;
+                if (elapsed >= WarmupSeconds + SampleSeconds)
+                {
+                    break;
+                }
+
+                if (elapsed < WarmupSeconds)
+                {
+                    continue;
+                }
+
+                peakSubsteps = Mathf.Max(peakSubsteps, root.Solver != null ? root.Solver.LastSubstepCount : 0);
 
                 BarrelLipBuilder.ExtractColumns(
                     grid, cache.HydrodynamicsSpan, cache.BathymetrySpan, cache.BreakersSpan, cache.RollersSpan, columns);
@@ -92,6 +124,15 @@ namespace GnarShredder.WaveLab.Tests
                     {
                         pinned++;
                     }
+
+                    if (frame % 5 == 0 && columns[x].Curl >= 0.5f)
+                    {
+                        var arc = CurlArcLength(columns[x]);
+                        faceLengths.Add(columns[x].FaceLength);
+                        radii.Add(columns[x].Radius);
+                        arcs.Add(arc);
+                        donorRows.Add(columns[x].FaceLength / rowSpacing);
+                    }
                 }
             }
 
@@ -100,6 +141,47 @@ namespace GnarShredder.WaveLab.Tests
                       $"lipFace={peakFace:F3} radius={peakRadius:F3} crest={peakCrest:F3} " +
                       $"substeps={peakSubsteps} lipCols={lipColumns} pinned={pinnedPercent:F1}% " +
                       $"reach={BarrelLipBuilder.FaceSearchDistance:F1} depthScale={BarrelLipBuilder.BreakingDepthScale:F2}");
+            Debug.Log($"PEEL swell={swell:F1} sim={lastSim - simStart:F0}s rowSpacing={rowSpacing:F3} samples={faceLengths.Count} " +
+                      $"faceLength(p10/p50/p90)={Percentiles(faceLengths)} " +
+                      $"radius={Percentiles(radii)} arc={Percentiles(arcs)} " +
+                      $"donorRows={Percentiles(donorRows)} lipMeshRows={BarrelLipBuilder.ProfileSteps + 1}");
+        }
+
+        /// <summary>Length of the drawn curl profile, walked exactly as EmitStrip
+        /// walks it (ellipse about the plateau-edge pivot, scaled by Curl).</summary>
+        private static float CurlArcLength(in LipColumn column)
+        {
+            var a = BarrelLipBuilder.HorizontalRadius(column);
+            var b = column.Radius;
+            var scale = Mathf.Clamp01(column.Curl);
+            var length = 0f;
+            var previous = Vector2.zero;
+            for (var row = 0; row <= BarrelLipBuilder.ProfileSteps; row++)
+            {
+                var t = row / (float)BarrelLipBuilder.ProfileSteps;
+                var theta = BarrelLipBuilder.RootAngle - t * BarrelLipBuilder.MaxSweep;
+                var point = new Vector2(a * Mathf.Cos(theta), b * Mathf.Sin(theta)) * scale;
+                if (row > 0)
+                {
+                    length += (point - previous).magnitude;
+                }
+
+                previous = point;
+            }
+
+            return length;
+        }
+
+        private static string Percentiles(System.Collections.Generic.List<float> values)
+        {
+            if (values.Count == 0)
+            {
+                return "n/a";
+            }
+
+            values.Sort();
+            float At(float q) => values[Mathf.Clamp(Mathf.RoundToInt(q * (values.Count - 1)), 0, values.Count - 1)];
+            return $"{At(0.1f):F2}/{At(0.5f):F2}/{At(0.9f):F2}";
         }
     }
 }

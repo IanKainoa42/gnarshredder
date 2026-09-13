@@ -152,12 +152,11 @@ Shader "GnarShredder/WaveLab/BarrelLip"
                     // input.uv2.x was computed directly from wave-grid coordinates at the crest
                     float cellX = input.uv2.x;
 
-                    // Along-flow coordinate: begins at crestCellY and advances forward along the arc,
-                    // accelerating and stretching under gravity as it throws toward the trough
+                    // Along-flow coordinate, per vertex: BarrelLipBuilder starts each root on
+                    // the water's own rung and advances it by arc length, so the rungs cross
+                    // the weld and run up the back skin unbroken.
                     float u = input.uv.y;
-                    // d(flow)/du starts at 1.0 and grows to ~3.0 as water accelerates toward the trough
-                    float flowStretch = u * (1.0 + 0.85 * u * u);
-                    float cellY = input.uv2.y + flowStretch * 8.0;
+                    float cellY = input.uv2.y;
 
                     float2 cell = float2(cellX, cellY);
                     float2 distanceToLine = abs(frac(cell + 0.5) - 0.5);
