@@ -75,7 +75,7 @@ namespace GnarShredder.WaveLab.Tests
                 }
 
                 BarrelLipBuilder.ExtractColumns(
-                    grid, cache.Hydrodynamics, cache.Bathymetry, cache.Breakers, cache.Rollers, columns);
+                    grid, cache.HydrodynamicsSpan, cache.BathymetrySpan, cache.BreakersSpan, cache.RollersSpan, columns);
 
                 for (var x = 0; x < columns.Length; x++)
                 {

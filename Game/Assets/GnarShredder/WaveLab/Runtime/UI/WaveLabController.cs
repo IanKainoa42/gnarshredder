@@ -119,6 +119,8 @@ namespace GnarShredder.WaveLab
         private float _perfReadbackMilliseconds;
         private float _perfPostMilliseconds;
         private int _perfTicks;
+        private int _perfSubsteps;
+        private int _perfSubstepsMax;
         private int _perfTimingSamples;
         private double _perfGpuMilliseconds;
         private double _perfMainThreadMilliseconds;
@@ -245,11 +247,17 @@ namespace GnarShredder.WaveLab
             var frameStart = Time.realtimeSinceStartup;
             var tickCount = 0;
             var readbackMilliseconds = 0f;
+            // Substeps actually run this frame, not the last tick's count. The
+            // CFL picks the count off the previous tick's maximum speed, so a
+            // breaking wave can spike it for a few ticks and be back to three
+            // by the time the once-a-second log reads LastSubstepCount.
+            var substepTotal = 0;
             if (_stepRequested)
             {
                 tickCount = 1;
                 _stepRequested = false;
                 AdvanceOneTick();
+                substepTotal += _solver.LastSubstepCount;
             }
             else if (!IsPaused)
             {
@@ -263,6 +271,7 @@ namespace GnarShredder.WaveLab
                     }
 
                     readbackMilliseconds += _solver.LastReadbackMilliseconds;
+                    substepTotal += _solver.LastSubstepCount;
                 }
             }
 
@@ -295,7 +304,8 @@ namespace GnarShredder.WaveLab
                     (solverEnd - frameStart) * 1000f,
                     readbackMilliseconds,
                     (Time.realtimeSinceStartup - solverEnd) * 1000f,
-                    tickCount);
+                    tickCount,
+                    substepTotal);
             }
             // Mesh view: crest droplets deliberately not drawn — the sheets still
             // step (their state couples back into the bore) but nothing may
@@ -414,9 +424,11 @@ namespace GnarShredder.WaveLab
         private static readonly bool SideAbsorbersDisabled =
             System.Environment.GetEnvironmentVariable("WAVELAB_SIDE_ABSORBER") == "0";
 
-        private void RecordPerfWatch(float frameMilliseconds, float solverMilliseconds, float readbackMilliseconds, float postMilliseconds, int ticks)
+        private void RecordPerfWatch(float frameMilliseconds, float solverMilliseconds, float readbackMilliseconds, float postMilliseconds, int ticks, int substeps)
         {
             _perfFrames++;
+            _perfSubsteps += substeps;
+            _perfSubstepsMax = Mathf.Max(_perfSubstepsMax, substeps);
             _perfFrameMilliseconds += frameMilliseconds;
             _perfSolverMilliseconds += solverMilliseconds;
             _perfReadbackMilliseconds += readbackMilliseconds;
@@ -442,7 +454,7 @@ namespace GnarShredder.WaveLab
                 $"WaveLab perf frames={_perfFrames} frame={_perfFrameMilliseconds / frames:F1}ms " +
                 $"solver={_perfSolverMilliseconds / frames:F1} readback={_perfReadbackMilliseconds / frames:F1} " +
                 $"post={_perfPostMilliseconds / frames:F1} ticks/frame={_perfTicks / (float)frames:F2} " +
-                $"substeps={_solver.LastSubstepCount} gpu={_perfGpuMilliseconds / samples:F1} " +
+                $"substeps/frame={_perfSubsteps / (float)frames:F2} substepsMax={_perfSubstepsMax} gpu={_perfGpuMilliseconds / samples:F1} " +
                 $"main={_perfMainThreadMilliseconds / samples:F1} render={_perfRenderThreadMilliseconds / samples:F1} " +
                 $"timingSamples={_perfTimingSamples} segments={_solver.DispersionSegments} singleDraw={SingleDrawRequested} " +
                 $"grid={Grid.Width}x{Grid.Height} screen={Screen.width}x{Screen.height} " +
@@ -454,6 +466,8 @@ namespace GnarShredder.WaveLab
             _perfReadbackMilliseconds = 0f;
             _perfPostMilliseconds = 0f;
             _perfTicks = 0;
+            _perfSubsteps = 0;
+            _perfSubstepsMax = 0;
             _perfTimingSamples = 0;
             _perfGpuMilliseconds = 0d;
             _perfMainThreadMilliseconds = 0d;

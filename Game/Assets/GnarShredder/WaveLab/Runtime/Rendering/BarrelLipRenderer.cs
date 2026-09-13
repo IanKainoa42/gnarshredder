@@ -204,7 +204,7 @@ namespace GnarShredder.WaveLab
                 return;
             }
 
-            BarrelLipBuilder.ExtractColumns(_grid, cache.Hydrodynamics, cache.Bathymetry, cache.Breakers, cache.Rollers, _target);
+            BarrelLipBuilder.ExtractColumns(_grid, cache.HydrodynamicsSpan, cache.BathymetrySpan, cache.BreakersSpan, cache.RollersSpan, _target);
             BridgeSingleGaps(_target);
 
             // The readback shows a crest that has since moved on. Lead every

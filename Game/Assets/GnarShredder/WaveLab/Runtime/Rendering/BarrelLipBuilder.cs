@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -219,10 +220,10 @@ namespace GnarShredder.WaveLab
 
         public static void ExtractColumns(
             in WaveGridDescriptor grid,
-            IReadOnlyList<Vector4> hydrodynamics,
-            IReadOnlyList<float> bathymetry,
-            IReadOnlyList<Vector4> breakers,
-            IReadOnlyList<float> rollers,
+            ReadOnlySpan<Vector4> hydrodynamics,
+            ReadOnlySpan<float> bathymetry,
+            ReadOnlySpan<Vector4> breakers,
+            ReadOnlySpan<float> rollers,
             LipColumn[] columns)
         {
             for (var x = 0; x < grid.Width; x++)
@@ -239,18 +240,31 @@ namespace GnarShredder.WaveLab
                 for (var z = 0; z < grid.Height; z++)
                 {
                     var index = z * grid.Width + x;
-                    var phase = (BreakerPhase)Mathf.Clamp(
-                        Mathf.RoundToInt(breakers[index].y), 0, (int)BreakerPhase.Dissipated);
-                    var curl = PhaseCurl(phase);
-                    var cellDepth = hydrodynamics[index].x;
-                    var ceiling = BreakingDepthScale *
-                                  Mathf.Max(MaxBreakingDepth, hydrodynamics[index].w * BreakingDepthPerCrest);
-                    if (curl <= 0f || rollers[index] < MinRollerEnergy || cellDepth > ceiling)
+                    // Cheapest rejection first. A cell with no breaker can never
+                    // win the column and 99% of the grid has none, so reading
+                    // hydrodynamics before that test paid for the whole grid:
+                    // it cost 9 of the 10 ms this stage spent per frame.
+                    var curl = PhaseCurl(WaveFieldCache.DecodePhase(breakers[index]));
+                    if (curl <= 0f)
                     {
                         continue;
                     }
 
-                    var score = curl * (0.5f + rollers[index]);
+                    var roller = rollers[index];
+                    if (roller < MinRollerEnergy)
+                    {
+                        continue;
+                    }
+
+                    var cell = hydrodynamics[index];
+                    var ceiling = BreakingDepthScale *
+                                  Mathf.Max(MaxBreakingDepth, cell.w * BreakingDepthPerCrest);
+                    if (cell.x > ceiling)
+                    {
+                        continue;
+                    }
+
+                    var score = curl * (0.5f + roller);
                     if (score > bestScore)
                     {
                         bestScore = score;
@@ -508,7 +522,7 @@ namespace GnarShredder.WaveLab
 
         private static void SeekCrestPeak(
             in WaveGridDescriptor grid,
-            IReadOnlyList<Vector4> hydrodynamics,
+            ReadOnlySpan<Vector4> hydrodynamics,
             int x,
             int z,
             Vector2 direction,
@@ -566,7 +580,7 @@ namespace GnarShredder.WaveLab
 
         private static float SampleEta(
             in WaveGridDescriptor grid,
-            IReadOnlyList<Vector4> hydrodynamics,
+            ReadOnlySpan<Vector4> hydrodynamics,
             Vector2 world)
         {
             var local = world - grid.Origin;
@@ -594,7 +608,7 @@ namespace GnarShredder.WaveLab
         /// </summary>
         private static void MeasureFace(
             in WaveGridDescriptor grid,
-            IReadOnlyList<Vector4> hydrodynamics,
+            ReadOnlySpan<Vector4> hydrodynamics,
             Vector2 anchor,
             Vector2 direction,
             float crestEta,
@@ -630,7 +644,7 @@ namespace GnarShredder.WaveLab
         /// </summary>
         private static float RunSinceBreaking(
             in WaveGridDescriptor grid,
-            IReadOnlyList<float> bathymetry,
+            ReadOnlySpan<float> bathymetry,
             Vector2 anchor,
             Vector2 direction,
             float crestEta)
@@ -656,7 +670,7 @@ namespace GnarShredder.WaveLab
 
         private static float SampleDepth(
             in WaveGridDescriptor grid,
-            IReadOnlyList<float> bathymetry,
+            ReadOnlySpan<float> bathymetry,
             Vector2 world)
         {
             var local = world - grid.Origin;
