@@ -151,7 +151,7 @@ namespace GnarShredder.WaveLab.Tests
         // exact shot the "follow behind the surfer" work was replacing.
         [TestCase(WaveLabCamera.ViewMode.Behind)]
         [TestCase(WaveLabCamera.ViewMode.Wide)]
-        [TestCase(WaveLabCamera.ViewMode.Shoulder)]
+        [TestCase(WaveLabCamera.ViewMode.TailCam)]
         public void RiderViewsSitBehindTheRider(WaveLabCamera.ViewMode view)
         {
             var rider = new Vector3(3f, 0.5f, 24f);
@@ -199,9 +199,9 @@ namespace GnarShredder.WaveLab.Tests
 
         // The orbiting shots must do the opposite: turn the board around and
         // the camera swings to the new tail rather than staying put.
-        [TestCase(WaveLabCamera.ViewMode.Shoulder)]
+        [TestCase(WaveLabCamera.ViewMode.TailCam)]
         [TestCase(WaveLabCamera.ViewMode.Behind)]
-        public void OverShoulderTracksTheBoardHeading(WaveLabCamera.ViewMode view)
+        public void TailViewsTrackTheBoardHeading(WaveLabCamera.ViewMode view)
         {
             var rider = new Vector3(0f, 0.5f, 24f);
             var facingShore = RigCamera(view, rider, Vector3.forward);
@@ -211,7 +211,7 @@ namespace GnarShredder.WaveLab.Tests
             try
             {
                 Assert.That(outZ, Is.GreaterThan(rider.z),
-                    "paddling out should put the over-shoulder camera on the shore side");
+                    "paddling out should swing the camera round to the new tail");
                 Assert.That(shoreZ, Is.LessThan(rider.z));
             }
             finally
@@ -243,6 +243,150 @@ namespace GnarShredder.WaveLab.Tests
             {
                 Cleanup(facingShore);
                 Cleanup(facingOut);
+            }
+        }
+
+        /// <summary>The rider's left. Unity is left-handed: right is up × forward.</summary>
+        private static Vector3 LeftOf(Vector3 heading) => -Vector3.Cross(Vector3.up, heading);
+
+        // "If I'm going right it would be over my left shoulder, kind of looking
+        // down ... if we're going left, it would have to be out in front of the
+        // rider on the right side." Going right is +X — a surfer facing the
+        // beach (+Z) has +X on their right — and on either heading the shoulder
+        // he named is the one facing the beach.
+        [TestCase(1f, true)]
+        [TestCase(-1f, false)]
+        public void TheShoulderShotSitsOverTheBeachSideShoulder(float headingX, bool leftShoulder)
+        {
+            var rider = new Vector3(4f, 0.4f, 18f);
+            var heading = new Vector3(headingX, 0f, 0f);
+            var (eye, aim) = WaveLabCamera.ShoulderShot(rider, heading, 0f);
+            var offset = eye - rider;
+            var shoulder = leftShoulder ? LeftOf(heading) : -LeftOf(heading);
+
+            Assert.That(Vector3.Dot(offset, shoulder), Is.GreaterThan(1f),
+                leftShoulder ? "going right, the shot is not over the left shoulder"
+                    : "going left, the shot is not over the right shoulder");
+            Assert.That(offset.z, Is.GreaterThan(1f), "that shoulder faces the beach: in front of the wave");
+            Assert.That(Vector3.Dot(offset, heading), Is.LessThan(0f), "over the shoulder, not out past the nose");
+            Assert.That(offset.y, Is.GreaterThan(1.5f), "high enough to look down on the rider");
+
+            var look = aim - eye;
+            Assert.That(look.y, Is.LessThan(0f), "looking down");
+            Assert.That(Vector3.Dot(new Vector3(look.x, 0f, look.z).normalized, heading), Is.GreaterThan(0.6f),
+                "looking down the line the rider is driving along");
+        }
+
+        // Same rule as the swing views: in front of the wave whatever the board
+        // does. A shoulder taken straight off the board swaps to the ocean side
+        // the moment the rider points at the beach, and a nose shot on a rider
+        // climbing the face would put the lens over the lip.
+        [TestCase(WaveLabCamera.ViewMode.Shoulder, 1f, 0f)]
+        [TestCase(WaveLabCamera.ViewMode.Shoulder, -1f, 0f)]
+        [TestCase(WaveLabCamera.ViewMode.Shoulder, 0f, 1f)]
+        [TestCase(WaveLabCamera.ViewMode.Shoulder, 0f, -1f)]
+        [TestCase(WaveLabCamera.ViewMode.Shoulder, 0.26f, 0.97f)]
+        [TestCase(WaveLabCamera.ViewMode.Shoulder, 0.7f, 0.7f)]
+        [TestCase(WaveLabCamera.ViewMode.Shoulder, -0.7f, -0.7f)]
+        [TestCase(WaveLabCamera.ViewMode.NoseCam, 1f, 0f)]
+        [TestCase(WaveLabCamera.ViewMode.NoseCam, -1f, 0f)]
+        [TestCase(WaveLabCamera.ViewMode.NoseCam, 0f, 1f)]
+        [TestCase(WaveLabCamera.ViewMode.NoseCam, 0f, -1f)]
+        [TestCase(WaveLabCamera.ViewMode.NoseCam, 0.7f, -0.7f)]
+        [TestCase(WaveLabCamera.ViewMode.NoseCam, -0.7f, -0.7f)]
+        public void TheBeachSideShotsNeverCrossToTheOceanSide(
+            WaveLabCamera.ViewMode view, float headingX, float headingZ)
+        {
+            var rider = new Vector3(0f, 0.5f, 24f);
+            var rig = RigCamera(view, rider, new Vector3(headingX, 0f, headingZ).normalized);
+            try
+            {
+                Assert.That(rig.Rig.transform.position.z, Is.GreaterThan(rider.z),
+                    "the camera crossed to the ocean side of the wave");
+            }
+            finally
+            {
+                Cleanup(rig);
+            }
+        }
+
+        // "Closer to a GoPro style on the back of the board, really tight."
+        [TestCase(1f, 0f)]
+        [TestCase(-1f, 0f)]
+        public void TheTailCamRidesTightOnTheTailLookingDownTheLine(float headingX, float headingZ)
+        {
+            var rider = new Vector3(2f, 0.4f, 20f);
+            var heading = new Vector3(headingX, 0f, headingZ).normalized;
+            var rig = RigCamera(WaveLabCamera.ViewMode.TailCam, rider, heading);
+            try
+            {
+                var camera = rig.Rig.transform;
+                var offset = camera.position - rider;
+                Assert.That(offset.magnitude, Is.LessThan(2.5f), "not tight on the board");
+                Assert.That(Vector3.Dot(offset, heading), Is.LessThan(-1f), "not back on the tail");
+                Assert.That(offset.y, Is.InRange(0.5f, 2f), "a tail mount sits low, not over the rider's head");
+                var look = camera.forward;
+                Assert.That(Vector3.Dot(new Vector3(look.x, 0f, look.z).normalized, heading), Is.GreaterThan(0.9f),
+                    "not looking where the board is going");
+            }
+            finally
+            {
+                Cleanup(rig);
+            }
+        }
+
+        // "Out in front of the surfer, like in front of the nose when he's
+        // riding, looking back at him."
+        [TestCase(1f, 0f)]
+        [TestCase(-1f, 0f)]
+        public void TheNoseCamLooksBackAtTheRiderFromPastTheNose(float headingX, float headingZ)
+        {
+            var rider = new Vector3(2f, 0.4f, 20f);
+            var heading = new Vector3(headingX, 0f, headingZ).normalized;
+            var rig = RigCamera(WaveLabCamera.ViewMode.NoseCam, rider, heading);
+            try
+            {
+                var camera = rig.Rig.transform;
+                var offset = camera.position - rider;
+                Assert.That(Vector3.Dot(offset, heading), Is.GreaterThan(2f), "not out past the nose");
+                Assert.That(offset.magnitude, Is.LessThan(6f), "too far off to be a nose shot");
+                var look = camera.forward;
+                Assert.That(Vector3.Dot(new Vector3(look.x, 0f, look.z).normalized, heading), Is.LessThan(-0.5f),
+                    "not looking back at the rider");
+            }
+            finally
+            {
+                Cleanup(rig);
+            }
+        }
+
+        // Close shots lose the rider first: a metre sideways is a quarter of
+        // the frame at this range. Landscape 16:9 at the scene's 60°.
+        [TestCase(WaveLabCamera.ViewMode.Shoulder, 1f, 0f)]
+        [TestCase(WaveLabCamera.ViewMode.Shoulder, -1f, 0f)]
+        [TestCase(WaveLabCamera.ViewMode.Shoulder, 0.7f, -0.7f)]
+        [TestCase(WaveLabCamera.ViewMode.TailCam, 1f, 0f)]
+        [TestCase(WaveLabCamera.ViewMode.TailCam, -1f, 0f)]
+        [TestCase(WaveLabCamera.ViewMode.NoseCam, 1f, 0f)]
+        [TestCase(WaveLabCamera.ViewMode.NoseCam, -1f, 0f)]
+        [TestCase(WaveLabCamera.ViewMode.NoseCam, 0.7f, -0.7f)]
+        public void TheCloseShotsKeepTheRiderInFrame(WaveLabCamera.ViewMode view, float headingX, float headingZ)
+        {
+            var rider = new Vector3(2f, 0.4f, 20f);
+            var rig = RigCamera(view, rider, new Vector3(headingX, 0f, headingZ).normalized);
+            try
+            {
+                var camera = rig.Rig.GetComponent<Camera>();
+                camera.fieldOfView = WaveLabCamera.BaseVerticalFov;
+                camera.aspect = 16f / 9f;
+                var chest = camera.WorldToViewportPoint(rider + Vector3.up * 0.6f);
+                Assert.That(chest.z, Is.GreaterThan(0f), "rider behind the lens");
+                Assert.That(chest.x, Is.InRange(0.1f, 0.9f), "rider off the side of the frame");
+                Assert.That(chest.y, Is.InRange(0.1f, 0.9f), "rider off the top or bottom of the frame");
+            }
+            finally
+            {
+                Cleanup(rig);
             }
         }
 
@@ -432,7 +576,6 @@ namespace GnarShredder.WaveLab.Tests
         [Test]
         [TestCase(WaveLabCamera.ViewMode.Chase)]
         [TestCase(WaveLabCamera.ViewMode.Behind)]
-        [TestCase(WaveLabCamera.ViewMode.Shoulder)]
         public void RiderViewsRiseAndTiltDownAsASetApproaches(WaveLabCamera.ViewMode view)
         {
             var riderPosition = new Vector3(0f, 0.5f, 10f);

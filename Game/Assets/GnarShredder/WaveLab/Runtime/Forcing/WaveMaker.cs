@@ -49,18 +49,24 @@ namespace GnarShredder.WaveLab
             // depth-averaged velocity with their bound harmonic keeps the train
             // permanent. Capped at half the fundamental: past that Stokes
             // theory is invalid and the cap only keeps extreme inputs sane.
+            // The velocity is capped by the same fraction as the elevation.
+            // Left at its Stokes value (~1/(kd)^4) it drove 11 m/s of bound
+            // velocity on a 3 m/s wave at 5 m / 20 s, and that one paddle row
+            // set the solver's substep count for the whole basin.
             var kd = _waveNumber * _depth;
             var sinh = (float)Math.Sinh(kd);
             var cosh = (float)Math.Cosh(kd);
             var amplitude = 0.5f * _settings.SwellHeight;
             var transfer = 0.25f * _waveNumber * cosh * (2f + (float)Math.Cosh(2d * kd)) / (sinh * sinh * sinh);
-            SecondOrderAmplitude = Mathf.Min(transfer * amplitude * amplitude, 0.5f * amplitude);
+            var uncapped = transfer * amplitude * amplitude;
+            SecondOrderAmplitude = Mathf.Min(uncapped, 0.5f * amplitude);
+            var capFraction = uncapped > 1e-12f ? SecondOrderAmplitude / uncapped : 1f;
             // Depth average of the second-order potential's velocity plus the
             // part of the linear profile that the crest lifts above z = 0.
             var coth = cosh / sinh;
             var potentialTerm = 0.75f * _omega * _waveNumber * (float)Math.Sinh(2d * kd) / (2f * kd * sinh * sinh * sinh * sinh);
             var liftTerm = 0.5f * _omega / _depth * (coth - 1f / kd);
-            _secondOrderVelocityPerAmplitudeSquared = potentialTerm + liftTerm;
+            _secondOrderVelocityPerAmplitudeSquared = (potentialTerm + liftTerm) * capFraction;
             _secondOrderElevationPerAmplitudeSquared = SecondOrderAmplitude / (amplitude * amplitude);
         }
 

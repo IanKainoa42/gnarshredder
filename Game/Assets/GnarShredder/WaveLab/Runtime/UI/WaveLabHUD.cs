@@ -1357,7 +1357,9 @@ namespace GnarShredder.WaveLab
         {
             WaveLabCamera.ViewMode.FollowCrest => WaveLabCamera.ViewMode.Behind,
             WaveLabCamera.ViewMode.Behind => WaveLabCamera.ViewMode.Shoulder,
-            WaveLabCamera.ViewMode.Shoulder => WaveLabCamera.ViewMode.Wide,
+            WaveLabCamera.ViewMode.Shoulder => WaveLabCamera.ViewMode.TailCam,
+            WaveLabCamera.ViewMode.TailCam => WaveLabCamera.ViewMode.NoseCam,
+            WaveLabCamera.ViewMode.NoseCam => WaveLabCamera.ViewMode.Wide,
             WaveLabCamera.ViewMode.Wide => WaveLabCamera.ViewMode.Chase,
             WaveLabCamera.ViewMode.Chase => WaveLabCamera.ViewMode.Overview,
             WaveLabCamera.ViewMode.Overview => WaveLabCamera.ViewMode.Shoreline,

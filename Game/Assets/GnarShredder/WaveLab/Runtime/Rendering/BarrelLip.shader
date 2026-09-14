@@ -171,9 +171,12 @@ Shader "GnarShredder/WaveLab/BarrelLip"
 
                     float fade = saturate(1.4 - (aa.x + aa.y) * 1.2);
                     float height = saturate(input.positionWS.y * 0.6 + 0.35);
-                    float3 cyan = float3(0.05, 0.95, 1.0);
-                    float3 magenta = float3(1.0, 0.15, 0.85);
-                    float3 lineColor = lerp(cyan, magenta, height);
+                    // Outside the tube the lines run cyan to magenta like the water;
+                    // inside it they run yellow to amber, so the underside of the lip
+                    // reads as the underside from any angle.
+                    float3 lineColor = facing < 0.0
+                        ? lerp(float3(1.0, 0.92, 0.2), float3(1.0, 0.55, 0.05), height)
+                        : lerp(float3(0.05, 0.95, 1.0), float3(1.0, 0.15, 0.85), height);
                     lineColor = lerp(lineColor, float3(0.65, 0.70, 0.75), plunge * 0.55);
 
                     // Deep obsidian light-blocking pocket:
@@ -183,8 +186,9 @@ Shader "GnarShredder/WaveLab/BarrelLip"
                     float3 background = float3(0.003, 0.005, 0.008);
                     float3 waterBody = background + lineColor * (facing < 0.0 ? 0.02 : (0.04 + 0.06 * height)) * lightShade;
 
-                    // Wireframe intensity: crisp on the outside, matching water surface; subdued inside the shaded tube
-                    float wireIntensity = facing < 0.0 ? 0.45 : 1.0;
+                    // Wireframe intensity: crisp on the outside, matching water surface; nearly as
+                    // bright inside, where the colour already says which side you are on
+                    float wireIntensity = facing < 0.0 ? 0.9 : 1.0;
                     surfaceColor = lerp(waterBody, lineColor * wireIntensity, wire * fade);
                 }
 

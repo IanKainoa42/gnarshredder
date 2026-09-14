@@ -14,7 +14,10 @@ namespace GnarShredder.WaveLab
             Chase,
             Behind,
             Wide,
-            Shoulder
+            Shoulder,
+            // Append only: the scene serializes the view as its integer.
+            TailCam,
+            NoseCam
         }
 
         [SerializeField] private Camera targetCamera;
@@ -302,7 +305,9 @@ namespace GnarShredder.WaveLab
                         ApplyRiderView(WideDistance, WideHeight, WideAimAhead, 0.6f, 2f, false);
                         return;
                     case ViewMode.Shoulder:
-                        ApplyRiderView(ShoulderDistance, ShoulderHeight, ShoulderAimAhead, 1f, 6f, true);
+                    case ViewMode.TailCam:
+                    case ViewMode.NoseCam:
+                        ApplyCloseShot(view == ViewMode.TailCam ? 8f : 6f);
                         return;
                 }
             }
@@ -390,10 +395,6 @@ namespace GnarShredder.WaveLab
         private const float WideDistance = 16f;
         private const float WideHeight = 7f;
         private const float WideAimAhead = 10f;
-
-        private const float ShoulderDistance = 4.5f;
-        private const float ShoulderHeight = 1.9f;
-        private const float ShoulderAimAhead = 8f;
 
         private const float ChaseDistance = 6.5f;
 
@@ -800,6 +801,100 @@ namespace GnarShredder.WaveLab
             var pull = Mathf.Clamp01(lift / FullTiltLift) * TiltAimPull;
             var lookTarget = rider + heading * (aimAhead * (1f - pull)) + Vector3.up * aimHeight;
             transform.SetPositionAndRotation(position, Turn(lookTarget - position, responsiveness));
+        }
+
+        /// <summary>Over the shoulder that faces the beach: going right that is
+        /// the left shoulder, going left the right. The eye is in front of the
+        /// wave looking down the line, with the face beyond the rider. The old
+        /// shot sat behind the rider along the board, which on a peeling wave is
+        /// right where the lip lands.</summary>
+        private const float ShoulderBack = 1.8f;
+        private const float ShoulderOut = 2.6f;
+        private const float ShoulderHeight = 2.2f;
+        private const float ShoulderAimAhead = 5f;
+
+        /// <summary>How far past the rider, toward the wave, the shoulder shot
+        /// aims: onto the face they are riding rather than the flat water inside
+        /// them. It also keeps the rider in frame from this close.</summary>
+        private const float ShoulderAimIntoFace = 2f;
+        private const float ShoulderAimHeight = 0.5f;
+
+        /// <summary>GoPro on the tail: tight and low, looking past the legs at
+        /// the line ahead. No set lift — a mount does not rise.</summary>
+        private const float TailBack = 1.6f;
+        private const float TailHeight = 1.5f;
+        private const float TailAimAhead = 6f;
+
+        /// <summary>Pro Surfer: out past the nose on the beach side, low,
+        /// looking back at the rider with the wave behind them.</summary>
+        private const float NoseAhead = 3.5f;
+        private const float NoseOut = 1.5f;
+        private const float NoseHeight = 1.2f;
+        private const float NoseAimBehind = 1f;
+        private const float NoseAimHeight = 0.8f;
+
+        /// <summary>Least distance shoreward of the rider the nose shot may sit.
+        /// A rider climbing the face points the nose at the lip, and a lens that
+        /// far past it would be over the back of the wave.</summary>
+        private const float NoseShoreFloor = 1f;
+
+        /// <summary>How much of the board's shoreward heading comes out of the
+        /// beach side. Under 1 so the side never vanishes: riding straight at
+        /// the beach there is no beach-side shoulder, and the shot eases onto
+        /// plain +Z instead of flipping from one shoulder to the other.</summary>
+        private const float BeachSideSquaring = 0.8f;
+
+        /// <summary>Flat direction off the rider's beach-side shoulder: +Z with
+        /// most of its share along the board removed. Its z is at least 0.2
+        /// before normalizing, at any heading.</summary>
+        public static Vector3 BeachSide(Vector3 heading)
+        {
+            var side = Vector3.forward - heading * (heading.z * BeachSideSquaring);
+            side.y = 0f;
+            return side.sqrMagnitude > 1e-6f ? side.normalized : Vector3.forward;
+        }
+
+        public static (Vector3 Eye, Vector3 Aim) ShoulderShot(Vector3 rider, Vector3 heading, float lift)
+        {
+            var side = BeachSide(heading);
+            return (
+                rider - heading * ShoulderBack + side * ShoulderOut +
+                    Vector3.up * (ShoulderHeight + lift * 0.5f),
+                rider + heading * ShoulderAimAhead - side * ShoulderAimIntoFace +
+                    Vector3.up * ShoulderAimHeight);
+        }
+
+        public static (Vector3 Eye, Vector3 Aim) TailShot(Vector3 rider, Vector3 heading)
+        {
+            return (
+                rider - heading * TailBack + Vector3.up * TailHeight,
+                rider + heading * TailAimAhead);
+        }
+
+        public static (Vector3 Eye, Vector3 Aim) NoseShot(Vector3 rider, Vector3 heading, float lift)
+        {
+            var eye = rider + heading * NoseAhead + BeachSide(heading) * NoseOut +
+                      Vector3.up * (NoseHeight + lift * 0.5f);
+            eye.z = Mathf.Max(eye.z, rider.z + NoseShoreFloor);
+            return (eye, rider - heading * NoseAimBehind + Vector3.up * NoseAimHeight);
+        }
+
+        /// <summary>The three close shots: Over Shoulder, Tail Cam and Nose
+        /// Cam. All board-locked, all cleared over the water like the others.
+        /// </summary>
+        private void ApplyCloseShot(float responsiveness)
+        {
+            var heading = FlatHeading();
+            var rider = SteadyRider();
+            var lift = SmoothedLift(rider);
+            var (eye, aim) = view switch
+            {
+                ViewMode.TailCam => TailShot(rider, heading),
+                ViewMode.NoseCam => NoseShot(rider, heading, lift),
+                _ => ShoulderShot(rider, heading, lift)
+            };
+            var position = Glide(ClearWater(eye, AnchorPosition()), responsiveness);
+            transform.SetPositionAndRotation(position, Turn(aim - position, responsiveness));
         }
     }
 }
