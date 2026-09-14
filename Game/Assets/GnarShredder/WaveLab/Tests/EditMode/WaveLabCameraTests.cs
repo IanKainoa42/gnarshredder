@@ -294,6 +294,7 @@ namespace GnarShredder.WaveLab.Tests
         [TestCase(WaveLabCamera.ViewMode.NoseCam, 0f, -1f)]
         [TestCase(WaveLabCamera.ViewMode.NoseCam, 0.7f, -0.7f)]
         [TestCase(WaveLabCamera.ViewMode.NoseCam, -0.7f, -0.7f)]
+        [TestCase(WaveLabCamera.ViewMode.NoseCam, 0.1f, -0.99f)]
         public void TheBeachSideShotsNeverCrossToTheOceanSide(
             WaveLabCamera.ViewMode view, float headingX, float headingZ)
         {
@@ -335,11 +336,13 @@ namespace GnarShredder.WaveLab.Tests
             }
         }
 
-        // "Out in front of the surfer, like in front of the nose when he's
-        // riding, looking back at him."
+        // "It's on the nose, not beach side. It's in front of wherever the
+        // surfboard is pointing, looking straight back at the surfboard, where
+        // the barrel should be behind. You should be able to see the whole
+        // wave. It's like leading the surfer on the wave."
         [TestCase(1f, 0f)]
         [TestCase(-1f, 0f)]
-        public void TheNoseCamLooksBackAtTheRiderFromPastTheNose(float headingX, float headingZ)
+        public void TheNoseCamLeadsTheRiderLookingStraightBack(float headingX, float headingZ)
         {
             var rider = new Vector3(2f, 0.4f, 20f);
             var heading = new Vector3(headingX, 0f, headingZ).normalized;
@@ -348,11 +351,60 @@ namespace GnarShredder.WaveLab.Tests
             {
                 var camera = rig.Rig.transform;
                 var offset = camera.position - rider;
-                Assert.That(Vector3.Dot(offset, heading), Is.GreaterThan(2f), "not out past the nose");
-                Assert.That(offset.magnitude, Is.LessThan(6f), "too far off to be a nose shot");
+                Assert.That(Vector3.Dot(offset, heading), Is.GreaterThan(10f), "not leading far enough to see the wave");
+                Assert.That(offset.magnitude, Is.LessThan(20f), "too far off to read the rider");
+                Assert.That(Mathf.Abs(Vector3.Dot(offset, LeftOf(heading))), Is.LessThan(1.5f),
+                    "off to the side: the nose cam sits on the board's line, not the beach side");
+                Assert.That(offset.y, Is.GreaterThan(1.5f), "too low to see the wave over the rider");
                 var look = camera.forward;
-                Assert.That(Vector3.Dot(new Vector3(look.x, 0f, look.z).normalized, heading), Is.LessThan(-0.5f),
-                    "not looking back at the rider");
+                Assert.That(Vector3.Dot(new Vector3(look.x, 0f, look.z).normalized, heading), Is.LessThan(-0.9f),
+                    "not looking straight back at the board");
+            }
+            finally
+            {
+                Cleanup(rig);
+            }
+        }
+
+        // A nose swinging through straight out to sea must not throw a 12 m
+        // lever from one side of the rider to the other.
+        [Test]
+        public void TheNoseCamDoesNotFlipWhenTheBoardPointsOutToSea()
+        {
+            var rider = new Vector3(0f, 0.5f, 24f);
+            var left = WaveLabCamera.NoseShot(rider, new Vector3(-0.05f, 0f, -1f).normalized, 0f).Eye;
+            var right = WaveLabCamera.NoseShot(rider, new Vector3(0.05f, 0f, -1f).normalized, 0f).Eye;
+            Assert.That(Vector3.Distance(left, right), Is.LessThan(3f), "the eye jumped across the rider");
+        }
+
+        // A 12 m sight line crosses far more water than the close shots. The
+        // clearance pass may lift the lead shot, but tucking it toward the
+        // rider turns it back into the close nose mount Ian rejected. The
+        // face is oblique, as on a point, so the water under the line rises
+        // toward the eye.
+        [TestCase(1f, 0f, 0.25f)]
+        [TestCase(1f, 0f, -0.25f)]
+        [TestCase(-1f, 0f, 0.25f)]
+        [TestCase(0.7f, -0.7f, 0.25f)]
+        public void TheNoseCamStaysOutFrontOverAnObliqueFace(float headingX, float headingZ, float skew)
+        {
+            const float riderZ = 20f;
+            System.Func<Vector2, float> face = p =>
+            {
+                var d = (p.y - (riderZ - 3f + skew * p.x)) / 3f;
+                return 3f * Mathf.Exp(-d * d);
+            };
+            var heading = new Vector3(headingX, 0f, headingZ).normalized;
+            var rider = new Vector3(2f, face(new Vector2(2f, riderZ)), riderZ);
+            var rig = RigCamera(WaveLabCamera.ViewMode.NoseCam, rider, heading);
+            try
+            {
+                rig.Rig.SetSurfaceSampler(face);
+                rig.Rig.SetView(WaveLabCamera.ViewMode.NoseCam);
+                var offset = rig.Rig.transform.position - rider;
+                Assert.That(Vector3.Dot(offset, WaveLabCamera.NoseLeadDirection(heading)), Is.GreaterThan(8f),
+                    "the clearance pass tucked the lead shot back onto the nose");
+                Assert.That(offset.y, Is.LessThan(12f), "climbed off instead of leading");
             }
             finally
             {

@@ -306,8 +306,10 @@ namespace GnarShredder.WaveLab
                         return;
                     case ViewMode.Shoulder:
                     case ViewMode.TailCam:
-                    case ViewMode.NoseCam:
                         ApplyCloseShot(view == ViewMode.TailCam ? 8f : 6f);
+                        return;
+                    case ViewMode.NoseCam:
+                        ApplyNoseShot();
                         return;
                 }
             }
@@ -825,18 +827,25 @@ namespace GnarShredder.WaveLab
         private const float TailHeight = 1.5f;
         private const float TailAimAhead = 6f;
 
-        /// <summary>Pro Surfer: out past the nose on the beach side, low,
-        /// looking back at the rider with the wave behind them.</summary>
-        private const float NoseAhead = 3.5f;
-        private const float NoseOut = 1.5f;
-        private const float NoseHeight = 1.2f;
-        private const float NoseAimBehind = 1f;
-        private const float NoseAimHeight = 0.8f;
+        /// <summary>Leading the rider: far out along the line the board is
+        /// driving, on that line rather than off to the beach side, looking
+        /// straight back so the rider and the whole wave behind them — barrel
+        /// included — share the frame. Close enough to still read the rider.
+        /// </summary>
+        private const float NoseLead = 12f;
+        private const float NoseHeight = 3f;
+        private const float NoseAimBehind = 3f;
+        private const float NoseAimHeight = 1.2f;
 
-        /// <summary>Least distance shoreward of the rider the nose shot may sit.
-        /// A rider climbing the face points the nose at the lip, and a lens that
-        /// far past it would be over the back of the wave.</summary>
+        /// <summary>Least distance shoreward of the rider the nose shot may sit,
+        /// so riding straight along the wave still keeps it in front.</summary>
         private const float NoseShoreFloor = 1f;
+
+        /// <summary>A 12 m lever turns every carve into metres of eye travel,
+        /// so the eye glides like Wide while the look keeps the rider framed.
+        /// </summary>
+        private const float NoseResponsiveness = 2.5f;
+        private const float NoseTurnResponsiveness = 6f;
 
         /// <summary>How much of the board's shoreward heading comes out of the
         /// beach side. Under 1 so the side never vanishes: riding straight at
@@ -871,30 +880,52 @@ namespace GnarShredder.WaveLab
                 rider + heading * TailAimAhead);
         }
 
-        public static (Vector3 Eye, Vector3 Aim) NoseShot(Vector3 rider, Vector3 heading, float lift)
+        /// <summary>Where the nose shot leads: the board's heading with its
+        /// seaward share traded for shoreward. Unchanged down the line or
+        /// toward the beach; a board climbing the face leads partly shoreward,
+        /// and one pointed straight out to sea leads straight at the beach —
+        /// continuously, so a nose swinging through seaward never flips the
+        /// eye from one side of the rider to the other.</summary>
+        public static Vector3 NoseLeadDirection(Vector3 heading)
         {
-            var eye = rider + heading * NoseAhead + BeachSide(heading) * NoseOut +
-                      Vector3.up * (NoseHeight + lift * 0.5f);
-            eye.z = Mathf.Max(eye.z, rider.z + NoseShoreFloor);
-            return (eye, rider - heading * NoseAimBehind + Vector3.up * NoseAimHeight);
+            var lead = new Vector3(heading.x, 0f, Mathf.Max(heading.z, 0f));
+            lead += Vector3.forward * (1f - lead.magnitude);
+            return lead.sqrMagnitude > 1e-6f ? lead.normalized : Vector3.forward;
         }
 
-        /// <summary>The three close shots: Over Shoulder, Tail Cam and Nose
-        /// Cam. All board-locked, all cleared over the water like the others.
-        /// </summary>
+        public static (Vector3 Eye, Vector3 Aim) NoseShot(Vector3 rider, Vector3 heading, float lift)
+        {
+            var lead = NoseLeadDirection(heading);
+            var eye = rider + lead * NoseLead + Vector3.up * (NoseHeight + lift * 0.5f);
+            eye.z = Mathf.Max(eye.z, rider.z + NoseShoreFloor);
+            // Aimed back along the lead, through the rider, so they sit in the
+            // middle with the wave they are riding stacked up behind them.
+            return (eye, rider - lead * NoseAimBehind + Vector3.up * NoseAimHeight);
+        }
+
+        /// <summary>The two close shots: Over Shoulder and Tail Cam. Both
+        /// board-locked, both cleared over the water like the others.</summary>
         private void ApplyCloseShot(float responsiveness)
         {
             var heading = FlatHeading();
             var rider = SteadyRider();
             var lift = SmoothedLift(rider);
-            var (eye, aim) = view switch
-            {
-                ViewMode.TailCam => TailShot(rider, heading),
-                ViewMode.NoseCam => NoseShot(rider, heading, lift),
-                _ => ShoulderShot(rider, heading, lift)
-            };
+            var (eye, aim) = view == ViewMode.TailCam
+                ? TailShot(rider, heading)
+                : ShoulderShot(rider, heading, lift);
             var position = Glide(ClearWater(eye, AnchorPosition()), responsiveness);
             transform.SetPositionAndRotation(position, Turn(aim - position, responsiveness));
+        }
+
+        private void ApplyNoseShot()
+        {
+            var rider = SteadyRider();
+            var (eye, aim) = NoseShot(rider, FlatHeading(), SmoothedLift(rider));
+            var position = Glide(ClearWater(eye, AnchorPosition()), NoseResponsiveness);
+            // Floored again after the glide: a slow eye on a fast ride lags
+            // toward the rider's own z.
+            position.z = Mathf.Max(position.z, rider.z + NoseShoreFloor);
+            transform.SetPositionAndRotation(position, Turn(aim - position, NoseTurnResponsiveness));
         }
     }
 }
