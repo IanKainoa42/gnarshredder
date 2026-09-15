@@ -10,17 +10,31 @@ namespace GnarShredder.WaveLab
     /// </summary>
     public static class GameCenterBridge
     {
+        // Legacy leaderboard IDs (deprecated, kept for reference)
         public const string LeaderboardLongestTube = "com.ianrichardson.gnarshredder.longest_tube";
         public const string LeaderboardWaveScore = "com.ianrichardson.gnarshredder.wave_score";
         public const string LeaderboardTopSpeed = "com.ianrichardson.gnarshredder.top_speed";
         public const string LeaderboardLongestRide = "com.ianrichardson.gnarshredder.longest_ride";
+
+        // New approved leaderboard IDs (scores in hundredths of a second, higher is better)
+        public const string LeaderboardBestRide = "gnarshredder.best.ride";
+        public const string LeaderboardBestBarrel = "gnarshredder.best.barrel";
+        public const string LeaderboardTimeRiding = "gnarshredder.time.riding";
+        public const string LeaderboardTimeBarreled = "gnarshredder.time.barreled";
 
         public const string AchievementFirstTube = "com.ianrichardson.gnarshredder.first_tube";
         public const string AchievementDeepBarrel = "com.ianrichardson.gnarshredder.deep_barrel";
         public const string AchievementSpeedDemon = "com.ianrichardson.gnarshredder.speed_demon";
         public const string AchievementPerfectWave = "com.ianrichardson.gnarshredder.perfect_wave";
 
+        private static LeaderboardStore _store;
+
         public static bool IsAuthenticated => Social.localUser != null && Social.localUser.authenticated;
+
+        /// <summary>
+        /// Local leaderboard store for offline play and peak tracking.
+        /// </summary>
+        public static LeaderboardStore Store => _store ??= new LeaderboardStore();
 
         /// <summary>
         /// Authenticates the local player with Game Center at launch.
@@ -127,5 +141,80 @@ namespace GnarShredder.WaveLab
                 Social.ShowLeaderboardUI();
             }
         }
+
+        /// <summary>
+        /// Submits completed ride scores to the four approved leaderboards.
+        /// Peak boards only update if the new score beats the local best.
+        /// Cumulative boards always accumulate and submit the new total.
+        /// </summary>
+        public static void SubmitRideScores(in RideTelemetry telemetry)
+        {
+            var rideDuration = LeaderboardScore.FromSeconds(telemetry.Duration);
+            var barrelTime = LeaderboardScore.FromSeconds(telemetry.LongestTubeTime);
+            var totalTubeTime = LeaderboardScore.FromSeconds(telemetry.TotalTubeTime);
+
+            // Peak: Longest Ride (submit only if new personal best)
+            if (Store.TryUpdatePeak(LeaderboardId.BestRide, rideDuration))
+            {
+                SubmitScore(LeaderboardBestRide, rideDuration.Hundredths);
+            }
+
+            // Peak: Longest Barrel (submit only if new personal best)
+            if (Store.TryUpdatePeak(LeaderboardId.BestBarrel, barrelTime))
+            {
+                SubmitScore(LeaderboardBestBarrel, barrelTime.Hundredths);
+            }
+
+            // Cumulative: Most Wave Time (always accumulate)
+            var totalRiding = Store.Accumulate(LeaderboardId.TimeRiding, rideDuration);
+            SubmitScore(LeaderboardTimeRiding, totalRiding.Hundredths);
+
+            // Cumulative: Most Barrel Time (always accumulate)
+            var totalBarreled = Store.Accumulate(LeaderboardId.TimeBarreled, totalTubeTime);
+            SubmitScore(LeaderboardTimeBarreled, totalBarreled.Hundredths);
+        }
+
+        /// <summary>
+        /// Maps a LeaderboardId enum to its Game Center string identifier.
+        /// </summary>
+        public static string GetLeaderboardIdentifier(LeaderboardId id)
+        {
+            switch (id)
+            {
+                case LeaderboardId.BestRide: return LeaderboardBestRide;
+                case LeaderboardId.BestBarrel: return LeaderboardBestBarrel;
+                case LeaderboardId.TimeRiding: return LeaderboardTimeRiding;
+                case LeaderboardId.TimeBarreled: return LeaderboardTimeBarreled;
+                default: return string.Empty;
+            }
+        }
+
+        private static void SubmitScore(string leaderboardId, long score)
+        {
+            if (!IsAuthenticated || score <= 0)
+            {
+                return;
+            }
+
+            try
+            {
+                Social.ReportScore(score, leaderboardId, success =>
+                {
+                    if (success)
+                    {
+                        Debug.Log($"GameCenter: Reported {leaderboardId} = {score}");
+                    }
+                    else
+                    {
+                        Debug.LogWarning($"GameCenter: Failed to report {leaderboardId} = {score}");
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"GameCenter: Exception reporting {leaderboardId}: {ex.Message}");
+            }
+        }
     }
 }
+
