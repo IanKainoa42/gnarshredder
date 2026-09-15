@@ -116,7 +116,12 @@ namespace GnarShredder.WaveLab
                 Player.LoadReplay(replay);
             }
 
-            // Submit bragging rights to Apple Game Center
+            // Submit scores to the four approved leaderboards:
+            // Peak: gnarshredder.best.ride, gnarshredder.best.barrel
+            // Cumulative: gnarshredder.time.riding, gnarshredder.time.barreled
+            GameCenterBridge.SubmitRideScores(telemetry);
+
+            // Legacy submission for backward compatibility (deprecated boards)
             GameCenterBridge.SubmitRideTelemetry(telemetry);
 
             OnRideCompleted?.Invoke(telemetry);
