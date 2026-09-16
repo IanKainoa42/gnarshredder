@@ -19,7 +19,11 @@ readonly stable_os_build="25F80"
 
 print "=== Archiving GnarShredder Wave Lab build ${build_num} ==="
 mkdir -p "$repo_root/TestResults/export${build_num}"
-cp "$repo_root/TestResults/export25/ExportOptions.plist" "$repo_root/TestResults/export${build_num}/ExportOptions.plist"
+if [[ -f "$repo_root/TestResults/export25/ExportOptions.plist" ]]; then
+  cp "$repo_root/TestResults/export25/ExportOptions.plist" "$repo_root/TestResults/export${build_num}/ExportOptions.plist"
+else
+  cp "$repo_root/TestResults/ExportOptions_AppStore.plist" "$repo_root/TestResults/export${build_num}/ExportOptions.plist"
+fi
 
 xcodebuild archive \
   -project "$repo_root/Game/Builds/iOS/Unity-iPhone.xcodeproj" \

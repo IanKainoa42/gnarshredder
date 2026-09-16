@@ -53,11 +53,18 @@ namespace GnarShredder.WaveLab
         private static GUIStyle _activeStyle;
         private static GUIStyle _dockStyle;
         private static GUIStyle _dockActiveStyle;
+        private static GUIStyle _dockPrimaryStyle;
+        private static GUIStyle _dockSecondaryStyle;
+        private static GUIStyle _dockPauseStyle;
         private static GUIStyle _labelStyle;
         private static GUIStyle _valueStyle;
         private static GUIStyle _headerStyle;
         private static GUIStyle _sliderStyle;
         private static GUIStyle _sliderThumbStyle;
+
+        private const string PrefsCoachMarksDismissed = "wavelab.coach_marks_dismissed";
+        private static bool _coachMarksDismissed;
+        private static float _coachMarksTimer;
 
         // Static because SurferInput asks about the geometry from Update, and
         // there is exactly one HUD.
@@ -81,7 +88,7 @@ namespace GnarShredder.WaveLab
         /// whether the dock is one row tall or two. Only ever written while the
         /// sheet is closed or by the sheet itself, so the one frame it can lag
         /// is a frame the sheet is blocking everything anyway.</summary>
-        private static bool _chipVisible = true;
+        private static bool _chipVisible = false;
 
         /// <summary>Which tuning group the dial list is filtered to, or empty
         /// for all of them. Forty-four dials in one flat scroll is a list you
@@ -378,7 +385,9 @@ namespace GnarShredder.WaveLab
             _tuningGroup = string.Empty;
             _notice = string.Empty;
             _noticeUntil = 0f;
-            _chipVisible = true;
+            _chipVisible = false;
+            _coachMarksDismissed = PlayerPrefs.GetInt(PrefsCoachMarksDismissed, 0) == 1;
+            _coachMarksTimer = 0f;
             for (var i = 0; i < TabCount; i++)
             {
                 _scroll[i] = Vector2.zero;
@@ -426,22 +435,40 @@ namespace GnarShredder.WaveLab
         private void DrawDock(WaveLabController controller)
         {
             var dock = Dock();
-            // Paddling back out is the one thing nobody wants to repeat, so the
-            // lift sits on the closed dock beside Menu rather than three taps
-            // down a tab. It moves the board only -- the wave keeps coming.
-            var cells = controller.Surfer != null ? 3 : 2;
-            if (DockPress(Cell(dock, 0, cells), Localization.Get(Localization.Key.ButtonMenu)))
+            var hasSurfer = controller.Surfer != null;
+            var pauseWidth = Mathf.Min(dock.height, 46f);
+            var pauseRect = new Rect(dock.xMax - pauseWidth, dock.y, pauseWidth, dock.height);
+
+            if (hasSurfer)
             {
-                _open = true;
+                var menuWidth = 64f;
+                var menuRect = new Rect(dock.x, dock.y, menuWidth, dock.height);
+                var paddleWidth = Mathf.Max(0f, dock.width - menuWidth - pauseWidth - Gap * 2f);
+                var paddleRect = new Rect(dock.x + menuWidth + Gap, dock.y, paddleWidth, dock.height);
+
+                if (GUI.Button(menuRect, Localization.Get(Localization.Key.ButtonMenu), _dockSecondaryStyle))
+                {
+                    _open = true;
+                }
+
+                if (GUI.Button(paddleRect, Localization.Get(Localization.Key.ButtonPaddleOut), _dockPrimaryStyle))
+                {
+                    controller.PaddleOut();
+                }
+            }
+            else
+            {
+                var menuWidth = Mathf.Max(0f, dock.width - pauseWidth - Gap);
+                var menuRect = new Rect(dock.x, dock.y, menuWidth, dock.height);
+                if (GUI.Button(menuRect, Localization.Get(Localization.Key.ButtonMenu), _dockSecondaryStyle))
+                {
+                    _open = true;
+                }
             }
 
-            if (cells == 3 && DockPress(Cell(dock, 1, cells), Localization.Get(Localization.Key.ButtonPaddleOut)))
-            {
-                controller.PaddleOut();
-            }
-
-            var pauseKey = controller.IsPaused ? Localization.Key.ButtonResume : Localization.Key.ButtonPause;
-            if (DockPress(Cell(dock, cells - 1, cells), Localization.Get(pauseKey), controller.IsPaused))
+            var pauseIcon = controller.IsPaused ? "▶" : "❚❚";
+            var pauseStyle = controller.IsPaused ? _dockActiveStyle : _dockPauseStyle;
+            if (GUI.Button(pauseRect, pauseIcon, pauseStyle))
             {
                 controller.TogglePause();
             }
@@ -1106,23 +1133,14 @@ namespace GnarShredder.WaveLab
             var surferInput = controller.Surfer == null ? null : controller.Surfer.GetComponent<SurferInput>();
             if (controller.SurferEnabled)
             {
-                var modeKey = surferInput != null && surferInput.Mode == SurferControlMode.Manual
-                    ? Localization.Key.SurfModeManual
-                    : Localization.Key.SurfModeAuto;
-                var boardSpeed = controller.Surfer == null ? 0f : controller.Surfer.Speed;
-                var hintKey = WaveLabPlatform.HasKeyboard ? Localization.Key.SurfHint : Localization.Key.SurfHintTouch;
-                // On mobile the bottom of the screen is the control band, so the
-                // hint sits above it rather than underneath the controls. The
-                // band depends on where the player dragged them, so it is asked
-                // for rather than assumed.
                 var band = surferInput != null ? surferInput.ControlBandHeight : 0f;
                 var hintY = WaveLabPlatform.HasTouch
                     ? Screen.height - Screen.safeArea.yMin - band - 28f
                     : Screen.height - 34f;
-                GUI.Label(
-                    new Rect(12f, hintY, Screen.width - 24f, 24f),
-                    Localization.Format(hintKey, Localization.Get(modeKey), boardSpeed.ToString("0.0")),
-                    _labelStyle);
+
+                DrawSpeedChip(controller);
+                DrawGoalTargetChrome(controller);
+                DrawCoachMarks(surferInput, hintY);
 
                 DrawStandCue(controller, hintY);
                 DrawBalance(controller, hintY);
@@ -1132,6 +1150,156 @@ namespace GnarShredder.WaveLab
             }
 
             DrawSurferMarker(controller);
+        }
+
+        private void DrawSpeedChip(WaveLabController controller)
+        {
+            if (controller.Surfer == null)
+            {
+                return;
+            }
+
+            var scale = Screen.dpi > 1f ? Screen.dpi / 160f : 1f;
+            var safeTop = Screen.height - Screen.safeArea.yMax;
+            var safeLeft = Screen.safeArea.xMin;
+            var chipWidth = 120f * scale;
+            var chipHeight = 32f * scale;
+            var chipRect = new Rect(safeLeft + 12f * scale, safeTop + 12f * scale, chipWidth, chipHeight);
+
+            GUI.Box(chipRect, GUIContent.none, _chipStyle);
+
+            var speed = controller.Surfer.Speed;
+            var style = new GUIStyle(_valueStyle)
+            {
+                fontSize = Mathf.RoundToInt(Mathf.Max(13f, 14f * scale)),
+                alignment = TextAnchor.MiddleCenter,
+                fontStyle = FontStyle.Bold
+            };
+            GUI.Label(chipRect, $"SPEED  {speed:0.0} m/s", style);
+        }
+
+        private void DrawGoalTargetChrome(WaveLabController controller)
+        {
+            if (controller.Surfer == null)
+            {
+                return;
+            }
+
+            var scale = Screen.dpi > 1f ? Screen.dpi / 160f : 1f;
+            var safeTop = Screen.height - Screen.safeArea.yMax;
+            var width = Mathf.Min(270f * scale, Screen.width * 0.44f);
+            var height = 34f * scale;
+            var rect = new Rect((Screen.width - width) * 0.5f, safeTop + 12f * scale, width, height);
+
+            GUI.Box(rect, GUIContent.none, _chipStyle);
+
+            var rider = controller.Rider;
+            var speed = controller.Surfer.Speed;
+            var popUpSpeed = RiderPoseSolver.PopUpSpeed;
+
+            string goalText;
+            Color goalColor;
+            float progress = 0f;
+
+            if (rider != null && StickRider.StandsOnTheBoard(rider.Pose))
+            {
+                goalText = "RIDING WAVE";
+                goalColor = new Color(0.3f, 1f, 0.7f, 1f);
+                progress = 1f;
+            }
+            else if (rider != null && rider.RideReady)
+            {
+                goalText = WaveLabPlatform.HasKeyboard ? "READY TO STAND  [SPACE]" : "▲  SWIPE UP TO STAND";
+                goalColor = new Color(0.2f, 1f, 0.65f, 1f);
+                progress = 1f;
+            }
+            else
+            {
+                SurferRig.SpawnPose(controller.Preset, controller.Grid, out var spawnPos, out _);
+                var shorewardDelta = controller.Surfer.transform.position.z - spawnPos.z;
+                if (shorewardDelta > 4f)
+                {
+                    var dist = Mathf.RoundToInt(shorewardDelta);
+                    goalText = $"PADDLE OUT  ·  {dist}m TO LINEUP";
+                    goalColor = new Color(0.55f, 0.85f, 1f, 1f);
+                    progress = Mathf.Clamp01(1f - shorewardDelta / 45f);
+                }
+                else
+                {
+                    goalText = $"CATCH WAVE  ·  {speed:0.0} / {popUpSpeed:0.0} m/s";
+                    goalColor = speed >= popUpSpeed * 0.8f
+                        ? new Color(0.3f, 0.95f, 0.8f, 1f)
+                        : new Color(0.8f, 0.92f, 1f, 0.95f);
+                    progress = Mathf.Clamp01(speed / popUpSpeed);
+                }
+            }
+
+            var textStyle = new GUIStyle(_valueStyle)
+            {
+                fontSize = Mathf.RoundToInt(Mathf.Max(12f, 13f * scale)),
+                alignment = TextAnchor.MiddleCenter,
+                fontStyle = FontStyle.Bold,
+                normal = { textColor = goalColor }
+            };
+
+            var textRect = new Rect(rect.x + 6f, rect.y + 2f, rect.width - 12f, rect.height - 9f);
+            GUI.Label(textRect, goalText, textStyle);
+
+            var barHeight = Mathf.Max(2f, 3f * scale);
+            var barBackground = new Rect(rect.x + 8f, rect.yMax - barHeight - 3f, rect.width - 16f, barHeight);
+            var previousColor = GUI.color;
+            GUI.color = new Color(0.1f, 0.2f, 0.3f, 0.6f);
+            GUI.DrawTexture(barBackground, Texture2D.whiteTexture);
+            GUI.color = goalColor;
+            GUI.DrawTexture(new Rect(barBackground.x, barBackground.y, barBackground.width * progress, barHeight), Texture2D.whiteTexture);
+            GUI.color = previousColor;
+        }
+
+        private void DrawCoachMarks(SurferInput surferInput, float hintY)
+        {
+            if (_coachMarksDismissed || PlayerPrefs.GetInt(PrefsCoachMarksDismissed, 0) == 1)
+            {
+                return;
+            }
+
+            _coachMarksTimer += Time.deltaTime;
+            if (_coachMarksTimer > 10f || (surferInput != null && surferInput.GetComponent<SurfboardBody>() != null && surferInput.GetComponent<SurfboardBody>().Speed > 1.2f))
+            {
+                DismissCoachMarks();
+                return;
+            }
+
+            var scale = Screen.dpi > 1f ? Screen.dpi / 160f : 1f;
+            var text = WaveLabPlatform.HasKeyboard
+                ? "W/↑ paddle & glide   ·   A/D carve   ·   S/↓ brake   ·   Space stand"
+                : "Alternate thumbs to paddle   ·   Hold one to carve   ·   Swipe UP to stand";
+
+            var cardWidth = Mathf.Min(Screen.width - 24f, 520f * scale);
+            var cardHeight = 34f * scale;
+            var cardRect = new Rect((Screen.width - cardWidth) * 0.5f, hintY - 6f, cardWidth, cardHeight);
+
+            GUI.Box(cardRect, GUIContent.none, _chipStyle);
+
+            var labelRect = new Rect(cardRect.x + 10f, cardRect.y, cardRect.width - 36f * scale, cardRect.height);
+            var style = new GUIStyle(_labelStyle)
+            {
+                fontSize = Mathf.RoundToInt(Mathf.Max(11f, 13f * scale)),
+                alignment = TextAnchor.MiddleLeft
+            };
+            GUI.Label(labelRect, text, style);
+
+            var closeRect = new Rect(cardRect.xMax - 28f * scale, cardRect.y + 4f, 22f * scale, cardRect.height - 8f);
+            if (GUI.Button(closeRect, "✕", _buttonStyle))
+            {
+                DismissCoachMarks();
+            }
+        }
+
+        private static void DismissCoachMarks()
+        {
+            _coachMarksDismissed = true;
+            PlayerPrefs.SetInt(PrefsCoachMarksDismissed, 1);
+            PlayerPrefs.Save();
         }
 
         // "There is no surfer" has been reported on phones whose log swore the
@@ -1430,6 +1598,32 @@ namespace GnarShredder.WaveLab
                 hover = { background = dockLit, textColor = Color.white },
                 active = { background = dockLit, textColor = Color.white },
                 fontStyle = FontStyle.Bold
+            };
+
+            var dockSecondaryFill = MakeFadeTexture(64, new Color(0.03f, 0.10f, 0.16f, 0.58f));
+            var dockSecondaryLit = MakeFadeTexture(64, new Color(0.06f, 0.18f, 0.28f, 0.75f));
+            _dockSecondaryStyle = new GUIStyle(_dockStyle)
+            {
+                normal = { background = dockSecondaryFill, textColor = new Color(0.72f, 0.84f, 0.92f, 0.85f) },
+                hover = { background = dockSecondaryLit, textColor = Color.white },
+                active = { background = dockSecondaryLit, textColor = Color.white },
+                fontStyle = FontStyle.Normal
+            };
+
+            var dockPrimaryFill = MakeFadeTexture(64, new Color(0.12f, 0.48f, 0.75f, 0.92f));
+            var dockPrimaryLit = MakeFadeTexture(64, new Color(0.18f, 0.60f, 0.88f, 0.98f));
+            _dockPrimaryStyle = new GUIStyle(_dockStyle)
+            {
+                normal = { background = dockPrimaryFill, textColor = Color.white },
+                hover = { background = dockPrimaryLit, textColor = Color.white },
+                active = { background = dockPrimaryLit, textColor = Color.white },
+                fontStyle = FontStyle.Bold
+            };
+
+            _dockPauseStyle = new GUIStyle(_dockStyle)
+            {
+                fontSize = isTouch ? 20 : 18,
+                alignment = TextAnchor.MiddleCenter
             };
             _labelStyle = new GUIStyle(GUI.skin.label)
             {

@@ -12,6 +12,8 @@ This checkout is a git worktree (branch `codex/wave-lab`); the main repo is at `
 
 App Store Connect: app **GnarShredder**, app id `6806637089`, bundle id `com.ianrichardson.gnarshredder` (universal), SKU `gnarshredder`, platforms iOS + macOS.
 
+Game Center: enabled in ASC; leaderboard design in `docs/superpowers/specs/2026-09-15-game-center-leaderboards-design.md`.
+
 ## Commands
 
 Toolchain is pinned: Unity `6000.3.22f1` at `/Applications/Unity/Hub/Editor/6000.3.22f1/`, Xcode `26.6`. Batchmode runs fail if the Unity editor already has `Game/` open (Library lock).

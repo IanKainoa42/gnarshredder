@@ -598,7 +598,8 @@ namespace GnarShredder.WaveLab
         /// standing up reads as a set standing up.</summary>
         private const float OverheadShoreward = 8f;
         private const float OverheadHeight = 6f;
-        private const float OverheadAimAhead = 2f;
+        private const float OverheadAimAhead = 0.5f;
+        private const float OverheadAimHeight = -0.6f;
 
         /// <summary>Riding shot: this far ahead of the rider, shoreward and
         /// down the line, looking back at them with the wave behind. This is
@@ -646,9 +647,9 @@ namespace GnarShredder.WaveLab
             return (
                 rider + front * OverheadShoreward +
                     Vector3.up * (OverheadHeight + lift * RiseGain),
-                // Aimed seaward past them, so the set they are waiting for
-                // sits above them rather than behind the camera.
-                rider - front * OverheadAimAhead + Vector3.up * ChestHeight);
+                // Aimed seaward past them, tilted so the craft sits safely
+                // above the lower-third oar dead zones with the set in frame.
+                rider - front * OverheadAimAhead + Vector3.up * OverheadAimHeight);
         }
 
         /// <summary>Shoreward, shaded by where the board points. The heading
