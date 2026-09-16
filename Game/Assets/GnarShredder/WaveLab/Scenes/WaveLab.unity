@@ -356,7 +356,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 325392996c48a4d0a87c7b670f75cd73, type: 3}
   m_Name: 
   m_EditorClassIdentifier: GnarShredder.WaveLab.Runtime::GnarShredder.WaveLab.WaveDiagnostics
-  visible: 1
+  visible: 0
   showGrid: 0
   showVelocity: 0
   showBreakers: 1

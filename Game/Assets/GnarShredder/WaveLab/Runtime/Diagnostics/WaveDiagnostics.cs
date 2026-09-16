@@ -15,7 +15,7 @@ namespace GnarShredder.WaveLab
     /// </summary>
     public sealed class WaveDiagnostics : MonoBehaviour
     {
-        [SerializeField] private bool visible = true;
+        [SerializeField] private bool visible = false;
         [SerializeField] private bool showGrid;
         [SerializeField] private bool showVelocity;
         [SerializeField] private bool showBreakers = true;

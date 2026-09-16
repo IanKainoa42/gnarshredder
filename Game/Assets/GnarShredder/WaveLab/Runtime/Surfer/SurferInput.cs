@@ -97,6 +97,7 @@ namespace GnarShredder.WaveLab
         // a *smaller* y and the rise is press-minus-now.
         private readonly float[] _oarPressY = { 0f, 0f };
         private readonly bool[] _oarSwiped = { false, false };
+        private float _oarLabelTimer = 10f;
 
         // Every finger id seen last frame, and the set being filled this frame.
         // Two sets swapped rather than one rebuilt, so the per-frame scan
@@ -155,6 +156,7 @@ namespace GnarShredder.WaveLab
             _board = board;
             _brain = brain;
             _rider = board != null ? board.GetComponentInChildren<StickRider>() : null;
+            _oarLabelTimer = 10f;
         }
 
         /// <summary>Optional: lets the assist see the wave astern so it can
@@ -220,6 +222,7 @@ namespace GnarShredder.WaveLab
         public void Update()
         {
             RefreshLayout();
+            _oarLabelTimer = Mathf.Max(0f, _oarLabelTimer - Time.deltaTime);
 
             var keyboard = Keyboard.current;
             var left = false;
@@ -723,12 +726,20 @@ namespace GnarShredder.WaveLab
             var brightness = Mathf.Lerp(1f, 1.7f, glow);
             GUI.color = new Color(brightness, brightness, brightness, Mathf.Lerp(RestAlpha, HeldAlpha, glow));
             GUI.DrawTexture(rect, _zoneTexture);
-            GUI.color = new Color(1f, 1f, 1f, Mathf.Lerp(RestCaptionAlpha, HeldCaptionAlpha, glow));
-            var caption = _labelStyle.fontSize * 1.6f;
-            GUI.Label(
-                new Rect(rect.x, rect.yMin + caption * 0.4f, rect.width, caption),
-                Localization.Get(label),
-                _labelStyle);
+            if (_oarLabelTimer > 0f)
+            {
+                var labelFade = Mathf.Clamp01(_oarLabelTimer / 3f);
+                var captionAlpha = Mathf.Lerp(RestCaptionAlpha, HeldCaptionAlpha, glow) * labelFade;
+                if (captionAlpha > 0.005f)
+                {
+                    GUI.color = new Color(1f, 1f, 1f, captionAlpha);
+                    var caption = _labelStyle.fontSize * 1.6f;
+                    GUI.Label(
+                        new Rect(rect.x, rect.yMin + caption * 0.4f, rect.width, caption),
+                        Localization.Get(label),
+                        _labelStyle);
+                }
+            }
         }
 
         private void EnsureTouchStyles()
