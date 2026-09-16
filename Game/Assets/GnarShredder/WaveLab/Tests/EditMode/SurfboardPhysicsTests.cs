@@ -352,6 +352,83 @@ namespace GnarShredder.WaveLab.Tests
             Assert.That(moving.y, Is.EqualTo(still.y).Within(0.001f));
         }
 
+        // Pumping is the rider driving the board down a sloped face. On flat
+        // water there is no hill to convert the push into speed.
+        [Test]
+        public void PumpDoesNothingOnFlatWater()
+        {
+            ControlTuning.ResetToDefaults();
+            var force = SurfboardPhysics.PumpForce(1f, MakeSample(0f), Vector3.forward * 2f, Vector3.forward, 1f, 1f);
+            Assert.That(force, Is.EqualTo(Vector3.zero));
+        }
+
+        [Test]
+        public void PumpDrivesTheBoardForwardOnAFace()
+        {
+            ControlTuning.ResetToDefaults();
+            var face = FaceSample(depth: 2f);
+            var force = SurfboardPhysics.PumpForce(1f, face, Vector3.forward * 2f, Vector3.forward, 1f, 1f);
+
+            Assert.That(force.z, Is.GreaterThan(0f));
+            Assert.That(force.z, Is.EqualTo(ControlTuning.PumpForce).Within(1e-2f),
+                "a full stroke on a steep face on the rail is the whole pump force");
+            Assert.That(force.x, Is.EqualTo(0f).Within(1e-4f));
+            Assert.That(force.y, Is.EqualTo(0f).Within(1e-4f));
+        }
+
+        [Test]
+        public void PumpGainsLessOffTheRail()
+        {
+            ControlTuning.ResetToDefaults();
+            var face = FaceSample(depth: 2f);
+            var flat = SurfboardPhysics.PumpForce(1f, face, Vector3.forward * 2f, Vector3.forward, 0f, 1f);
+            var railed = SurfboardPhysics.PumpForce(1f, face, Vector3.forward * 2f, Vector3.forward, 1f, 1f);
+
+            Assert.That(flat.z, Is.GreaterThan(0f));
+            Assert.That(flat.z, Is.LessThan(railed.z));
+        }
+
+        // Past the wave's own speed the board has outrun the face it is
+        // pumping on, so the push fades out instead of letting the rider
+        // accelerate forever.
+        [Test]
+        public void PumpFadesOutAtTheWaveSpeed()
+        {
+            ControlTuning.ResetToDefaults();
+            var depth = 2f;
+            var face = FaceSample(depth);
+            var limit = Mathf.Sqrt(9.81f * depth) * ControlTuning.PumpSpeedLimit;
+
+            var slow = SurfboardPhysics.PumpForce(1f, face, Vector3.forward * (limit * 0.3f), Vector3.forward, 1f, 1f);
+            var near = SurfboardPhysics.PumpForce(1f, face, Vector3.forward * (limit * 0.9f), Vector3.forward, 1f, 1f);
+            var past = SurfboardPhysics.PumpForce(1f, face, Vector3.forward * (limit * 1.05f), Vector3.forward, 1f, 1f);
+
+            Assert.That(near.z, Is.LessThan(slow.z));
+            Assert.That(past, Is.EqualTo(Vector3.zero));
+        }
+
+        [Test]
+        public void PumpNeedsTheBoardInTheWaterAndGoingForward()
+        {
+            ControlTuning.ResetToDefaults();
+            var face = FaceSample(depth: 2f);
+            Assert.That(SurfboardPhysics.PumpForce(1f, face, Vector3.forward * 2f, Vector3.forward, 1f, 0f),
+                Is.EqualTo(Vector3.zero), "an airborne board has nothing to push against");
+            Assert.That(SurfboardPhysics.PumpForce(1f, face, Vector3.back * 2f, Vector3.forward, 1f, 1f),
+                Is.EqualTo(Vector3.zero), "a board sliding backwards is not pumping");
+            Assert.That(SurfboardPhysics.PumpForce(0f, face, Vector3.forward * 2f, Vector3.forward, 1f, 1f),
+                Is.EqualTo(Vector3.zero));
+            Assert.That(SurfboardPhysics.PumpForce(1f, WaveSample.Invalid, Vector3.forward * 2f, Vector3.forward, 1f, 1f),
+                Is.EqualTo(Vector3.zero));
+        }
+
+        private static WaveSample FaceSample(float depth)
+        {
+            return new WaveSample(
+                true, 0.5f, new Vector3(0f, 1f, -0.4f).normalized, Vector2.zero, 0f, Vector3.zero, depth,
+                Vector3.up, BreakerPhase.None, Vector2.up, 0f, false, Vector3.zero);
+        }
+
         private static WaveSample MakeSample(float surfaceHeight)
         {
             return new WaveSample(

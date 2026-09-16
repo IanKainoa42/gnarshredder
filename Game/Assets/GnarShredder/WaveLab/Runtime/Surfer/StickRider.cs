@@ -549,6 +549,7 @@ namespace GnarShredder.WaveLab
                     ref armRightEuler,
                     ref thighEuler,
                     ref shinEuler);
+                ApplyPump(pose, _board.Pump, ref pelvisPosition, ref thighEuler, ref shinEuler);
             }
 
             // Feet last: the pose's pelvis height and the weight shift are both
@@ -643,6 +644,31 @@ namespace GnarShredder.WaveLab
             // Pumping longitudinal drive: reach arms forward in trim, flare on stall
             armLeftEuler.x += shift.y * 14f;
             armRightEuler.x += shift.y * 14f;
+        }
+
+        /// <summary>Sinks the rider into a pump stroke. The stroke's envelope
+        /// jumps when the device is pressed down and runs out over the stroke
+        /// length, so the knees fold on the press and the rider rises back out
+        /// of it as the board is driven down the face — load, then unweight.
+        /// Standing only: prone and seated poses have no legs under them.
+        /// Pitch-only on the legs, so the grounding pass after it still sees a
+        /// chain it can stand on the deck.</summary>
+        public static void ApplyPump(
+            RiderPose pose,
+            float pump,
+            ref Vector3 pelvisPosition,
+            ref Vector3 thighEuler,
+            ref Vector3 shinEuler)
+        {
+            if (!StandsOnTheBoard(pose) || pump <= 0f)
+            {
+                return;
+            }
+
+            var compress = Mathf.Clamp01(pump);
+            pelvisPosition.y -= compress * 0.12f;
+            thighEuler.x -= compress * 22f;
+            shinEuler.x += compress * 30f;
         }
 
         /// <summary>An euler reflected across the board's long axis: the pitch

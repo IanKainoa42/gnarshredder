@@ -40,6 +40,26 @@ namespace GnarShredder.WaveLab
         public const float DefaultTiltDeadZone = 0.04f;
         public const float DefaultTiltFilterRate = 12f;
 
+        /// <summary>Degrees of lean that ask for a full turn.</summary>
+        public const float DefaultTiltFullTurnDegrees = 25f;
+
+        /// <summary>1 reads tilt from the motion sensor's gravity estimate,
+        /// which a dip of the device does not move; 0 reads the raw
+        /// accelerometer, where the dip lands on top of gravity and reads as a
+        /// lean. Kept as a dial so the two can be ridden back to back.</summary>
+        public const float DefaultTiltUsesGravity = 1f;
+
+        // Pumping: a dip of the device, or alternating A / D, drives the board
+        // along a wave face. BoardPump owns the gesture, SurfboardPhysics.PumpForce
+        // the push.
+        public const float DefaultPumpThreshold = 0.15f;
+        public const float DefaultPumpStrokeSeconds = 0.4f;
+        public const float DefaultPumpMinInterval = 0.3f;
+        public const float DefaultPumpForce = 260f;
+        public const float DefaultPumpRailFloor = 0.5f;
+        public const float DefaultPumpSlopeReference = 0.25f;
+        public const float DefaultPumpSpeedLimit = 1.2f;
+
         // Stand-up gates. The pose solver's thresholds: what speed will let a
         // rider to their feet, what speed puts them back down, and how long the
         // crouch is held on the way up.
@@ -61,6 +81,16 @@ namespace GnarShredder.WaveLab
         public static float TiltSensitivity = DefaultTiltSensitivity;
         public static float TiltDeadZone = DefaultTiltDeadZone;
         public static float TiltFilterRate = DefaultTiltFilterRate;
+        public static float TiltFullTurnDegrees = DefaultTiltFullTurnDegrees;
+        public static float TiltUsesGravity = DefaultTiltUsesGravity;
+
+        public static float PumpThreshold = DefaultPumpThreshold;
+        public static float PumpStrokeSeconds = DefaultPumpStrokeSeconds;
+        public static float PumpMinInterval = DefaultPumpMinInterval;
+        public static float PumpForce = DefaultPumpForce;
+        public static float PumpRailFloor = DefaultPumpRailFloor;
+        public static float PumpSlopeReference = DefaultPumpSlopeReference;
+        public static float PumpSpeedLimit = DefaultPumpSpeedLimit;
 
         public static float PopUpSpeed = DefaultPopUpSpeed;
         public static float DropSpeed = DefaultDropSpeed;
@@ -214,6 +244,28 @@ namespace GnarShredder.WaveLab
                 () => TiltDeadZone, v => TiltDeadZone = v, DefaultTiltDeadZone),
             new Dial("Tilt", "tiltFilterRate", "Tilt Smoothing", 1f, 40f, "0.0",
                 () => TiltFilterRate, v => TiltFilterRate = v, DefaultTiltFilterRate),
+            new Dial("Tilt", "tiltFullTurn", "Full Turn Lean (deg)", 8f, 60f, "0",
+                () => TiltFullTurnDegrees, v => TiltFullTurnDegrees = v, DefaultTiltFullTurnDegrees),
+            new Dial("Tilt", "tiltUsesGravity", "Tilt Ignores Dips", 0f, 1f, "0",
+                () => TiltUsesGravity, v => TiltUsesGravity = v, DefaultTiltUsesGravity),
+
+            // Pump: dip the device (or alternate A / D) to drive along a face.
+            // Threshold is in g of extra load; the push needs a sloped face and
+            // fades out as the board reaches the wave's own speed.
+            new Dial("Pump", "pumpThreshold", "Dip Threshold (g)", 0.03f, 0.6f, "0.00",
+                () => PumpThreshold, v => PumpThreshold = v, DefaultPumpThreshold),
+            new Dial("Pump", "pumpStroke", "Stroke Length", 0.1f, 1.5f, "0.00",
+                () => PumpStrokeSeconds, v => PumpStrokeSeconds = v, DefaultPumpStrokeSeconds),
+            new Dial("Pump", "pumpMinInterval", "Min Stroke Gap", 0.05f, 1f, "0.00",
+                () => PumpMinInterval, v => PumpMinInterval = v, DefaultPumpMinInterval),
+            new Dial("Pump", "pumpForce", "Pump Force", 0f, 1200f, "0",
+                () => PumpForce, v => PumpForce = v, DefaultPumpForce),
+            new Dial("Pump", "pumpRailFloor", "Pump Without Rail", 0f, 1f, "0.00",
+                () => PumpRailFloor, v => PumpRailFloor = v, DefaultPumpRailFloor),
+            new Dial("Pump", "pumpSlopeRef", "Face Slope For Full Pump", 0.05f, 0.8f, "0.00",
+                () => PumpSlopeReference, v => PumpSlopeReference = v, DefaultPumpSlopeReference),
+            new Dial("Pump", "pumpSpeedLimit", "Pump Speed Limit (x wave)", 0.3f, 3f, "0.00",
+                () => PumpSpeedLimit, v => PumpSpeedLimit = v, DefaultPumpSpeedLimit),
 
             // Standing up: the gate between prone and on your feet.
             new Dial("Stand", "stanceOffset", "Stance Nose/Tail", -0.6f, 0.2f, "0.000",

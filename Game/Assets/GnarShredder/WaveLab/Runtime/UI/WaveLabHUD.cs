@@ -693,7 +693,7 @@ namespace GnarShredder.WaveLab
                     surferInput.TiltEnabled = !surferInput.TiltEnabled;
                     if (surferInput.TiltEnabled)
                     {
-                        surferInput.Tilt.Calibrate(Input.acceleration, surferInput.CurrentOrientation);
+                        surferInput.Tilt.Calibrate(surferInput.MotionGravity, surferInput.CurrentOrientation);
                     }
                 }
                 // Calibration used to ride along with the toggle and nowhere
@@ -701,7 +701,7 @@ namespace GnarShredder.WaveLab
                 // while the wave ran away.
                 if (Press(Cell(tiltRow, 1, 2), Localization.Get(Localization.Key.ButtonTiltCalibrate)))
                 {
-                    var levelled = surferInput.Tilt.Calibrate(Input.acceleration, surferInput.CurrentOrientation);
+                    var levelled = surferInput.Tilt.Calibrate(surferInput.MotionGravity, surferInput.CurrentOrientation);
                     Notify(Localization.Get(levelled
                         ? Localization.Key.TiltCalibrated
                         : Localization.Key.TiltCalibrateHoldStill));
@@ -716,10 +716,10 @@ namespace GnarShredder.WaveLab
                     _tiltLevel = !_tiltLevel;
                 }
 
-                // Tilt is a standing-only input, so every previous look at it
-                // needed a wave caught first. This runs the math on a board
-                // going nowhere and prints the raw gravity vector, the levelled
-                // neutral and the output next to each other.
+                // Tilt stops at a wipeout, so looking at it mid-tumble needs
+                // this. It keeps the math running and prints the gravity
+                // vector, the levelled neutral, the output and the pump load
+                // next to each other.
                 var testRow = cursor.Row(Tap);
                 var testKey = _tiltTest
                     ? Localization.Key.ButtonTiltTestOn
@@ -730,7 +730,7 @@ namespace GnarShredder.WaveLab
                     surferInput.TiltTest = _tiltTest;
                     if (_tiltTest)
                     {
-                        surferInput.Tilt.Calibrate(Input.acceleration, surferInput.CurrentOrientation);
+                        surferInput.Tilt.Calibrate(surferInput.MotionGravity, surferInput.CurrentOrientation);
                     }
                 }
             }
@@ -1261,8 +1261,10 @@ namespace GnarShredder.WaveLab
                 return;
             }
 
+            // Tilt steers from the moment the rider is on the board, so the
+            // level shows then too; only a wipeout takes it away.
             var rider = controller.Rider;
-            if (!_tiltTest && (rider == null || !StickRider.StandsOnTheBoard(rider.Pose)))
+            if (!_tiltTest && (rider == null || rider.Wiped))
             {
                 return;
             }

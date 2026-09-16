@@ -260,6 +260,63 @@ namespace GnarShredder.WaveLab
             return Vector3.up * netYawTorque;
         }
 
+        /// <summary>
+        /// The push a pump stroke is worth. A surfer pumping loads the board at
+        /// the bottom of each small turn and unweights at the top, and the face
+        /// hands back the height lost in between as speed: the gain is gravity
+        /// working through the rail, which is why it takes three things at once.
+        /// A sloped face under the board (flat water gives nothing, so shaking
+        /// the device in the flats is worth nothing), a rail in the water
+        /// (straight-line bouncing is worth <see cref="ControlTuning.PumpRailFloor"/>
+        /// of a carved pump), and a board still slower than the wave (the push
+        /// runs out over the last 30% below the limit, so a pump catches the
+        /// section but never outruns it). Forward along the board, never
+        /// backward, and nothing for a board sliding tail first.
+        /// </summary>
+        public static Vector3 PumpForce(
+            float pump,
+            in WaveSample sample,
+            Vector3 bodyVelocity,
+            Vector3 boardForward,
+            float steer,
+            float submergedFraction)
+        {
+            if (pump <= 0f || !sample.IsValid || submergedFraction <= 0f)
+            {
+                return Vector3.zero;
+            }
+
+            var forward = new Vector3(boardForward.x, 0f, boardForward.z);
+            if (forward.sqrMagnitude < 1e-6f)
+            {
+                return Vector3.zero;
+            }
+            forward.Normalize();
+
+            var speedAlong = Vector3.Dot(bodyVelocity, forward);
+            if (speedAlong < 0f)
+            {
+                return Vector3.zero;
+            }
+
+            var normal = sample.SurfaceNormal.sqrMagnitude > 1e-6f ? sample.SurfaceNormal.normalized : Vector3.up;
+            var slope = Mathf.Sqrt(normal.x * normal.x + normal.z * normal.z);
+            var face = Mathf.Clamp01(slope / Mathf.Max(0.01f, ControlTuning.PumpSlopeReference));
+            if (face <= 0f)
+            {
+                return Vector3.zero;
+            }
+
+            var rail = Mathf.Lerp(Mathf.Clamp01(ControlTuning.PumpRailFloor), 1f, Mathf.Clamp01(Mathf.Abs(steer)));
+
+            // Shallow-water celerity: the speed the wave itself carries a board.
+            var celerity = Mathf.Sqrt(9.81f * Mathf.Max(0.05f, sample.Depth));
+            var limit = celerity * Mathf.Max(0.01f, ControlTuning.PumpSpeedLimit);
+            var fade = Mathf.Clamp01((limit - speedAlong) / (0.3f * limit));
+
+            return forward * (ControlTuning.PumpForce * Mathf.Clamp01(pump) * face * rail * fade);
+        }
+
         public static bool IsBrokenWater(BreakerPhase phase)
         {
             return phase == BreakerPhase.Active || phase == BreakerPhase.Collapsing || phase == BreakerPhase.Bore;

@@ -47,6 +47,33 @@ namespace GnarShredder.WaveLab.Tests
                 $"{pose} sinks through the deck under a full forward lean");
         }
 
+        // A pump stroke has to read as a crouch: the hips really go down once
+        // the feet are stood back on the deck, and the soles stay on it.
+        [Test]
+        public void APumpStrokeSinksTheHipsWithTheFeetOnTheDeck(
+            [Values(RiderPose.PopUp, RiderPose.Riding, RiderPose.Carving)] RiderPose pose)
+        {
+            StickRider.GetPoseTargets(pose, out var position, out var pelvis, out _, out _, out var thigh, out var shin);
+            var upright = StickRider.GroundedPelvisHeight(pose, position.y, pelvis.x, thigh.x, shin.x);
+
+            StickRider.ApplyPump(pose, 1f, ref position, ref thigh, ref shin);
+            var crouched = StickRider.GroundedPelvisHeight(pose, position.y, pelvis.x, thigh.x, shin.x);
+            var sole = crouched - StickRider.FootDrop(pelvis.x, thigh.x, shin.x);
+
+            Assert.That(crouched, Is.LessThan(upright - 0.03f), $"{pose} does not visibly sink into a pump");
+            Assert.That(sole, Is.GreaterThanOrEqualTo(Deck - 1e-4f), $"{pose} pumps its feet through the deck");
+        }
+
+        [Test]
+        public void PumpingLeavesLyingAndSittingAlone(
+            [Values(RiderPose.Prone, RiderPose.Sitting)] RiderPose pose)
+        {
+            StickRider.GetPoseTargets(pose, out var position, out _, out _, out _, out var thigh, out var shin);
+            var before = (position, thigh, shin);
+            StickRider.ApplyPump(pose, 1f, ref position, ref thigh, ref shin);
+            Assert.That((position, thigh, shin), Is.EqualTo(before));
+        }
+
         [Test]
         public void TheAuthoredRidingStanceWouldHaveClipped()
         {

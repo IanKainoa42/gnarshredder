@@ -51,6 +51,15 @@ namespace GnarShredder.WaveLab
         public static float DeadZone => ControlTuning.TiltDeadZone;
         public static float FilterRate => ControlTuning.TiltFilterRate;
 
+        /// <summary>The roll, as a fraction of the in-plane gravity stick, that
+        /// asks for a full turn. The stick reading for a lean of angle θ is
+        /// sin θ, so full turn used to need the whole stick -- about 49 degrees
+        /// of roll at the usual hold, far enough to trip autorotation -- and a
+        /// comfortable 20 degree lean steered at under half. A fingerboard
+        /// answers a flick of the wrist, not a heave of the forearm.</summary>
+        public static float FullTurnLean =>
+            Mathf.Sin(Mathf.Clamp(ControlTuning.TiltFullTurnDegrees, 5f, 89f) * Mathf.Deg2Rad);
+
         private float _restingPitch = DefaultRestingPitch;
         private float _restingRoll = 0f;
         private float _restingGain = -DefaultRestingPitch;
@@ -198,9 +207,15 @@ namespace GnarShredder.WaveLab
             // zone, and the board turns that way for the whole ride.
             var gain = Mathf.Max(_restingGain, MinRestingGain);
 
+            // Roll is scaled up to the full-turn lean; pitch is not. A small
+            // lean turning hard is the point, but the same gain on pitch would
+            // put a nose-down wobble straight into a pearl.
+            // The full-turn lean goes through the same dead zone as the lean
+            // itself, so the dial's angle is the angle that reaches full turn.
             var rollDelta = (screenAcceleration.x - _restingRoll) / gain;
             var roll = ApplyDeadZone(rollDelta, DeadZone);
-            var lateral = Mathf.Clamp(roll * Sensitivity, -1f, 1f);
+            var fullTurn = Mathf.Max(0.05f, ApplyDeadZone(FullTurnLean, DeadZone));
+            var lateral = Mathf.Clamp(roll / fullTurn * Sensitivity, -1f, 1f);
 
             var pitchDelta = (screenAcceleration.y - _restingPitch) / gain;
             var pitch = ApplyDeadZone(pitchDelta, DeadZone);

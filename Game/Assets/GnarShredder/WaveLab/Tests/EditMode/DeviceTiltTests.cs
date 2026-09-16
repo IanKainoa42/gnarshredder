@@ -353,6 +353,63 @@ namespace GnarShredder.WaveLab.Tests
             Assert.That(tilt.RestingGain, Is.EqualTo(-DeviceTilt.DefaultRestingPitch).Within(1e-4f));
         }
 
+        // The phone is the board: a small lean has to turn hard. At the old
+        // 1:1 mapping a 20 degree lean was under half a turn and a full turn
+        // needed enough lean to trip autorotation.
+        [Test]
+        public void SmallLeanTurnsHardAndTheFullTurnLeanIsFull()
+        {
+            ControlTuning.ResetToDefaults();
+            var tilt = new DeviceTilt();
+            var hold = HeldAt(37f, 0f);
+            Assert.That(tilt.Calibrate(hold, ScreenOrientation.LandscapeLeft), Is.True);
+
+            var twelve = tilt.Sample(HeldAt(37f, 12f), ScreenOrientation.LandscapeLeft);
+            var full = tilt.Sample(HeldAt(37f, ControlTuning.DefaultTiltFullTurnDegrees), ScreenOrientation.LandscapeLeft);
+            var left = tilt.Sample(HeldAt(37f, -ControlTuning.DefaultTiltFullTurnDegrees), ScreenOrientation.LandscapeLeft);
+
+            Assert.That(twelve.x, Is.GreaterThan(0.4f), "a 12 degree lean must already be a real turn");
+            Assert.That(full.x, Is.EqualTo(1f).Within(0.02f), "the full-turn lean must reach full turn");
+            Assert.That(left.x, Is.EqualTo(-1f).Within(0.02f));
+        }
+
+        // Only roll is scaled up. The same gain on pitch would turn a small
+        // nose-down wobble into a pearl.
+        [Test]
+        public void FullTurnLeanDoesNotSharpenPitch()
+        {
+            ControlTuning.ResetToDefaults();
+            var sharp = new DeviceTilt();
+            sharp.Calibrate(HeldAt(37f, 0f), ScreenOrientation.LandscapeLeft);
+            var forward = HeldAt(30f, 0f);
+            var before = sharp.Sample(forward, ScreenOrientation.LandscapeLeft).y;
+
+            ControlTuning.TiltFullTurnDegrees = 10f;
+            try
+            {
+                Assert.That(sharp.Sample(forward, ScreenOrientation.LandscapeLeft).y, Is.EqualTo(before).Within(1e-5f));
+                Assert.That(sharp.Sample(forward, ScreenOrientation.LandscapeLeft).x, Is.EqualTo(0f).Within(1e-5f));
+            }
+            finally
+            {
+                ControlTuning.ResetToDefaults();
+            }
+        }
+
+        // Raw gravity for a landscape-left device held pitchDegrees up from
+        // flat and leaned rollDegrees about its own long axis, right edge down
+        // for a positive roll. Screen x = -raw.y, screen y = raw.x.
+        private static Vector3 HeldAt(float pitchDegrees, float rollDegrees)
+        {
+            var pitch = pitchDegrees * Mathf.Deg2Rad;
+            var roll = rollDegrees * Mathf.Deg2Rad;
+            var inPlane = Mathf.Sin(pitch);
+            return new Vector3(
+                -inPlane * Mathf.Cos(roll),
+                -inPlane * Mathf.Sin(roll),
+                -Mathf.Cos(pitch)).normalized;
+        }
+
         [Test]
         public void ScreenOrientationLandscapeRightProducesCorrectRollAndPitch()
         {

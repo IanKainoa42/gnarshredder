@@ -34,6 +34,7 @@ namespace GnarShredder.WaveLab
         private bool _sitting;
         private bool _sprint;
         private bool _standing;
+        private float _pump;
         // The stance offset walks in rather than snapping. _standing flips on the pop-up,
         // and a 0.18 m step in the center of mass on that exact frame reads as a kick --
         // the same reason the weight shift itself is rate limited.
@@ -69,6 +70,10 @@ namespace GnarShredder.WaveLab
         /// <see cref="RiderPoseSolver"/> still refuses it without a wave and
         /// speed underneath.</summary>
         public bool Standing => _standing;
+
+        /// <summary>The pump stroke envelope, 0..1. Carried here so the rider
+        /// crouches to the same stroke the board pushes with.</summary>
+        public float Pump => _pump;
 
         public void Bind(WaterQueryService query)
         {
@@ -131,6 +136,11 @@ namespace GnarShredder.WaveLab
             _standing = value;
         }
 
+        public void SetPump(float value)
+        {
+            _pump = Mathf.Clamp01(value);
+        }
+
         /// <summary>
         /// Lifts the board out of wherever it ended up and sets it down again at
         /// a clean starting pose. Both velocities go with it: a teleport that
@@ -157,6 +167,7 @@ namespace GnarShredder.WaveLab
             _sitting = false;
             _sprint = false;
             _standing = false;
+            _pump = 0f;
         }
 
         public void Awake()
@@ -295,6 +306,14 @@ namespace GnarShredder.WaveLab
                         tuning,
                         _body.centerOfMass.z);
                     _body.AddTorque(finTorque);
+
+                    // Pumping is a standing move: prone, the rider has nothing
+                    // to compress with.
+                    if (_stanceBlend > 0.5f)
+                    {
+                        _body.AddForce(SurfboardPhysics.PumpForce(
+                            _pump, center, _body.linearVelocity, transform.forward, _steer, SubmergedFraction));
+                    }
                 }
             }
 

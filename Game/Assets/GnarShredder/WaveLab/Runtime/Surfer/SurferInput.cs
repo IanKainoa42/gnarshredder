@@ -66,6 +66,23 @@ namespace GnarShredder.WaveLab
         private readonly DeviceTilt _tilt = new DeviceTilt();
         private bool _tiltEnabled = true;
         private bool _tiltLevelled;
+        private bool _wasStanding;
+        private bool _gyroStarted;
+
+        /// <summary>A lean held through the pop-up is steering, not the way the
+        /// device is held, so the stand-up re-level is skipped past this much
+        /// turn.</summary>
+        private const float PopUpRelevelMaxLean = 0.25f;
+
+        private readonly BoardPump _pump = new BoardPump();
+        private float _pumpEnvelope;
+        // Last time each steer key was seen held, for the keyboard pump: a key
+        // pressed while the other side was held a moment ago is a rail change.
+        private float _leftHeldAt = float.NegativeInfinity;
+        private float _rightHeldAt = float.NegativeInfinity;
+        private bool _leftWasHeld;
+        private bool _rightWasHeld;
+        private const float KeyPumpWindow = 0.6f;
 
         public bool TiltEnabled
         {
@@ -74,6 +91,31 @@ namespace GnarShredder.WaveLab
         }
 
         public DeviceTilt Tilt => _tilt;
+
+        public BoardPump Pump => _pump;
+
+        /// <summary>The gravity vector tilt reads, in screen space. The motion
+        /// sensor's own estimate where there is one — a dip of the device lands
+        /// in its user-acceleration half and never here, so pumping does not
+        /// steer — and the raw accelerometer otherwise, or when the
+        /// <see cref="ControlTuning.TiltUsesGravity"/> dial is off. Both come
+        /// out of Unity's iOS player already rotated into screen space.</summary>
+        public Vector3 MotionGravity
+        {
+            get
+            {
+                if (_gyroStarted && ControlTuning.TiltUsesGravity >= 0.5f)
+                {
+                    var gravity = Input.gyro.gravity;
+                    if (gravity.sqrMagnitude > 0.5f)
+                    {
+                        return gravity;
+                    }
+                }
+
+                return Input.acceleration;
+            }
+        }
 
         /// <summary>The orientation basis tilt is actually stepped on. Anything
         /// calibrating <see cref="Tilt"/> must use this, not Input.deviceOrientation:
@@ -187,6 +229,8 @@ namespace GnarShredder.WaveLab
                 // to Manual resumes at a cadence from whenever the player last
                 // let go and the board lurches on the first frame.
                 _oars.Reset(Time.unscaledTime);
+                _pump.Reset();
+                _pumpEnvelope = 0f;
                 // The auto brain overwrites steer/paddle every tick but never
                 // touches sit/sprint/stand — clear them on the board or a hold
                 // that was live at the handover survives it.
@@ -196,6 +240,7 @@ namespace GnarShredder.WaveLab
                     _board.SetSitting(false);
                     _board.SetSprint(false);
                     _board.SetStanding(false);
+                    _board.SetPump(0f);
                 }
             }
         }
@@ -205,6 +250,16 @@ namespace GnarShredder.WaveLab
             if (WaveLabPlatform.HasTouch && !EnhancedTouchSupport.enabled)
             {
                 EnhancedTouchSupport.Enable();
+            }
+
+            // Device motion is what separates gravity from a dip. Unity leaves
+            // it off, and at its 30 Hz default a pump stroke is a handful of
+            // samples, so it runs at the 60 Hz ceiling the iOS bridge allows.
+            if (WaveLabPlatform.HasTouch && SystemInfo.supportsGyroscope)
+            {
+                Input.gyro.enabled = true;
+                Input.gyro.updateInterval = 1f / 60f;
+                _gyroStarted = true;
             }
         }
 
@@ -326,10 +381,10 @@ namespace GnarShredder.WaveLab
                 // Wall clock, not scaled time: a paddling rhythm is measured
                 // against the player's arms, and the HUD's speed slider must
                 // not retune the cadence thresholds under them.
-                var now = Time.unscaledTime;
-                ReadTouch(now);
+                var touchNow = Time.unscaledTime;
+                ReadTouch(touchNow);
                 var oars = _oars.Step(
-                    now, Time.unscaledDeltaTime, boardSpeed);
+                    touchNow, Time.unscaledDeltaTime, boardSpeed);
 
                 oarSteer = oars.Steer;
                 paddle = Mathf.Max(paddle, oars.Paddle);
@@ -342,51 +397,64 @@ namespace GnarShredder.WaveLab
 
             var paddling = !standing || touched || paddle > 0f;
 
+            var now = Time.unscaledTime;
+            var dt = Time.unscaledDeltaTime;
+            var onBoard = _rider == null || !_rider.Wiped;
+
             var tiltShift = Vector2.zero;
             var tilted = false;
-            // Device tilt is restricted strictly to riding/standing. When paddling or sitting,
-            // tilt is disabled so the board remains 100% calm, stable, and flat.
-            // Tilt Test is the one exception: it runs the same math while the
-            // rider is prone or sitting so the numbers can be read off a still
-            // board on a table, and throws the result away instead of steering
-            // with it. Debugging tilt otherwise means catching a wave first.
-            if (_tiltEnabled && WaveLabPlatform.HasTouch && (standing || TiltTest))
+            // The device is the board from the moment the rider is on it.
+            // Prone and sitting, a lean steers — a paddler turns by dipping a
+            // rail — but it does not move the rider's weight, and pitch is
+            // ignored, so paddling never noses the board under. Standing, the
+            // whole lean is weight on the rails and the nose or tail. Tilt Test
+            // runs the same math through a wipeout, for reading the numbers off
+            // a board going nowhere.
+            if (_tiltEnabled && WaveLabPlatform.HasTouch && (onBoard || TiltTest))
             {
-                var accel = Input.acceleration;
-                if (accel.sqrMagnitude > 0.1f)
+                var gravity = MotionGravity;
+                if (gravity.sqrMagnitude > 0.1f)
                 {
                     var orientation = ResolveCurrentOrientation();
 
-                    // Level to however the board is actually being held the
-                    // moment the rider stands, rather than to a guessed 37
-                    // degree posture nobody holds. Retried every frame until a
-                    // quiet sample lands, because the pop-up is a swipe and the
-                    // flick of that swipe is still in the accelerometer.
-                    if (!_tiltLevelled)
+                    // Level to however the device is held the moment the
+                    // rider gets on, and again at the pop-up — unless the
+                    // rider is leaning into a turn right then, because a lean
+                    // baked into the neutral would straighten the board out
+                    // under them and turn it the other way when they level.
+                    // Retried until a quiet sample lands: only the raw
+                    // accelerometer ever fails that, since the gravity
+                    // estimate carries no flick of the wrist.
+                    if (standing && !_wasStanding && Mathf.Abs(_tilt.FilteredShift.x) < PopUpRelevelMaxLean)
                     {
-                        _tiltLevelled = _tilt.Calibrate(accel, orientation);
+                        _tiltLevelled = false;
                     }
 
-                    var shift = _tilt.Step(accel, orientation, Time.unscaledDeltaTime);
-                    if (standing)
+                    if (!_tiltLevelled)
                     {
-                        tiltShift = shift;
-                        tilted = tiltShift.sqrMagnitude > 0.02f;
+                        _tiltLevelled = _tilt.Calibrate(gravity, orientation);
+                    }
+
+                    var shift = _tilt.Step(gravity, orientation, dt);
+                    if (onBoard)
+                    {
+                        tiltShift = standing ? shift : new Vector2(shift.x, 0f);
+                        tilted = standing && tiltShift.sqrMagnitude > 0.02f;
                     }
 
                     // Raw, mapped and output side by side. Raw is whatever the
                     // sensor hands Unity; scr is what the tilt math reads; out
                     // is after levelling and the dead zone. On iOS the player
                     // has already put the sample in screen space, so scr should
-                    // now match raw exactly -- if the two ever differ again,
-                    // the old double rotation is back and pitch will read as
-                    // roll. Lifting the far edge must move the second number.
-                    var screen = DeviceTilt.ScreenAcceleration(accel, orientation);
+                    // match raw exactly -- if the two ever differ again, the
+                    // old double rotation is back and pitch will read as roll.
+                    // Lifting the far edge must move the second number.
+                    var screen = DeviceTilt.ScreenAcceleration(gravity, orientation);
                     TiltReadout = string.Format(
-                        "raw({0:+0.00;-0.00; 0.00},{1:+0.00;-0.00; 0.00},{2:+0.00;-0.00; 0.00}) {3} scr({4:+0.00;-0.00; 0.00},{5:+0.00;-0.00; 0.00}) rest r{6:0.00} p{7:0.00} gain{8:0.00} out({9:+0.00;-0.00; 0.00},{10:+0.00;-0.00; 0.00}) {11}",
-                        accel.x,
-                        accel.y,
-                        accel.z,
+                        "{12} raw({0:+0.00;-0.00; 0.00},{1:+0.00;-0.00; 0.00},{2:+0.00;-0.00; 0.00}) {3} scr({4:+0.00;-0.00; 0.00},{5:+0.00;-0.00; 0.00}) rest r{6:0.00} p{7:0.00} gain{8:0.00} out({9:+0.00;-0.00; 0.00},{10:+0.00;-0.00; 0.00}) {11} pump load{13:+0.00;-0.00; 0.00} env{14:0.00} n{15}",
+                        gravity.x,
+                        gravity.y,
+                        gravity.z,
                         orientation,
                         screen.x,
                         screen.y,
@@ -395,7 +463,11 @@ namespace GnarShredder.WaveLab
                         _tilt.RestingGain,
                         shift.x,
                         shift.y,
-                        _tiltLevelled ? (standing ? "live" : "test only") : "NOT LEVELLED");
+                        !_tiltLevelled ? "NOT LEVELLED" : (!onBoard ? "test only" : (standing ? "live" : "steer only")),
+                        _gyroStarted && ControlTuning.TiltUsesGravity >= 0.5f ? "grav" : "accel",
+                        _pump.Load,
+                        _pump.Envelope,
+                        _pump.Strokes);
                 }
                 else
                 {
@@ -408,13 +480,49 @@ namespace GnarShredder.WaveLab
                 _tilt.ResetFilter();
                 TiltReadout = !_tiltEnabled
                     ? "tilt off"
-                    : (WaveLabPlatform.HasTouch ? "stand up, or switch Tilt Test on" : "no motion sensor here");
+                    : (WaveLabPlatform.HasTouch ? "wiped out, or switch Tilt Test on" : "no motion sensor here");
             }
+
+            // Pumping. The dip is read whenever there is a sensor so the
+            // readout moves on a still board, but it only drives the board
+            // standing. The keyboard stroke is a rail change: a steer key
+            // pressed while the other side was held a moment ago. One key at a
+            // time, because the Mac build never holds two.
+            var pumped = false;
+            if (_gyroStarted)
+            {
+                var load = BoardPump.LoadAlongGravity(Input.gyro.userAcceleration, Input.gyro.gravity);
+                pumped = _pump.Step(load, dt) && standing;
+            }
+            else
+            {
+                _pump.Decay(dt);
+            }
+
+            if (standing)
+            {
+                if (right && !_rightWasHeld && now - _leftHeldAt <= KeyPumpWindow)
+                {
+                    pumped |= _pump.Kick(BoardPump.KeyStrokeStrength);
+                }
+                if (left && !_leftWasHeld && now - _rightHeldAt <= KeyPumpWindow)
+                {
+                    pumped |= _pump.Kick(BoardPump.KeyStrokeStrength);
+                }
+            }
+
+            if (left) { _leftHeldAt = now; }
+            if (right) { _rightHeldAt = now; }
+            _leftWasHeld = left;
+            _rightWasHeld = right;
+            _wasStanding = standing;
+            _pumpEnvelope = standing && onBoard ? _pump.Envelope : 0f;
 
             var steer = Mathf.Clamp(keyboardSteer + oarSteer + tiltShift.x, -1f, 1f);
 
-            var weightX = Mathf.Clamp(keyboardSteer + (touched ? oarWeight.x : 0f) + tiltShift.x, -1f, 1f);
-            var weightY = Mathf.Clamp(longitudinal + (touched ? oarWeight.y : 0f) + tiltShift.y, -1f, 1f);
+            var tiltWeight = standing ? tiltShift : Vector2.zero;
+            var weightX = Mathf.Clamp(keyboardSteer + (touched ? oarWeight.x : 0f) + tiltWeight.x, -1f, 1f);
+            var weightY = Mathf.Clamp(longitudinal + (touched ? oarWeight.y : 0f) + tiltWeight.y, -1f, 1f);
             var weightShift = new Vector2(weightX, weightY);
 
             _steer = steer;
@@ -427,7 +535,7 @@ namespace GnarShredder.WaveLab
             AdvanceZoneGlow(Time.unscaledDeltaTime);
 
             if (Mode == SurferControlMode.Auto &&
-                (left || right || paddleKey || sitKey || standKey || sprint || touched || tilted))
+                (left || right || paddleKey || sitKey || standKey || sprint || touched || tilted || pumped))
             {
                 SetMode(SurferControlMode.Manual);
             }
@@ -450,9 +558,9 @@ namespace GnarShredder.WaveLab
         /// the Tilt Test readout. Filled every frame tilt math runs.</summary>
         public string TiltReadout { get; private set; } = "-";
 
-        /// <summary>Runs the tilt math off the board so it can be read and
-        /// debugged without riding. Diagnostic only — the result never reaches
-        /// the board unless the rider is actually standing.</summary>
+        /// <summary>Keeps the tilt math running through a wipeout so it can be
+        /// read and debugged on a board going nowhere. Diagnostic only — the
+        /// result never reaches the board while the rider is off it.</summary>
         public bool TiltTest { get; set; }
 
         private static readonly (Key Key, KeyCode Legacy, string Label)[] ReadoutKeys =
@@ -515,6 +623,7 @@ namespace GnarShredder.WaveLab
             _board.SetSprint(assist.Sprint || (_sprintOverride && _paddle > 0f));
             _board.SetSitting(_sit);
             _board.SetStanding(_stand && !_sit);
+            _board.SetPump(_pumpEnvelope);
         }
 
         // A wave "behind you" is one shoreward-travelling swell probed seaward
