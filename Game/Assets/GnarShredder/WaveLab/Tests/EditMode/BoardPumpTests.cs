@@ -125,6 +125,23 @@ namespace GnarShredder.WaveLab.Tests
             Assert.That(pump.Strokes, Is.EqualTo(2));
         }
 
+        // The pop-up press must not land as a pump: suppressing mid-press
+        // drops the stroke and holds off a new one until the press lets go.
+        [Test]
+        public void SuppressHoldsOffUntilThePressLetsGo()
+        {
+            var pump = new BoardPump();
+            Run(pump, 0.4f, 0.15f);
+            Assert.That(pump.Envelope, Is.GreaterThan(0f));
+
+            pump.Suppress();
+            Assert.That(pump.Envelope, Is.EqualTo(0f));
+            Assert.That(Run(pump, 0.4f, 1f), Is.EqualTo(0), "a press still held through the pop-up is not a stroke");
+
+            Run(pump, 0f, 0.3f);
+            Assert.That(Run(pump, 0.4f, 0.15f), Is.EqualTo(1), "the next real dip still pumps");
+        }
+
         [Test]
         public void ResetClearsTheStroke()
         {

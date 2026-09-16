@@ -141,6 +141,17 @@ namespace GnarShredder.WaveLab
             _envelope = Mathf.MoveTowards(_envelope, 0f, dt / seconds);
         }
 
+        /// <summary>Drops whatever stroke is building and refuses a new one
+        /// until the load has come back down. For the pop-up: pressing up off
+        /// the deck is a push of the hands, and it must not arrive on the
+        /// board as a pump the moment the rider is standing.</summary>
+        public void Suppress()
+        {
+            _envelope = 0f;
+            _inStroke = false;
+            _armed = _filteredLoad <= Mathf.Max(0.01f, ControlTuning.PumpThreshold) * RearmFraction;
+        }
+
         public void Reset()
         {
             _filteredLoad = 0f;

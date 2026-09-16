@@ -68,6 +68,7 @@ namespace GnarShredder.WaveLab
         private bool _tiltLevelled;
         private bool _wasStanding;
         private bool _gyroStarted;
+        private bool _gravityWasFromGyro;
 
         /// <summary>A lean held through the pop-up is steering, not the way the
         /// device is held, so the stand-up re-level is skipped past this much
@@ -100,22 +101,13 @@ namespace GnarShredder.WaveLab
         /// steer — and the raw accelerometer otherwise, or when the
         /// <see cref="ControlTuning.TiltUsesGravity"/> dial is off. Both come
         /// out of Unity's iOS player already rotated into screen space.</summary>
-        public Vector3 MotionGravity
-        {
-            get
-            {
-                if (_gyroStarted && ControlTuning.TiltUsesGravity >= 0.5f)
-                {
-                    var gravity = Input.gyro.gravity;
-                    if (gravity.sqrMagnitude > 0.5f)
-                    {
-                        return gravity;
-                    }
-                }
+        public Vector3 MotionGravity => GravityIsFromGyro ? Input.gyro.gravity : Input.acceleration;
 
-                return Input.acceleration;
-            }
-        }
+        /// <summary>Whether <see cref="MotionGravity"/> is the sensor's gravity
+        /// estimate right now. CoreMotion takes a few frames to come up after
+        /// it is enabled, so this can change under a running ride.</summary>
+        public bool GravityIsFromGyro =>
+            _gyroStarted && ControlTuning.TiltUsesGravity >= 0.5f && Input.gyro.gravity.sqrMagnitude > 0.5f;
 
         /// <summary>The orientation basis tilt is actually stepped on. Anything
         /// calibrating <see cref="Tilt"/> must use this, not Input.deviceOrientation:
@@ -412,10 +404,22 @@ namespace GnarShredder.WaveLab
             // a board going nowhere.
             if (_tiltEnabled && WaveLabPlatform.HasTouch && (onBoard || TiltTest))
             {
-                var gravity = MotionGravity;
+                var fromGyro = GravityIsFromGyro;
+                var gravity = fromGyro ? Input.gyro.gravity : Input.acceleration;
                 if (gravity.sqrMagnitude > 0.1f)
                 {
                     var orientation = ResolveCurrentOrientation();
+
+                    // A neutral taken from one source is wrong for the other:
+                    // the raw accelerometer carries the hands' motion and the
+                    // gravity estimate does not. The estimate comes online a
+                    // few frames after the ride starts, and the dial can flip
+                    // it mid-ride, so a change of source is a re-level.
+                    if (fromGyro != _gravityWasFromGyro)
+                    {
+                        _tiltLevelled = false;
+                        _gravityWasFromGyro = fromGyro;
+                    }
 
                     // Level to however the device is held the moment the
                     // rider gets on, and again at the pop-up — unless the
@@ -464,7 +468,7 @@ namespace GnarShredder.WaveLab
                         shift.x,
                         shift.y,
                         !_tiltLevelled ? "NOT LEVELLED" : (!onBoard ? "test only" : (standing ? "live" : "steer only")),
-                        _gyroStarted && ControlTuning.TiltUsesGravity >= 0.5f ? "grav" : "accel",
+                        fromGyro ? "grav" : "accel",
                         _pump.Load,
                         _pump.Envelope,
                         _pump.Strokes);
@@ -489,6 +493,14 @@ namespace GnarShredder.WaveLab
             // pressed while the other side was held a moment ago. One key at a
             // time, because the Mac build never holds two.
             var pumped = false;
+            if (standing && !_wasStanding)
+            {
+                // The pop-up is a push off the deck. Whatever stroke that push
+                // built while prone is dropped, and a new one waits for the
+                // hands to let off first.
+                _pump.Suppress();
+            }
+
             if (_gyroStarted)
             {
                 var load = BoardPump.LoadAlongGravity(Input.gyro.userAcceleration, Input.gyro.gravity);
