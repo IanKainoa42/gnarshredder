@@ -30,14 +30,58 @@ namespace GnarShredder.WaveLab
         public const string ProductId = "com.ianrichardson.gnarshredder.director_pass";
         private const string EntitlementPrefKey = "GS_Entitlement_DirectorPass";
 
-        public bool IsDirectorPassUnlocked { get; private set; }
+        /// <summary>Read from PlayerPrefs on first use, not in the constructor:
+        /// the session owns one as a field initializer, and Unity forbids
+        /// PlayerPrefs from a MonoBehaviour's field initializers — the
+        /// exception left the field null and every edit-mode call after it
+        /// a NullReferenceException.</summary>
+        public bool IsDirectorPassUnlocked
+        {
+            get
+            {
+                _unlocked ??= PlayerPrefs.GetInt(EntitlementPrefKey, 0) == 1;
+                return _unlocked.Value;
+            }
+            private set => _unlocked = value;
+        }
+
+        private bool? _unlocked;
+
+        /// <summary>Hands every camera to every rider regardless of the pass.
+        /// Set by the session while there is no purchase path: a locked
+        /// camera with no way to buy it is a dead button, and the pass is a
+        /// PlayerPrefs flag nothing ever sets. The gate stays here for when
+        /// StoreKit lands.</summary>
+        public bool FreeCameras { get; set; }
+
+        public bool CanCut => IsDirectorPassUnlocked || FreeCameras;
 
         public readonly List<CameraCutMarker> Cuts = new List<CameraCutMarker>();
 
-        public DirectorModeManager()
+        /// <summary>Normalised in and out points of the export, 0..1 along the
+        /// replay. Never closer than <see cref="MinimumTrimSpan"/>.</summary>
+        public float TrimIn { get; private set; }
+
+        public float TrimOut { get; private set; } = 1f;
+
+        public const float MinimumTrimSpan = 0.05f;
+
+        public void SetTrimIn(float normalized)
         {
-            // Restore persistent entitlement state
-            IsDirectorPassUnlocked = PlayerPrefs.GetInt(EntitlementPrefKey, 0) == 1;
+            TrimIn = Mathf.Clamp(normalized, 0f, TrimOut - MinimumTrimSpan);
+        }
+
+        public void SetTrimOut(float normalized)
+        {
+            TrimOut = Mathf.Clamp(normalized, TrimIn + MinimumTrimSpan, 1f);
+        }
+
+        /// <summary>Forgets the cuts and the trim; the entitlement stays.</summary>
+        public void Reset()
+        {
+            Cuts.Clear();
+            TrimIn = 0f;
+            TrimOut = 1f;
         }
 
         /// <summary>
@@ -53,6 +97,7 @@ namespace GnarShredder.WaveLab
         public void ResetEntitlementForTesting()
         {
             IsDirectorPassUnlocked = false;
+            FreeCameras = false;
             PlayerPrefs.DeleteKey(EntitlementPrefKey);
             PlayerPrefs.Save();
             Cuts.Clear();
@@ -65,7 +110,7 @@ namespace GnarShredder.WaveLab
         /// </summary>
         public WaveLabCamera.ViewMode ResolveCameraForTime(float normalizedTime, WaveLabCamera.ViewMode originalRidingView)
         {
-            if (!IsDirectorPassUnlocked)
+            if (!CanCut)
             {
                 // Free users are locked to what they saw during the ride
                 return originalRidingView;
@@ -97,7 +142,7 @@ namespace GnarShredder.WaveLab
         /// </summary>
         public bool TryAddCut(float normalizedTime, WaveLabCamera.ViewMode view)
         {
-            if (!IsDirectorPassUnlocked)
+            if (!CanCut)
             {
                 return false; // Requires $4.99 Director's Pass
             }
@@ -116,6 +161,6 @@ namespace GnarShredder.WaveLab
         /// Watermark policy: Free users include a subtle watermark on export.
         /// Director's Pass users export clean 4K without watermark.
         /// </summary>
-        public bool ShouldShowWatermark => !IsDirectorPassUnlocked;
+        public bool ShouldShowWatermark => !CanCut;
     }
 }

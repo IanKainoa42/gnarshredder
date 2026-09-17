@@ -199,8 +199,43 @@ namespace GnarShredder.WaveLab
             BuildFigure();
         }
 
+        /// <summary>True while a replay dictates the pose. The pose solver,
+        /// the balance meter and the lip all stand down: what happened to this
+        /// rider already happened, and the recording says when they fell.</summary>
+        public bool ReplayDriven { get; private set; }
+
+        private RiderPose _replayPose = RiderPose.Prone;
+        private bool _replayWiped;
+
+        public void SetReplayDriven(bool value)
+        {
+            if (ReplayDriven == value)
+            {
+                return;
+            }
+
+            ReplayDriven = value;
+            _replayPose = RiderPose.Prone;
+            _replayWiped = false;
+            // Both directions start from the mount: a live tumble must not
+            // carry into the replay, and a replayed one must not carry out.
+            Remount();
+        }
+
+        public void SetReplayFrame(RiderPose pose, bool wiped)
+        {
+            _replayPose = pose;
+            _replayWiped = wiped;
+        }
+
         public void Update()
         {
+            if (ReplayDriven)
+            {
+                UpdateReplay();
+                return;
+            }
+
             if (_wipeoutTimer > 0f)
             {
                 Tumble(Time.deltaTime);
@@ -317,6 +352,31 @@ namespace GnarShredder.WaveLab
                 }
             }
 
+            ApplyPose(Pose, 1f - Mathf.Exp(-BlendRate * Time.deltaTime));
+        }
+
+        private void UpdateReplay()
+        {
+            if (_replayWiped)
+            {
+                if (_wipeoutTimer <= 0f)
+                {
+                    BeginWipeout(WipeoutSolver.BaseImpact, Vector3.zero);
+                }
+
+                // The recording, not the timer, says when they are back on
+                // the board — keep the tumble alive until the frames change.
+                _wipeoutTimer = Mathf.Max(_wipeoutTimer, 1f);
+                Tumble(Time.deltaTime);
+                return;
+            }
+
+            if (_wipeoutTimer > 0f)
+            {
+                Remount();
+            }
+
+            Pose = _replayPose;
             ApplyPose(Pose, 1f - Mathf.Exp(-BlendRate * Time.deltaTime));
         }
 

@@ -16,13 +16,14 @@ Game Center: enabled in ASC; leaderboard design in `docs/superpowers/specs/2026-
 
 ## Commands
 
-Toolchain is pinned: Unity `6000.3.22f1` at `/Applications/Unity/Hub/Editor/6000.3.22f1/`, Xcode `26.6`. Batchmode runs fail if the Unity editor already has `Game/` open (Library lock).
+Toolchain is pinned: Unity `6000.3.22f1` at `/Applications/Unity/Hub/Editor/6000.3.22f1/`, Xcode `27.0` (`/Applications/Xcode.app`). Batchmode runs fail if the Unity editor already has `Game/` open (Library lock).
 
 ```bash
 ./scripts/unity_test.sh editmode    # EditMode tests → TestResults/editmode.xml + .log
 ./scripts/unity_test.sh playmode    # PlayMode tests (need GPU/Metal) → TestResults/playmode.xml
 ./scripts/build_mac.sh              # → Game/Builds/macOS/GnarShredder Wave Lab.app
-./scripts/build_ios.sh              # → Game/Builds/iOS Xcode project
+./scripts/build_ios.sh              # → Game/Builds/iOS Xcode project (device SDK)
+./scripts/build_ios.sh --simulator  # → Game/Builds/iOS-Simulator Xcode project (simulator SDK)
 ```
 
 Single test class/method (the wrapper doesn't expose filtering — call Unity directly):
@@ -34,13 +35,14 @@ Single test class/method (the wrapper doesn't expose filtering — call Unity di
   -testResults TestResults/filtered.xml -logFile TestResults/filtered.log
 ```
 
-Compile the exported iOS project:
+Compile the exported iOS project (Xcode 27.0 lives at `/Applications/Xcode.app`; the old `Xcode-26.6.0.app` path is gone, and `xcrun` aborts if `DEVELOPER_DIR` points at a missing path):
 
 ```bash
-DEVELOPER_DIR=/Applications/Xcode-26.6.0.app/Contents/Developer \
-  xcodebuild -project Game/Builds/iOS/Unity-iPhone.xcodeproj -scheme Unity-iPhone \
+xcodebuild -project Game/Builds/iOS/Unity-iPhone.xcodeproj -scheme Unity-iPhone \
   -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```
+
+Simulator: export with `--simulator`, then build the `Game/Builds/iOS-Simulator` project with `-destination 'id=<booted simulator udid>'` and `xcrun simctl install`/`launch` the `.app` from derived data. The Unity Xcode project is single-SDK, so the device export never compiles for a simulator.
 
 ## Architecture
 

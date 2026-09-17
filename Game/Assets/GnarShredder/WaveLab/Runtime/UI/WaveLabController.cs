@@ -237,6 +237,167 @@ namespace GnarShredder.WaveLab
             InitializeSimulation();
         }
 
+        // ------------------------------------------------------------- replay
+
+        /// <summary>Ticks a frame may spend catching the water up to a replay
+        /// target. Normal playback owes at most two; a rewind owes hundreds
+        /// and takes them in slices so the app never stalls on one frame.</summary>
+        public const int ReplayCatchUpTicksPerFrame = 45;
+
+        private GpuWaveStateSnapshot _replayStart;
+        private GpuWaveStateSnapshot _liveState;
+        private Vector3 _livePosition;
+        private Quaternion _liveRotation;
+        private long _replayTargetTick;
+        private ReplayFrame _replayFrame;
+        private bool _replayHasFrame;
+
+        /// <summary>True between <see cref="EnterReplay"/> and <see cref="ExitReplay"/>:
+        /// the solver is re-running the recorded wave, and the board and
+        /// rider are placed from the recording rather than simulated.</summary>
+        public bool IsReplaying { get; private set; }
+
+        /// <summary>True while the water is still behind the replay target —
+        /// the frames after a rewind, before the wave has caught up.</summary>
+        public bool ReplayCatchingUp => IsReplaying && _solver != null && _solver.Tick < _replayTargetTick;
+
+        /// <summary>Simulation seconds the water is currently showing.</summary>
+        public float ReplaySimTime => _solver == null ? 0f : _solver.Tick * fixedDeltaTime;
+
+        /// <summary>
+        /// Rewinds the live wave to <paramref name="start"/> and hands the
+        /// board and rider to the recording. The live state is captured first
+        /// so <see cref="ExitReplay"/> can put the pool back exactly as it
+        /// was left, whitewater and all.
+        /// </summary>
+        public bool EnterReplay(GpuWaveStateSnapshot start)
+        {
+            if (!_initialized || _solver == null || start == null || !start.HasData || IsReplaying)
+            {
+                return false;
+            }
+
+            _liveState ??= _solver.CreateSnapshot();
+            _solver.Capture(_liveState);
+            if (Surfer != null)
+            {
+                _livePosition = Surfer.transform.position;
+                _liveRotation = Surfer.transform.rotation;
+            }
+
+            _replayStart = start;
+            IsReplaying = true;
+            IsPaused = false;
+            _stepRequested = false;
+            Surfer?.SetReplayDriven(true);
+            _rider?.SetReplayDriven(true);
+            RewindReplay();
+            return true;
+        }
+
+        /// <summary>Sets what the next frame should show: the water at
+        /// <paramref name="simTime"/> and the rider on <paramref name="frame"/>.
+        /// A target behind the water restores the start snapshot and steps
+        /// forward again — the only way back through a chaotic solver.</summary>
+        public void SetReplayTarget(float simTime, ReplayFrame frame, WaveLabCamera.ViewMode view)
+        {
+            if (!IsReplaying || _solver == null)
+            {
+                return;
+            }
+
+            var targetTick = System.Math.Max(_replayStart.Tick, (long)Mathf.RoundToInt(simTime / fixedDeltaTime));
+            if (targetTick < _solver.Tick)
+            {
+                RewindReplay();
+            }
+
+            _replayTargetTick = targetTick;
+            _replayFrame = frame;
+            _replayHasFrame = true;
+            if (CameraRig != null && CameraRig.View != view)
+            {
+                CameraRig.SetView(view);
+            }
+        }
+
+        public void ExitReplay()
+        {
+            if (!IsReplaying)
+            {
+                return;
+            }
+
+            IsReplaying = false;
+            _replayHasFrame = false;
+            _replayStart = null;
+            if (_solver != null && _liveState != null && _liveState.HasData)
+            {
+                _solver.Restore(_liveState);
+                _clock.Reset(_liveState.Tick);
+                ResetTransientVisuals();
+            }
+
+            _rider?.SetReplayDriven(false);
+            if (Surfer != null)
+            {
+                Surfer.SetReplayDriven(false);
+                Surfer.PlaceAt(_livePosition, _liveRotation);
+            }
+
+            IsPaused = false;
+        }
+
+        private void RewindReplay()
+        {
+            _solver.Restore(_replayStart);
+            _clock.Reset(_replayStart.Tick);
+            ResetTransientVisuals();
+        }
+
+        /// <summary>Particles and the lip carry their own history; after a
+        /// jump in the water they would show the old wave for a moment.</summary>
+        private void ResetTransientVisuals()
+        {
+            _crestSheets?.Reset();
+            _query?.Refresh(_solver.Tick * fixedDeltaTime);
+        }
+
+        private int AdvanceReplay(out int substepTotal, out float readbackMilliseconds)
+        {
+            substepTotal = 0;
+            readbackMilliseconds = 0f;
+            var owed = (int)Mathf.Clamp(_replayTargetTick - _solver.Tick, 0, ReplayCatchUpTicksPerFrame);
+            var run = 0;
+            for (; run < owed; run++)
+            {
+                if (!_solver.Step())
+                {
+                    // A replay cannot fault on a wave that already ran; if it
+                    // does, stop the water rather than the whole app.
+                    Debug.LogWarning($"WaveLab replay solver fault at tick {_solver.Tick}: {_solver.Fault}");
+                    _replayTargetTick = _solver.Tick;
+                    break;
+                }
+
+                readbackMilliseconds += _solver.LastReadbackMilliseconds;
+                substepTotal += _solver.LastSubstepCount;
+            }
+
+            if (run > 0)
+            {
+                _clock.Reset(_solver.Tick);
+            }
+
+            if (_replayHasFrame)
+            {
+                Surfer?.DriveTo(_replayFrame.Position, _replayFrame.Rotation);
+                _rider?.SetReplayFrame(_replayFrame.Pose, _replayFrame.Wiped);
+            }
+
+            return run;
+        }
+
         public void Update()
         {
             if (!_initialized || _solver == null)
@@ -252,7 +413,11 @@ namespace GnarShredder.WaveLab
             // breaking wave can spike it for a few ticks and be back to three
             // by the time the once-a-second log reads LastSubstepCount.
             var substepTotal = 0;
-            if (_stepRequested)
+            if (IsReplaying)
+            {
+                tickCount = AdvanceReplay(out substepTotal, out readbackMilliseconds);
+            }
+            else if (_stepRequested)
             {
                 tickCount = 1;
                 _stepRequested = false;
@@ -1094,6 +1259,12 @@ namespace GnarShredder.WaveLab
 
         private void DisposeSimulation()
         {
+            // Snapshots belong to the solver they were cut from.
+            IsReplaying = false;
+            _replayHasFrame = false;
+            _replayStart = null;
+            _liveState?.Dispose();
+            _liveState = null;
             DespawnSurfer();
             _query = null;
             _barrelRenderer?.Dispose();

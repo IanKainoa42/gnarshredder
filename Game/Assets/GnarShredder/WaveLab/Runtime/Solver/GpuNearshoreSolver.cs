@@ -420,6 +420,59 @@ namespace GnarShredder.WaveLab
             Graphics.CopyTexture(_state.Current, _state.PublishedState);
         }
 
+        /// <summary>A snapshot sized for this solver's grid, empty until
+        /// <see cref="Capture"/>.</summary>
+        public GpuWaveStateSnapshot CreateSnapshot()
+        {
+            ThrowIfDisposed();
+            return new GpuWaveStateSnapshot(_grid);
+        }
+
+        /// <summary>Copies the whole inter-tick state into
+        /// <paramref name="snapshot"/>. Call between public ticks only.</summary>
+        public void Capture(GpuWaveStateSnapshot snapshot)
+        {
+            ThrowIfDisposed();
+            if (snapshot == null)
+            {
+                throw new ArgumentNullException(nameof(snapshot));
+            }
+
+            if (snapshot.Grid.Width != _grid.Width || snapshot.Grid.Height != _grid.Height)
+            {
+                throw new ArgumentException("Snapshot grid does not match the solver grid.", nameof(snapshot));
+            }
+
+            snapshot.Capture(_state, Tick, _lastMaximumSpeed, LastSubstepCount);
+        }
+
+        /// <summary>Puts the solver back exactly where <paramref name="snapshot"/>
+        /// was taken. Stepping on from here reproduces the original run tick
+        /// for tick on the same device: the tick sets the wave maker's time,
+        /// the stored CFL speed sets the substep count, and nothing else
+        /// survives a tick. A fault is cleared — the snapshot predates it.</summary>
+        public void Restore(GpuWaveStateSnapshot snapshot)
+        {
+            ThrowIfDisposed();
+            if (snapshot == null)
+            {
+                throw new ArgumentNullException(nameof(snapshot));
+            }
+
+            if (snapshot.Grid.Width != _grid.Width || snapshot.Grid.Height != _grid.Height)
+            {
+                throw new ArgumentException("Snapshot grid does not match the solver grid.", nameof(snapshot));
+            }
+
+            _state.SelectStateA();
+            snapshot.RestoreInto(_state);
+            Tick = snapshot.Tick;
+            _lastMaximumSpeed = snapshot.MaximumSpeed;
+            LastSubstepCount = snapshot.LastSubstepCount;
+            Fault = SolverFault.None;
+            Graphics.CopyTexture(_state.Current, _state.PublishedState);
+        }
+
         public void Dispose()
         {
             if (_disposed)

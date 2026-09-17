@@ -197,10 +197,64 @@ namespace GnarShredder.WaveLab
             _body.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
         }
 
+        /// <summary>True while a replay is placing the board each frame. The
+        /// rigidbody goes kinematic so the water it is being replayed over
+        /// cannot push it off the recorded line.</summary>
+        public bool ReplayDriven { get; private set; }
+
+        public void SetReplayDriven(bool value)
+        {
+            if (ReplayDriven == value)
+            {
+                return;
+            }
+
+            ReplayDriven = value;
+            if (_body == null)
+            {
+                return;
+            }
+
+            if (value)
+            {
+                _body.linearVelocity = Vector3.zero;
+                _body.angularVelocity = Vector3.zero;
+                _body.isKinematic = true;
+                _body.interpolation = RigidbodyInterpolation.None;
+            }
+            else
+            {
+                _body.isKinematic = false;
+                _body.interpolation = RigidbodyInterpolation.Interpolate;
+            }
+        }
+
+        /// <summary>Sets the board down on a recorded frame. Only meaningful
+        /// while <see cref="ReplayDriven"/>.</summary>
+        public void DriveTo(Vector3 position, Quaternion rotation)
+        {
+            if (_body != null)
+            {
+                _body.position = position;
+                _body.rotation = rotation;
+            }
+
+            transform.SetPositionAndRotation(position, rotation);
+        }
+
         public void FixedUpdate()
         {
             if (_query == null || _body == null)
             {
+                return;
+            }
+
+            if (ReplayDriven)
+            {
+                // Keep the water sample honest for anyone reading it (the
+                // lip measurement, the HUD), apply no forces.
+                _query.TrySample(new Vector2(transform.position.x, transform.position.z), out var replayCenter);
+                CenterSample = replayCenter;
                 return;
             }
 

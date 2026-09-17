@@ -126,7 +126,28 @@ namespace GnarShredder.WaveLab
             DebugScale,
             DebugGraphPeak,
             RideNoSurfer,
-            ViewNoRig
+            ViewNoRig,
+            ButtonEditReplay,
+            EditDone,
+            EditPlay,
+            EditPause,
+            EditHalfSpeed,
+            EditIn,
+            EditOut,
+            EditCut,
+            EditClearCuts,
+            EditExport,
+            EditCancel,
+            EditCamera,
+            Rewinding,
+            ExportProgress,
+            ExportStageRendering,
+            ExportStageEncoding,
+            ExportStageSaving,
+            ExportSaved,
+            ExportCancelled,
+            ExportFailed,
+            ExportUnavailable
         }
 
         private static readonly Dictionary<Key, string> English = new()
@@ -275,7 +296,28 @@ namespace GnarShredder.WaveLab
             { Key.DebugScale, "Scale" },
             { Key.DebugGraphPeak, "peak {0} ms" },
             { Key.RideNoSurfer, "Turn the surfer on to hand over control" },
-            { Key.ViewNoRig, "No camera rig in the scene — cameras cannot be switched." }
+            { Key.ViewNoRig, "No camera rig in the scene — cameras cannot be switched." },
+            { Key.ButtonEditReplay, "Replay" },
+            { Key.EditDone, "Done" },
+            { Key.EditPlay, "▶" },
+            { Key.EditPause, "❚❚" },
+            { Key.EditHalfSpeed, "½×" },
+            { Key.EditIn, "In" },
+            { Key.EditOut, "Out" },
+            { Key.EditCut, "Cut" },
+            { Key.EditClearCuts, "Clear cuts" },
+            { Key.EditExport, "Export" },
+            { Key.EditCancel, "Cancel" },
+            { Key.EditCamera, "Cam: {0}" },
+            { Key.Rewinding, "Rewinding…" },
+            { Key.ExportProgress, "{0} {1}%" },
+            { Key.ExportStageRendering, "Exporting" },
+            { Key.ExportStageEncoding, "Encoding" },
+            { Key.ExportStageSaving, "Saving to Photos" },
+            { Key.ExportSaved, "Saved to Photos" },
+            { Key.ExportCancelled, "Export cancelled" },
+            { Key.ExportFailed, "Export failed: {0}" },
+            { Key.ExportUnavailable, "video export needs the iPhone, iPad or Mac app build" }
         };
 
         public static string Get(Key key) => English[key];

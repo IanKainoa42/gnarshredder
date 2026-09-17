@@ -82,6 +82,7 @@ namespace GnarShredder.WaveLab.Editor
             var controller = root.AddComponent<WaveLabController>();
             root.AddComponent<WaveLabHUD>();
             root.AddComponent<WaveDiagnostics>();
+            root.AddComponent<RideSessionManager>();
 
             var solver = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/GnarShredder/WaveLab/Runtime/Solver/WaveSolver.compute");
             var breaker = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/GnarShredder/WaveLab/Runtime/Breaking/Breaker.compute");

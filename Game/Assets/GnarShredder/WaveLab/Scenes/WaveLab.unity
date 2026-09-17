@@ -119,7 +119,7 @@ NavMeshSettings:
     debug:
       m_Flags: 0
   m_NavMeshData: {fileID: 0}
---- !u!1 &445453897
+--- !u!1 &1519569345
 GameObject:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -127,10 +127,10 @@ GameObject:
   m_PrefabAsset: {fileID: 0}
   serializedVersion: 6
   m_Component:
-  - component: {fileID: 445453901}
-  - component: {fileID: 445453900}
-  - component: {fileID: 445453899}
-  - component: {fileID: 445453898}
+  - component: {fileID: 1519569349}
+  - component: {fileID: 1519569348}
+  - component: {fileID: 1519569347}
+  - component: {fileID: 1519569346}
   m_Layer: 0
   m_Name: Wave Lab Camera
   m_TagString: Untagged
@@ -138,37 +138,37 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
---- !u!114 &445453898
+--- !u!114 &1519569346
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 445453897}
+  m_GameObject: {fileID: 1519569345}
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: adb26fbf23f42405e925b4e9a236e6c0, type: 3}
   m_Name: 
   m_EditorClassIdentifier: GnarShredder.WaveLab.Runtime::GnarShredder.WaveLab.WaveLabCamera
-  targetCamera: {fileID: 445453900}
+  targetCamera: {fileID: 1519569348}
   view: 4
   lookAt: {x: 0, y: 0, z: 16}
   followTarget: {fileID: 0}
---- !u!81 &445453899
+--- !u!81 &1519569347
 AudioListener:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 445453897}
+  m_GameObject: {fileID: 1519569345}
   m_Enabled: 1
---- !u!20 &445453900
+--- !u!20 &1519569348
 Camera:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 445453897}
+  m_GameObject: {fileID: 1519569345}
   m_Enabled: 1
   serializedVersion: 2
   m_ClearFlags: 2
@@ -213,13 +213,13 @@ Camera:
   m_OcclusionCulling: 1
   m_StereoConvergence: 10
   m_StereoSeparation: 0.022
---- !u!4 &445453901
+--- !u!4 &1519569349
 Transform:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 445453897}
+  m_GameObject: {fileID: 1519569345}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
@@ -228,7 +228,7 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!1 &1186402393
+--- !u!1 &1589638313
 GameObject:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -236,8 +236,8 @@ GameObject:
   m_PrefabAsset: {fileID: 0}
   serializedVersion: 6
   m_Component:
-  - component: {fileID: 1186402395}
-  - component: {fileID: 1186402394}
+  - component: {fileID: 1589638315}
+  - component: {fileID: 1589638314}
   m_Layer: 0
   m_Name: Sun
   m_TagString: Untagged
@@ -245,13 +245,13 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
---- !u!108 &1186402394
+--- !u!108 &1589638314
 Light:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1186402393}
+  m_GameObject: {fileID: 1589638313}
   m_Enabled: 1
   serializedVersion: 12
   m_Type: 1
@@ -310,13 +310,13 @@ Light:
   m_LightUnit: 1
   m_LuxAtDistance: 1
   m_EnableSpotReflector: 1
---- !u!4 &1186402395
+--- !u!4 &1589638315
 Transform:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1186402393}
+  m_GameObject: {fileID: 1589638313}
   serializedVersion: 2
   m_LocalRotation: {x: 0.37131613, y: -0.22350669, z: 0.09257951, w: 0.89643633}
   m_LocalPosition: {x: 0, y: 0, z: 0}
@@ -325,7 +325,7 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!1 &1779413433
+--- !u!1 &1943066333
 GameObject:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -333,10 +333,11 @@ GameObject:
   m_PrefabAsset: {fileID: 0}
   serializedVersion: 6
   m_Component:
-  - component: {fileID: 1779413437}
-  - component: {fileID: 1779413436}
-  - component: {fileID: 1779413435}
-  - component: {fileID: 1779413434}
+  - component: {fileID: 1943066338}
+  - component: {fileID: 1943066337}
+  - component: {fileID: 1943066336}
+  - component: {fileID: 1943066335}
+  - component: {fileID: 1943066334}
   m_Layer: 0
   m_Name: Wave Lab
   m_TagString: Untagged
@@ -344,13 +345,25 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
---- !u!114 &1779413434
+--- !u!114 &1943066334
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1779413433}
+  m_GameObject: {fileID: 1943066333}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3fb388b890434726b70d281ae299fd24, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: GnarShredder.WaveLab.Runtime::GnarShredder.WaveLab.RideSessionManager
+--- !u!114 &1943066335
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1943066333}
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 325392996c48a4d0a87c7b670f75cd73, type: 3}
@@ -361,25 +374,25 @@ MonoBehaviour:
   showVelocity: 0
   showBreakers: 1
   showCrests: 1
---- !u!114 &1779413435
+--- !u!114 &1943066336
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1779413433}
+  m_GameObject: {fileID: 1943066333}
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 688f98d0761d0460bab430aa871f69ea, type: 3}
   m_Name: 
   m_EditorClassIdentifier: GnarShredder.WaveLab.Runtime::GnarShredder.WaveLab.WaveLabHUD
---- !u!114 &1779413436
+--- !u!114 &1943066337
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1779413433}
+  m_GameObject: {fileID: 1943066333}
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 48e03f8b7882f4ff3bf2ab9c8c4a1e07, type: 3}
@@ -390,6 +403,8 @@ MonoBehaviour:
   waterSurfaceMaterial: {fileID: 2100000, guid: 605c3b63db973433c94fd685f3501e97, type: 2}
   gridWidth: 384
   gridHeight: 480
+  mobileGridWidth: 320
+  mobileGridHeight: 400
   domainSize: {x: 120, y: 150}
   fixedDeltaTime: 0.016666668
   preset: 3
@@ -399,14 +414,16 @@ MonoBehaviour:
   tide: 0
   groupInterval: 12
   speed: 1
+  neonGrid: 1
+  goofyStance: 0
   surferEnabled: 1
---- !u!4 &1779413437
+--- !u!4 &1943066338
 Transform:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1779413433}
+  m_GameObject: {fileID: 1943066333}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
@@ -419,6 +436,6 @@ Transform:
 SceneRoots:
   m_ObjectHideFlags: 0
   m_Roots:
-  - {fileID: 1779413437}
-  - {fileID: 445453901}
-  - {fileID: 1186402395}
+  - {fileID: 1943066338}
+  - {fileID: 1519569349}
+  - {fileID: 1589638315}

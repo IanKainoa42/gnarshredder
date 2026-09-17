@@ -35,7 +35,20 @@ namespace GnarShredder.WaveLab.EditorTools
             var plist = new PlistDocument();
             plist.ReadFromFile(plistPath);
             plist.root.SetBoolean("ITSAppUsesNonExemptEncryption", false);
+            // The replay exporter writes to Photos (add-only). Without the
+            // usage string the first save crashes the app on the spot.
+            plist.root.SetString("NSPhotoLibraryAddUsageDescription",
+                "GnarShredder saves your exported ride videos to Photos.");
             plist.WriteToFile(plistPath);
+
+            // GnarVideoWriter.mm calls PHPhotoLibrary; Unity links only the
+            // frameworks its own player uses, so without this the framework
+            // target fails to link with undefined PHPhotoLibrary symbols.
+            var projectPath = PBXProject.GetPBXProjectPath(pathToBuiltProject);
+            var project = new PBXProject();
+            project.ReadFromFile(projectPath);
+            project.AddFrameworkToProject(project.GetUnityFrameworkTargetGuid(), "Photos.framework", false);
+            project.WriteToFile(projectPath);
         }
     }
 }

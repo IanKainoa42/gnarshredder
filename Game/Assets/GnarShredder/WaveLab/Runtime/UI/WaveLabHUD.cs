@@ -224,7 +224,8 @@ namespace GnarShredder.WaveLab
         /// controls read the raw touch stream and would otherwise take a slider
         /// drag for a paddle stroke.</summary>
         public static bool PanelBlocks(Vector2 guiPoint) =>
-            (_open ? Sheet() : DockBlock()).Contains(guiPoint / UiScale);
+            (RideSessionManager.Instance != null && RideSessionManager.Instance.IsEditing)
+            || (_open ? Sheet() : DockBlock()).Contains(guiPoint / UiScale);
 
         /// <summary>The pan-to-scroll gesture, kept free of <see cref="Event"/>
         /// so it can be exercised directly: a synthetic mouse-down event reads
@@ -412,6 +413,24 @@ namespace GnarShredder.WaveLab
                 _frameTraceHead = (_frameTraceHead + 1) % _frameTrace.Length;
             }
 
+            var session = RideSessionManager.Instance;
+            if (session != null && !ReferenceEquals(_hookedExporter, session.Exporter))
+            {
+                // Export outcomes land in the same notice strip as everything
+                // else; hooked here because Awake order across components on
+                // one object is not defined.
+                if (_hookedExporter != null) _hookedExporter.OnNotice -= Notify;
+                _hookedExporter = session.Exporter;
+                _hookedExporter.OnNotice += Notify;
+            }
+
+            if (session != null && session.IsEditing)
+            {
+                _open = false;
+                DrawEditMode(controller, session);
+                return;
+            }
+
             var previousMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(Vector3.one * UiScale);
             if (_open)
@@ -439,16 +458,28 @@ namespace GnarShredder.WaveLab
             var pauseWidth = Mathf.Min(dock.height, 46f);
             var pauseRect = new Rect(dock.xMax - pauseWidth, dock.y, pauseWidth, dock.height);
 
+            var session = RideSessionManager.Instance;
+            var hasReplay = session != null && session.HasReplay;
+            var replayWidth = hasReplay ? 72f : 0f;
+            var replayGap = hasReplay ? Gap : 0f;
+
             if (hasSurfer)
             {
                 var menuWidth = 64f;
                 var menuRect = new Rect(dock.x, dock.y, menuWidth, dock.height);
-                var paddleWidth = Mathf.Max(0f, dock.width - menuWidth - pauseWidth - Gap * 2f);
-                var paddleRect = new Rect(dock.x + menuWidth + Gap, dock.y, paddleWidth, dock.height);
+                var replayRect = new Rect(menuRect.xMax + Gap, dock.y, replayWidth, dock.height);
+                var paddleX = menuRect.xMax + Gap + replayWidth + replayGap;
+                var paddleWidth = Mathf.Max(0f, pauseRect.x - Gap - paddleX);
+                var paddleRect = new Rect(paddleX, dock.y, paddleWidth, dock.height);
 
                 if (GUI.Button(menuRect, Localization.Get(Localization.Key.ButtonMenu), _dockSecondaryStyle))
                 {
                     _open = true;
+                }
+
+                if (hasReplay && GUI.Button(replayRect, Localization.Get(Localization.Key.ButtonEditReplay), _dockSecondaryStyle))
+                {
+                    session.EnterEdit();
                 }
 
                 if (GUI.Button(paddleRect, Localization.Get(Localization.Key.ButtonPaddleOut), _dockPrimaryStyle))
@@ -458,11 +489,17 @@ namespace GnarShredder.WaveLab
             }
             else
             {
-                var menuWidth = Mathf.Max(0f, dock.width - pauseWidth - Gap);
+                var menuWidth = Mathf.Max(0f, dock.width - pauseWidth - Gap - replayWidth - replayGap);
                 var menuRect = new Rect(dock.x, dock.y, menuWidth, dock.height);
                 if (GUI.Button(menuRect, Localization.Get(Localization.Key.ButtonMenu), _dockSecondaryStyle))
                 {
                     _open = true;
+                }
+
+                var replayRect = new Rect(menuRect.xMax + Gap, dock.y, replayWidth, dock.height);
+                if (hasReplay && GUI.Button(replayRect, Localization.Get(Localization.Key.ButtonEditReplay), _dockSecondaryStyle))
+                {
+                    session.EnterEdit();
                 }
             }
 
@@ -1122,6 +1159,163 @@ namespace GnarShredder.WaveLab
             // Unscaled: the sim can be paused while tuning, and a notice that
             // never expires because time is stopped is a notice that lies.
             _noticeUntil = Time.unscaledTime + 3f;
+        }
+
+        // ---------------------------------------------------------- edit mode
+
+        private static ReplayExporter _hookedExporter;
+
+        /// <summary>The edit bar sits along the bottom of the safe area: two
+        /// rows, scrubber over transport. The dock lives at the top so the
+        /// paddle band stays free; in edit mode there is no paddling, and the
+        /// thumb is already at the bottom of the phone.</summary>
+        private static Rect EditBar()
+        {
+            var scale = UiScale;
+            var safe = Screen.safeArea;
+            var height = Tap * 2f + Gap * 3f;
+            var width = Mathf.Min(safe.width / scale - Gap * 2f, 900f);
+            var x = (safe.x + safe.width * 0.5f) / scale - width * 0.5f;
+            var bottom = (Screen.height - safe.yMin) / scale - Gap;
+            return new Rect(x, bottom - height, width, height);
+        }
+
+        private void DrawEditMode(WaveLabController controller, RideSessionManager session)
+        {
+            var exporter = session.Exporter;
+            if (exporter.IsRunning && exporter.ExportTexture != null)
+            {
+                // The camera is rendering to the export target, not the
+                // screen; show the user the frame being written.
+                GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), exporter.ExportTexture, ScaleMode.ScaleToFit, false);
+            }
+
+            var previousMatrix = GUI.matrix;
+            GUI.matrix = Matrix4x4.Scale(Vector3.one * UiScale);
+
+            var bar = EditBar();
+            GUI.Box(bar, GUIContent.none, _panelStyle);
+            var row1 = new Rect(bar.x + Gap, bar.y + Gap, bar.width - Gap * 2f, Tap);
+            var row2 = new Rect(row1.x, row1.yMax + Gap, row1.width, Tap);
+
+            if (exporter.IsRunning)
+            {
+                DrawExportProgress(session, row1, row2);
+            }
+            else
+            {
+                DrawScrubber(controller, session, row1);
+                DrawEditControls(session, row2);
+            }
+
+            if (Time.unscaledTime < _noticeUntil && _notice.Length > 0)
+            {
+                GUI.Label(new Rect(bar.x, bar.y - 26f, bar.width, 22f), _notice, _valueStyle);
+            }
+            else if (controller.ReplayCatchingUp)
+            {
+                GUI.Label(new Rect(bar.x, bar.y - 26f, bar.width, 22f), Localization.Get(Localization.Key.Rewinding), _valueStyle);
+            }
+
+            GUI.matrix = previousMatrix;
+        }
+
+        private static void DrawScrubber(WaveLabController controller, RideSessionManager session, Rect row)
+        {
+            var director = session.Director;
+            var player = session.Player;
+            var track = new Rect(row.x + 10f, row.y, row.width - 20f, row.height);
+
+            // The kept span, drawn under the slider so the thumb reads
+            // against it; a cut is a tick mark.
+            var span = new Rect(
+                track.x + track.width * director.TrimIn,
+                track.y + track.height * 0.38f,
+                track.width * (director.TrimOut - director.TrimIn),
+                track.height * 0.24f);
+            GUI.Box(span, GUIContent.none, _activeStyle);
+            for (var i = 0; i < director.Cuts.Count; i++)
+            {
+                var x = track.x + track.width * director.Cuts[i].NormalizedTime;
+                GUI.Box(new Rect(x - 2f, track.y + 4f, 4f, track.height - 8f), GUIContent.none, _chipStyle);
+            }
+
+            var value = player.NormalizedProgress;
+            var next = GUI.HorizontalSlider(track, value, 0f, 1f, _sliderStyle, _sliderThumbStyle);
+            if (Mathf.Abs(next - value) > 0.0005f)
+            {
+                session.Seek(next);
+            }
+        }
+
+        private static void DrawEditControls(RideSessionManager session, Rect row)
+        {
+            var director = session.Director;
+            var player = session.Player;
+            var hasCuts = director.Cuts.Count > 0;
+            var count = hasCuts ? 8 : 7;
+            var index = 0;
+
+            if (Press(Cell(row, index++, count), Localization.Get(Localization.Key.EditDone)))
+            {
+                session.ExitEdit();
+                return;
+            }
+
+            var playIcon = player.IsPlaying ? Localization.Key.EditPause : Localization.Key.EditPlay;
+            if (Press(Cell(row, index++, count), Localization.Get(playIcon)))
+            {
+                session.TogglePlay();
+            }
+
+            if (Press(Cell(row, index++, count), Localization.Get(Localization.Key.EditHalfSpeed), session.HalfSpeed))
+            {
+                session.SetHalfSpeed(!session.HalfSpeed);
+            }
+
+            if (Press(Cell(row, index++, count), Localization.Get(Localization.Key.EditIn)))
+            {
+                session.MarkIn();
+            }
+
+            if (Press(Cell(row, index++, count), Localization.Get(Localization.Key.EditOut)))
+            {
+                session.MarkOut();
+            }
+
+            var camCell = Cell(row, index++, count);
+            var camName = Localization.GetViewName(session.CurrentCamera);
+            var camLabel = camCell.width > 120f ? Localization.Format(Localization.Key.EditCamera, camName) : camName;
+            if (Press(camCell, camLabel))
+            {
+                session.CutToNextCamera();
+            }
+
+            if (hasCuts && Press(Cell(row, index++, count), Localization.Get(Localization.Key.EditClearCuts)))
+            {
+                session.ClearCuts();
+            }
+
+            if (Press(Cell(row, index, count), Localization.Get(Localization.Key.EditExport), true))
+            {
+                session.Export();
+            }
+        }
+
+        private static void DrawExportProgress(RideSessionManager session, Rect row1, Rect row2)
+        {
+            var exporter = session.Exporter;
+            var track = new Rect(row1.x + 10f, row1.y + row1.height * 0.3f, row1.width - 20f, row1.height * 0.4f);
+            GUI.Box(track, GUIContent.none, _chipStyle);
+            GUI.Box(new Rect(track.x, track.y, track.width * Mathf.Clamp01(exporter.Progress), track.height), GUIContent.none, _activeStyle);
+            GUI.Label(new Rect(row1.x, row1.y - 4f, row1.width, 22f),
+                Localization.Format(Localization.Key.ExportProgress, exporter.Stage, Mathf.RoundToInt(exporter.Progress * 100f)),
+                _valueStyle);
+
+            if (Press(Cell(row2, 1, 3), Localization.Get(Localization.Key.EditCancel)))
+            {
+                exporter.Cancel();
+            }
         }
 
         // ------------------------------------------------------------- overlay

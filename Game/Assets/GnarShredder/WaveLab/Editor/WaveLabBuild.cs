@@ -11,6 +11,7 @@ namespace GnarShredder.WaveLab.Editor
     {
         private const string MacOutput = "Builds/macOS/GnarShredder Wave Lab.app";
         private const string IosOutput = "Builds/iOS";
+        private const string IosSimulatorOutput = "Builds/iOS-Simulator";
         private const string BundleIdentifier = "com.ianrichardson.gnarshredder";
 
         public static void BuildMac()
@@ -20,7 +21,18 @@ namespace GnarShredder.WaveLab.Editor
 
         public static void BuildIOS()
         {
+            PlayerSettings.iOS.sdkVersion = iOSSdkVersion.DeviceSDK;
             Build(BuildTarget.iOS, IosOutput, BuildTargetGroup.iOS);
+        }
+
+        /// <summary>Same export against the simulator SDK, to a separate
+        /// folder so a device export is never clobbered. The Xcode project
+        /// Unity writes is single-SDK: a DeviceSDK export only knows
+        /// iphoneos, so it cannot be compiled for a simulator destination.</summary>
+        public static void BuildIOSSimulator()
+        {
+            PlayerSettings.iOS.sdkVersion = iOSSdkVersion.SimulatorSDK;
+            Build(BuildTarget.iOS, IosSimulatorOutput, BuildTargetGroup.iOS);
         }
 
         private static void Build(BuildTarget target, string outputPath, BuildTargetGroup group)
