@@ -83,6 +83,7 @@ namespace GnarShredder.WaveLab.Tests
         [TestCase(BathymetryPresetKind.RightPoint)]
         [TestCase(BathymetryPresetKind.LeftPoint)]
         [TestCase(BathymetryPresetKind.Reef)]
+        [TestCase(BathymetryPresetKind.Teahupoo)]
         public void EveryPresetHasPositiveDepthAndAShallowShore(BathymetryPresetKind kind)
         {
             var field = BathymetryGenerator.Generate(kind, Grid);
@@ -115,6 +116,25 @@ namespace GnarShredder.WaveLab.Tests
             System.Array.Fill(flat, BathymetryGenerator.OffshoreDepth);
             var flatRows = GpuNearshoreSolver.SideShoalingRows(new BathymetryField(grid, flat), BathymetryGenerator.OffshoreDepth);
             Assert.That(flatRows, Is.EqualTo(new Vector2Int(grid.Height - 1, grid.Height - 1)));
+        }
+
+        [Test]
+        public void TeahupooHasAFixedShallowLeftReefAndADeepPass()
+        {
+            var field = BathymetryGenerator.Generate(BathymetryPresetKind.Teahupoo, Grid);
+            var largeSwell = BathymetryGenerator.Generate(BathymetryPresetKind.Teahupoo, Grid, 2f);
+            Assert.That(largeSwell.CopyDepths(), Is.EqualTo(field.CopyDepths()),
+                "swell must not reshape a named location");
+            var shelfRow = Mathf.RoundToInt(0.8f * (Grid.Height - 1));
+            Assert.That(field.DepthAt(Grid.Width / 2, shelfRow), Is.EqualTo(1.6f).Within(0.01f));
+            Assert.That(field.DepthAt(0, shelfRow), Is.GreaterThan(8f), "deep pass beside the reef");
+            var approachRow = Mathf.RoundToInt(0.4f * (Grid.Height - 1));
+            Assert.That(field.DepthAt(Grid.Width / 4, approachRow),
+                Is.GreaterThan(field.DepthAt(Grid.Width * 3 / 4, approachRow) + 2f),
+                "the +x peak shoals before the -x shoulder");
+            for (var x = 0; x < Grid.Width; x++)
+                Assert.That(field.DepthAt(x, 0), Is.EqualTo(BathymetryGenerator.OffshoreDepthFor(BathymetryPresetKind.Teahupoo)));
+            Assert.That(SurferRig.FaceSign(BathymetryPresetKind.Teahupoo), Is.EqualTo(-1f));
         }
 
         [Test]

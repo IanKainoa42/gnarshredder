@@ -549,7 +549,7 @@ namespace GnarShredder.WaveLab
 
         private static bool _presetOverrideApplied;
 
-        /// <summary>WAVELAB_PRESET=Reef|RightPoint|LeftPoint|BeachBreak picks the
+        /// <summary>WAVELAB_PRESET=Reef|RightPoint|LeftPoint|BeachBreak|Teahupoo picks the
         /// boot preset once; the menu buttons still work afterwards.</summary>
         private void ApplyPresetOverride()
         {
@@ -560,9 +560,11 @@ namespace GnarShredder.WaveLab
 
             _presetOverrideApplied = true;
             var value = System.Environment.GetEnvironmentVariable("WAVELAB_PRESET");
-            if (!string.IsNullOrEmpty(value) && Enum.TryParse(value, true, out BathymetryPresetKind kind))
+            if (!string.IsNullOrEmpty(value) && Enum.TryParse(value, true, out BathymetryPresetKind kind)
+                && Enum.IsDefined(typeof(BathymetryPresetKind), kind))
             {
                 preset = kind;
+                ApplyLocationConditions();
             }
         }
 
@@ -849,8 +851,25 @@ namespace GnarShredder.WaveLab
                 return;
             }
 
+            if (!Enum.IsDefined(typeof(BathymetryPresetKind), value))
+            {
+                throw new ArgumentOutOfRangeException(nameof(value));
+            }
+
             preset = value;
+            ApplyLocationConditions();
             ResetSimulation();
+        }
+
+        private void ApplyLocationConditions()
+        {
+            if (preset != BathymetryPresetKind.Teahupoo) { return; }
+            var conditions = BathymetryGenerator.TeahupooConditions;
+            swellHeight = conditions.SwellHeight;
+            swellPeriod = conditions.SwellPeriod;
+            directionDegrees = conditions.DirectionDegrees;
+            tide = conditions.Tide;
+            groupInterval = conditions.GroupInterval;
         }
 
         public void SetSwellHeight(float value)
@@ -1074,7 +1093,7 @@ namespace GnarShredder.WaveLab
             var reefScale = preset == BathymetryPresetKind.Reef
                 ? BathymetryGenerator.ReefScaleFor(swellHeight)
                 : 1f;
-            var offshoreDepth = BathymetryGenerator.OffshoreDepth * reefScale;
+            var offshoreDepth = BathymetryGenerator.OffshoreDepthFor(preset, reefScale);
             BarrelLipBuilder.BreakingDepthScale = reefScale;
             BarrelLipBuilder.FaceSearchDistance = BarrelLipBuilder.DefaultFaceSearchDistance * reefScale;
             var generated = BathymetryGenerator.Generate(preset, Grid, reefScale);
@@ -1088,7 +1107,7 @@ namespace GnarShredder.WaveLab
                 generated = new BathymetryField(Grid, depths);
             }
 
-            var waveMaker = new WaveMaker(settings, offshoreDepth + Mathf.Max(0f, tide), 1337);
+            var waveMaker = new WaveMaker(settings, Mathf.Max(BathymetryGenerator.MinimumDepth, offshoreDepth + tide), 1337);
             var solverShader = waveSolverShader != null
                 ? waveSolverShader
                 : Resources.Load<ComputeShader>("WaveSolver");

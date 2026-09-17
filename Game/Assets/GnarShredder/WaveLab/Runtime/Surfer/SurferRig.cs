@@ -52,7 +52,7 @@ namespace GnarShredder.WaveLab
         public static float FaceSign(BathymetryPresetKind preset)
         {
             return preset == BathymetryPresetKind.RightPoint || preset == BathymetryPresetKind.Reef ? 1f
-                : preset == BathymetryPresetKind.LeftPoint ? -1f
+                : preset == BathymetryPresetKind.LeftPoint || preset == BathymetryPresetKind.Teahupoo ? -1f
                 : 0f;
         }
 
