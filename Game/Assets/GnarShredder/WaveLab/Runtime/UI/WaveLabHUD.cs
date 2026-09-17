@@ -629,6 +629,12 @@ namespace GnarShredder.WaveLab
                 DrawPreset(controller, Cell(row, 3, 4), BathymetryPresetKind.BeachBreak, Localization.Key.PresetBeach);
             }
 
+            DrawPreset(controller, cursor.Row(Tap), BathymetryPresetKind.Teahupoo, Localization.Key.PresetTeahupoo);
+            if (controller.Preset == BathymetryPresetKind.Teahupoo)
+            {
+                GUI.Label(cursor.Tight(HeaderRow), Localization.Get(Localization.Key.TeahupooDescription), _headerStyle);
+            }
+
             cursor.Space(6f);
             GUI.Label(cursor.Tight(HeaderRow), Localization.Get(Localization.Key.SwellSectionLabel), _headerStyle);
             Slider(cursor, Localization.Key.SliderSwellHeight, controller.SwellHeight,

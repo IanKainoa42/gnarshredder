@@ -46,6 +46,8 @@ namespace GnarShredder.WaveLab
                     return PointBreakDepth(x, z);
                 case BathymetryPresetKind.LeftPoint:
                     return PointBreakDepth(-x, z);
+                case BathymetryPresetKind.Teahupoo:
+                    return TeahupooDepth(x, z);
                 case BathymetryPresetKind.Reef:
                     return ReefDepth(x, z, reefScale);
                 default:
@@ -150,6 +152,38 @@ namespace GnarShredder.WaveLab
             var beach = Mathf.Clamp01((z - ReefBeachStart) / (0.98f - ReefBeachStart));
             depth = Mathf.Lerp(depth, MinimumDepth, beach);
             return Mathf.Max(MinimumDepth, depth);
+        }
+
+        /// <summary>Nearshore crop, not the full offshore reef wall. Fixed depths
+        /// in metres: changing the swell must never reshape a named break.</summary>
+        public const float TeahupooOffshoreDepth = 14f;
+        public const float TeahupooShelfDepth = 1.6f;
+
+        public static float OffshoreDepthFor(BathymetryPresetKind kind, float reefScale = 1f)
+        {
+            return kind == BathymetryPresetKind.Teahupoo ? TeahupooOffshoreDepth
+                : OffshoreDepth * (kind == BathymetryPresetKind.Reef
+                    ? Mathf.Clamp(reefScale, 1f, MaxReefScale) : 1f);
+        }
+
+        /// <summary>Exploration conditions, not a reconstruction of a measured event.</summary>
+        public static WaveSimulationSettings TeahupooConditions =>
+            new WaveSimulationSettings(2.6f, 12f, 0f, 0f, 36f);
+
+        private static float TeahupooDepth(float x, float z)
+        {
+            // 120 x 150 m lab crop. The ledge reaches the +x peak first,
+            // then walks toward -x and the pass: a left-breaking wave.
+            var ledgeStart = 0.24f + 0.29f * SmoothStep(-0.65f, 0.85f, -x);
+            var ledge = SmoothStep(ledgeStart, ledgeStart + 0.20f, z);
+            var depth = Mathf.Lerp(TeahupooOffshoreDepth, TeahupooShelfDepth, ledge);
+            // A deep pass on the -x flank interrupts the shallow reef flat.
+            // Blend only after the approach so the forcing boundary stays uniform.
+            var pass = 1f - SmoothStep(-0.85f, -0.50f, x);
+            depth = Mathf.Lerp(depth, Mathf.Max(depth, 9f), pass);
+            // Absorbing shore closure belongs to the lab, not Tahiti's coastline.
+            var beach = SmoothStep(0.90f, 0.99f, z);
+            return Mathf.Max(MinimumDepth, Mathf.Lerp(depth, MinimumDepth, beach));
         }
 
         private static float BaseBeachDepth(float z)
