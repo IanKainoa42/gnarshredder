@@ -158,31 +158,65 @@ Shader "GnarShredder/WaveLab/WaterSurface"
                 float4 breakerSmooth = SAMPLE_TEXTURE2D_LOD(_BreakerState, sampler_linear_clamp, simulationUV, 0);
                 world += WaveLipNudge(hydro.w, breakerSmooth.x, breakerSmooth.zw, roller);
 
-                // Face remap under the barrel. The depth-averaged solver hands
-                // us a mound: the face from the plateau edge to the trough runs
-                // three or four metres for a metre of drop, and the lip mesh
-                // then plunges into that slope. A single-valued heightfield can
-                // never overhang, but its vertices can be slid horizontally:
-                // pull the upper half of the face back toward the crest edge so
-                // it stands near-vertical (the tube wall), and stretch the lower
-                // half only gently so the water under a rider barely moves.
-                // g(0) = 0 and g(1) = 1 keep the plateau and trough seamless.
-                float4 face = SAMPLE_TEXTURE2D_LOD(_FaceColumns, sampler_linear_clamp, float2(simulationUV.x, 0.5), 0);
+                // Face remap under the barrel. DrawnWaterField.FaceRemap mirrors
+                // this exactly -- change both. The depth-averaged solver hands
+                // us a mound; the lip mesh (BarrelLipBuilder) throws an ellipse
+                // off its plateau edge and roots its inner wall on that
+                // ellipse's lower arc at the root angle. A single-valued
+                // heightfield can never overhang, but its vertices can slide:
+                // every vertex ahead of the plateau edge is pulled back to the
+                // wall at its own height -- the ellipse's arc below the root,
+                // a cubic from the root into the plateau edge above it -- and
+                // never forward, so face, roof and curtain read as one loop.
+                // The minimum of two surfaces monotone in height never folds;
+                // the ellipse's bottom lies past the trough, so the trough seam
+                // is untouched; and it all scales with the strength about the
+                // crest, so a strip end fading to nothing remaps nothing.
+                // Row 0: crest z, face length, strength, trough eta. Row 1: the
+                // tube's horizontal and vertical radii, crest eta.
+                float4 face = SAMPLE_TEXTURE2D_LOD(_FaceColumns, sampler_linear_clamp, float2(simulationUV.x, 0.25), 0);
+                float4 tube = SAMPLE_TEXTURE2D_LOD(_FaceColumns, sampler_linear_clamp, float2(simulationUV.x, 0.75), 0);
                 float faceStrength = face.b * _FaceRemapEnabled;
                 float remapWeight = 0.0;
                 float remapSlopeGain = 1.0;
-                if (faceStrength > 0.001 && face.g > 0.05)
+                if (faceStrength > 0.001 && face.g > 0.05 && tube.r > 0.05 && tube.g > 0.05)
                 {
-                    float s = (world.z - face.r) / face.g;
-                    if (s > 0.0 && s < 1.0)
+                    // Only the face itself: past the trough the next wave
+                    // stands at crest height again.
+                    if (world.z > face.r && world.z - face.r < face.g)
                     {
-                        float upper = s < 0.5 ? 1.0 : 0.0;
-                        float u = s * 2.0;
-                        float g = lerp(0.3 + 0.7 * (s - 0.5) * 2.0, 0.3 * u * u * u, upper);
-                        float dgds = lerp(1.4, 1.8 * u * u, upper);
                         remapWeight = faceStrength;
-                        world.z = lerp(world.z, face.r + face.g * g, remapWeight);
-                        remapSlopeGain = lerp(1.0, 1.0 / max(dgds, 0.08), remapWeight);
+                        float lx = (world.z - face.r) / faceStrength;
+                        float a = tube.r;
+                        float b = tube.g;
+                        float ly = (world.y - tube.b) / faceStrength;
+                        float cy = face.a + b - tube.b;
+                        // BarrelLipBuilder.CentreForward and RootAngle (200 deg).
+                        float cx = 1.15 * a;
+                        float sinRoot = -0.34202;
+                        float cosRoot = -0.93969;
+                        float yRoot = cy + b * sinRoot;
+                        float xRoot = cx + a * cosRoot;
+                        float target = 1e9;
+                        if (yRoot < -1e-3 && ly >= yRoot)
+                        {
+                            float f = saturate(ly / yRoot);
+                            target = xRoot * f * f * f;
+                        }
+                        else
+                        {
+                            float yn = (ly - cy) / b;
+                            if (yn > -1.0 && yn < 1.0)
+                            {
+                                target = cx - a * sqrt(1.0 - yn * yn);
+                            }
+                        }
+
+                        if (target < lx)
+                        {
+                            remapSlopeGain = 1.0 / max(target / lx, 0.08);
+                            world.z = face.r + faceStrength * target;
+                        }
                     }
                 }
 

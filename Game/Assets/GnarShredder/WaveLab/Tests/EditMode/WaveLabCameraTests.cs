@@ -351,11 +351,11 @@ namespace GnarShredder.WaveLab.Tests
             {
                 var camera = rig.Rig.transform;
                 var offset = camera.position - rider;
-                Assert.That(Vector3.Dot(offset, heading), Is.GreaterThan(10f), "not leading far enough to see the wave");
+                Assert.That(Vector3.Dot(offset, heading), Is.GreaterThan(10f * SurferRig.Scale), "not leading far enough to see the wave");
                 Assert.That(offset.magnitude, Is.LessThan(20f), "too far off to read the rider");
                 Assert.That(Mathf.Abs(Vector3.Dot(offset, LeftOf(heading))), Is.LessThan(1.5f),
                     "off to the side: the nose cam sits on the board's line, not the beach side");
-                Assert.That(offset.y, Is.GreaterThan(1.5f), "too low to see the wave over the rider");
+                Assert.That(offset.y, Is.GreaterThan(1.5f * SurferRig.Scale), "too low to see the wave over the rider");
                 var look = camera.forward;
                 Assert.That(Vector3.Dot(new Vector3(look.x, 0f, look.z).normalized, heading), Is.LessThan(-0.9f),
                     "not looking straight back at the board");
@@ -402,7 +402,7 @@ namespace GnarShredder.WaveLab.Tests
                 rig.Rig.SetSurfaceSampler(face);
                 rig.Rig.SetView(WaveLabCamera.ViewMode.NoseCam);
                 var offset = rig.Rig.transform.position - rider;
-                Assert.That(Vector3.Dot(offset, WaveLabCamera.NoseLeadDirection(heading)), Is.GreaterThan(8f),
+                Assert.That(Vector3.Dot(offset, WaveLabCamera.NoseLeadDirection(heading)), Is.GreaterThan(8f * SurferRig.Scale),
                     "the clearance pass tucked the lead shot back onto the nose");
                 Assert.That(offset.y, Is.LessThan(12f), "climbed off instead of leading");
             }

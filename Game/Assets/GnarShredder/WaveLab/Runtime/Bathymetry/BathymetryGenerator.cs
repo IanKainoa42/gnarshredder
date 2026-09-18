@@ -48,6 +48,10 @@ namespace GnarShredder.WaveLab
                     return PointBreakDepth(-x, z);
                 case BathymetryPresetKind.Teahupoo:
                     return TeahupooDepth(x, z);
+                case BathymetryPresetKind.Mavericks:
+                    return MavericksDepth(x, z);
+                case BathymetryPresetKind.Nazare:
+                    return NazareDepth(x, z);
                 case BathymetryPresetKind.Reef:
                     return ReefDepth(x, z, reefScale);
                 default:
@@ -156,33 +160,110 @@ namespace GnarShredder.WaveLab
 
         /// <summary>Nearshore crop, not the full offshore reef wall. Fixed depths
         /// in metres: changing the swell must never reshape a named break.</summary>
-        public const float TeahupooOffshoreDepth = 14f;
-        public const float TeahupooShelfDepth = 1.6f;
+        public const float TeahupooOffshoreDepth = 18f;
+        public const float TeahupooShelfDepth = 2.8f;
+
+        public const float MavericksOffshoreDepth = 16f;
+        public const float MavericksShelfDepth = 3.5f;
+
+        public const float NazareOffshoreDepth = 20f;
+        public const float NazareShelfDepth = 3.0f;
+
+        public static bool IsLocationPreset(BathymetryPresetKind kind)
+        {
+            return kind == BathymetryPresetKind.Teahupoo
+                || kind == BathymetryPresetKind.Mavericks
+                || kind == BathymetryPresetKind.Nazare;
+        }
 
         public static float OffshoreDepthFor(BathymetryPresetKind kind, float reefScale = 1f)
         {
-            return kind == BathymetryPresetKind.Teahupoo ? TeahupooOffshoreDepth
+            return kind == BathymetryPresetKind.Mavericks ? MavericksOffshoreDepth
+                : kind == BathymetryPresetKind.Nazare ? NazareOffshoreDepth
+                : kind == BathymetryPresetKind.Teahupoo ? TeahupooOffshoreDepth
                 : OffshoreDepth * (kind == BathymetryPresetKind.Reef
                     ? Mathf.Clamp(reefScale, 1f, MaxReefScale) : 1f);
         }
 
         /// <summary>Exploration conditions, not a reconstruction of a measured event.</summary>
         public static WaveSimulationSettings TeahupooConditions =>
-            new WaveSimulationSettings(2.6f, 12f, 0f, 0f, 36f);
+            new WaveSimulationSettings(3.5f, 16f, 0f, 0.4f, 48f);
+
+        public static WaveSimulationSettings MavericksConditions =>
+            new WaveSimulationSettings(3.6f, 16f, 8f, 0.3f, 48f);
+
+        public static WaveSimulationSettings NazareConditions =>
+            new WaveSimulationSettings(4.2f, 18f, -10f, 0.5f, 54f);
+
+        public static bool TryLocationConditions(BathymetryPresetKind kind, out WaveSimulationSettings settings)
+        {
+            switch (kind)
+            {
+                case BathymetryPresetKind.Teahupoo:
+                    settings = TeahupooConditions;
+                    return true;
+                case BathymetryPresetKind.Mavericks:
+                    settings = MavericksConditions;
+                    return true;
+                case BathymetryPresetKind.Nazare:
+                    settings = NazareConditions;
+                    return true;
+                default:
+                    settings = default;
+                    return false;
+            }
+        }
 
         private static float TeahupooDepth(float x, float z)
         {
             // 120 x 150 m lab crop. The ledge reaches the +x peak first,
             // then walks toward -x and the pass: a left-breaking wave.
-            var ledgeStart = 0.24f + 0.29f * SmoothStep(-0.65f, 0.85f, -x);
-            var ledge = SmoothStep(ledgeStart, ledgeStart + 0.20f, z);
+            var ledgeStart = 0.24f + 0.42f * SmoothStep(-0.65f, 0.85f, -x);
+            var ledge = SmoothStep(ledgeStart, ledgeStart + 0.22f, z);
             var depth = Mathf.Lerp(TeahupooOffshoreDepth, TeahupooShelfDepth, ledge);
             // A deep pass on the -x flank interrupts the shallow reef flat.
-            // Blend only after the approach so the forcing boundary stays uniform.
-            var pass = 1f - SmoothStep(-0.85f, -0.50f, x);
+            // Blend only after the approach so the forcing boundary stays uniform,
+            // and taper inshore so unbroken deep-water swell does not shoot into the shore wall.
+            var passX = 1f - SmoothStep(-0.85f, -0.50f, x);
+            var passZ = 1f - SmoothStep(0.81f, 0.88f, z);
+            var pass = passX * passZ;
             depth = Mathf.Lerp(depth, Mathf.Max(depth, 9f), pass);
-            // Absorbing shore closure belongs to the lab, not Tahiti's coastline.
-            var beach = SmoothStep(0.90f, 0.99f, z);
+            // Absorbing shore closure: gradual beach ramp shoaling both shelf and
+            // pass up to the dry boundary to prevent reflective backwash.
+            var beach = Mathf.Clamp01((z - 0.84f) / (0.98f - 0.84f));
+            return Mathf.Max(MinimumDepth, Mathf.Lerp(depth, MinimumDepth, beach));
+        }
+
+        private static float MavericksDepth(float x, float z)
+        {
+            // Fixed reef ramp: western peak shoals first, then peels toward +X.
+            var start = 0.23f + 0.32f * SmoothStep(-0.80f, 0.85f, x);
+            var ledge = SmoothStep(start, start + 0.22f, z);
+            var depth = Mathf.Lerp(MavericksOffshoreDepth, MavericksShelfDepth, ledge);
+
+            // Deeper shoulder/channel on the +X flank so the right-hander tapers and peels cleanly.
+            var channelX = SmoothStep(0.45f, 0.90f, x);
+            var channelZ = SmoothStep(0.25f, 0.65f, z) * (1f - SmoothStep(0.80f, 0.88f, z));
+            var channel = channelX * channelZ;
+            depth = Mathf.Lerp(depth, Mathf.Max(depth, 8f), channel);
+
+            // Absorbing shore closure: gradual beach ramp shoaling both shelf and channel to dry boundary.
+            var beach = Mathf.Clamp01((z - 0.84f) / (0.98f - 0.84f));
+            return Mathf.Max(MinimumDepth, Mathf.Lerp(depth, MinimumDepth, beach));
+        }
+
+        private static float NazareDepth(float x, float z)
+        {
+            // Shelf shoals from 20 m offshore down to 3.0 m sandbank.
+            var shelf = Mathf.Lerp(NazareOffshoreDepth, NazareShelfDepth, SmoothStep(0.20f, 0.65f, z));
+
+            // Nazaré canyon: deep gorge cutting toward the beach.
+            var axis = 0.35f - 0.25f * z;
+            var canyon = Gaussian(x, axis, 0.22f) * (1f - SmoothStep(0.65f, 0.83f, z));
+            var depth = Mathf.Lerp(shelf, NazareOffshoreDepth, canyon);
+
+            // Absorbing shore closure: gradual beach ramp shoaling to dry boundary.
+            var beach = Mathf.Clamp01((z - 0.84f) / (0.98f - 0.84f));
             return Mathf.Max(MinimumDepth, Mathf.Lerp(depth, MinimumDepth, beach));
         }
 

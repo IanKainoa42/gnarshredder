@@ -494,7 +494,7 @@ namespace GnarShredder.WaveLab
             _compute.SetInt("_FirstOrder", FirstOrder ? 1 : 0);
             _compute.SetFloat("_LimiterTheta", LimiterTheta);
             _compute.SetFloat("_FilterStrength", FilterStrength);
-            _compute.SetFloat("_SpongeStrength", 2.5f);
+            _compute.SetFloat("_SpongeStrength", 4.0f);
             _compute.SetInt("_SideSpongeCells", SideSpongeCells);
             _compute.SetInts("_SideSpongeStartRows", SideSpongeStartRows.x, SideSpongeStartRows.y);
             _compute.SetFloat("_DispersionEnhancement", DispersionEnhancement);

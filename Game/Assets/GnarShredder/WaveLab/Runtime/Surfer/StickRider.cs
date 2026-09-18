@@ -408,7 +408,8 @@ namespace GnarShredder.WaveLab
             // comparison is the one the player is looking at — do not "correct"
             // the lift out of it without also displacing the lip.
             var bottom = position.y;
-            var top = _head != null ? _head.position.y + HeadTopOffset : bottom + StandingHeight;
+            var scale = transform.lossyScale.y;
+            var top = _head != null ? _head.position.y + HeadTopOffset * scale : bottom + StandingHeight * scale;
             var sample = _board.CenterSample;
             var velocity = _board.Body != null ? _board.Body.linearVelocity : Vector3.zero;
             return LipImpact.Measure(
@@ -523,6 +524,9 @@ namespace GnarShredder.WaveLab
             transform.SetParent(_mount, worldPositionStays: false);
             transform.localPosition = _mountPosition;
             transform.localRotation = _mountRotation;
+            // Detached with worldPositionStays the root's scale was baked into
+            // the local one; back under the scaled root it would compound.
+            transform.localScale = Vector3.one;
             ApplyPose(RiderPose.Prone, 1f);
         }
 

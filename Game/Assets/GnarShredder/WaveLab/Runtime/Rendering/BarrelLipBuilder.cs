@@ -57,12 +57,12 @@ namespace GnarShredder.WaveLab
     {
         public const int ProfileSteps = 20;
 
-        public const float DefaultMaxSweepDegrees = 290f;
-        public const float DefaultThrowFraction = 0.87f;
-        public const float DefaultMaxAspect = 2.68f;
+        public const float DefaultMaxSweepDegrees = 315f;
+        public const float DefaultThrowFraction = 1.15f;
+        public const float DefaultMaxAspect = 3.35f;
         public const float DefaultMinAspect = 1.6f;
         public const float DefaultRadiusPerFace = 0.5f;
-        public const float DefaultRunTaperEnd = 9f;
+        public const float DefaultRunTaperEnd = 14f;
 
         /// <summary>Ellipse angle the sweep is measured from, 200°. The lip used
         /// to root there, on the face under the crest, hiding its seam in the
@@ -81,6 +81,21 @@ namespace GnarShredder.WaveLab
         /// smooth ramp off the water much shorter than 1.45 throws dips
         /// through the lip it is covering.</summary>
         public const float BackSkinReach = 1.6f;
+
+        /// <summary>Rows of each column's inner wall: the back of the tube from
+        /// the apex down to where it roots in the drawn face at
+        /// <see cref="RootAngle"/>, the last row diving past it.</summary>
+        public const int InnerWallSteps = 10;
+
+        /// <summary>The inner wall's last row dives this far past
+        /// <see cref="RootAngle"/> under the drawn face, so its seam lies under
+        /// the water rather than on it.</summary>
+        public const float InnerWallOverlap = 8f * Mathf.Deg2Rad;
+
+        /// <summary>How far outside the ellipse, as a share of its radii, that
+        /// last row sits: the drawn face lies on the ellipse there, so outside
+        /// it is under the water.</summary>
+        public const float InnerWallDive = 0.05f;
 
         private static float _maxSweepDegrees = DefaultMaxSweepDegrees;
 
@@ -103,9 +118,9 @@ namespace GnarShredder.WaveLab
 
         /// <summary>Tube centre sits this many horizontal semi-axes ahead of
         /// the plateau edge, so the apex and the plunge both land that far out.</summary>
-        public const float CentreForward = 0.92f;
+        public const float CentreForward = 1.15f;
 
-        public const float MinCurl = 0.08f;
+        public const float MinCurl = 0.03f;
         public const float MinRadius = 0.25f;
 
         /// <summary>Runaway guard on the vertical semi-axis, not a size setting.
@@ -115,7 +130,7 @@ namespace GnarShredder.WaveLab
         /// the swell slider at the top of the dial so the curl grows with the
         /// wave over the whole range instead of flattening out partway up
         /// it.</summary>
-        public const float MaxRadius = 6.5f;
+        public const float MaxRadius = 9.0f;
 
         /// <summary>Horizontal semi-axis as a fraction of the measured face
         /// length. Face length is the run of the shoaling slope, not the size of
@@ -141,17 +156,45 @@ namespace GnarShredder.WaveLab
         /// <see cref="FaceFeatherColumns"/> fade (0, ⅓, ⅔, 1, ⅔, ⅓, 0) — a
         /// shorter run only ever drew a ⅓–⅔ bump. In columns, so about 2.2 m
         /// on the Mac grid and 2.6 m on mobile.</summary>
-        public const int MinStripColumns = 7;
+        public const int MinStripColumns = 4;
+
+        /// <summary>Two breaker cells in one column further apart than this
+        /// along z are two crests (the ledge lip and the wave behind it, or a
+        /// bore ahead of it), never one crest peeling: a crest at 45 degrees
+        /// to the grid drifts under two metres across the whole coherence
+        /// window. Looser than <see cref="MaxNeighborZGap"/> on purpose, since
+        /// it is measured against columns up to six cells away.</summary>
+        public const float SameCrestDistance = 3f;
+
+        /// <summary>How far either side of a column its neighbours vote on
+        /// which crest the column belongs to. The lip watch showed the raw
+        /// columns alternating between two breakers — runs of three to seven
+        /// on the wave in front, single columns where the scorer preferred a
+        /// cell on the wave behind — and every such column split the strip
+        /// twice. Wide enough that a run of two strays loses the vote.</summary>
+        public const int CoherenceHalfWindow = 6;
+
+        /// <summary>Holes in a strip up to this many columns are interpolated
+        /// shut; on the Mac grid that is 1.25 m of crest. The classifier drops
+        /// two- to five-column runs mid-lip every few frames, and one-column
+        /// bridging left the rest as tears in the sheet.</summary>
+        public const int MaxBridgeColumns = 4;
+
+        /// <summary>Half width of the curl and radius box filter, in columns.
+        /// Nine columns is about 2.8 m of crest: the tube's thickness and
+        /// throw vary over that scale, the classifier's per-column strength
+        /// does not, and the two three-tap passes left its steps as pleats.</summary>
+        public const int WideSmoothHalfWidth = 4;
 
         /// <summary>A real breaker sheds roller energy; phase-flagged cells with
         /// none (transient flags on deep-water swell fronts) draw no lip.</summary>
-        public const float MinRollerEnergy = 0.003f;
+        public const float MinRollerEnergy = 0.001f;
 
         /// <summary>Depth-limited breaking only: lips exist where shoaling makes
         /// the wave break, never on wave-maker fronts crossing the 7 m basin.
         /// This is the floor of that gate -- a 3 m swell breaks near 4 m of
         /// water, so it sits above that.</summary>
-        public const float MaxBreakingDepth = 4.5f;
+        public const float MaxBreakingDepth = 12.0f;
 
         /// <summary>A flat ceiling was the whole reason the biggest waves threw
         /// no curl. Breaking depth scales with the wave: a 5 m swell breaks
@@ -162,7 +205,7 @@ namespace GnarShredder.WaveLab
         /// instead, which lets the ceiling grow with the swell while still
         /// rejecting the deep-basin fronts the flat gate existed to reject:
         /// those carry a crest far too low for their depth.</summary>
-        public const float BreakingDepthPerCrest = 2.5f;
+        public const float BreakingDepthPerCrest = 3.5f;
 
         /// <summary>The reef scales with the swell, and a deeper reef breaks in
         /// deeper water. Both halves of the gate above are metres measured on
@@ -347,9 +390,174 @@ namespace GnarShredder.WaveLab
             }
         }
 
+        /// <summary>Along-crest continuity, run on the raw columns before the
+        /// time envelope: columns whose crest disagrees with most of their
+        /// neighbours are handed to those neighbours, then any hole up to
+        /// <see cref="MaxBridgeColumns"/> wide between columns on one crest is
+        /// interpolated shut. A real lip is one sheet; the per-column scorer
+        /// tears it whenever a second breaker shares the column or a cell
+        /// drops out of the classifier for a frame.</summary>
+        /// <param name="scratch">Work buffer at least as long as
+        /// <paramref name="columns"/>; overwritten.</param>
+        public static void KnitAlongCrest(LipColumn[] columns, LipColumn[] scratch)
+        {
+            RejectStrayCrests(columns, scratch);
+            BridgeGaps(columns);
+        }
+
+        /// <summary>Majority vote over <see cref="CoherenceHalfWindow"/>
+        /// columns each side: a lip column that fewer neighbours share a
+        /// crest with than disagree with is cleared, so the bridge can fill
+        /// it from the crest its neighbours are on. Ties keep the column; a
+        /// true one-to-one alternation has no majority to hand it to.</summary>
+        private static void RejectStrayCrests(LipColumn[] columns, LipColumn[] scratch)
+        {
+            System.Array.Copy(columns, scratch, columns.Length);
+            for (var x = 0; x < columns.Length; x++)
+            {
+                if (!scratch[x].HasLip)
+                {
+                    continue;
+                }
+
+                var agree = 0;
+                var disagree = 0;
+                var first = Mathf.Max(0, x - CoherenceHalfWindow);
+                var last = Mathf.Min(columns.Length - 1, x + CoherenceHalfWindow);
+                for (var k = first; k <= last; k++)
+                {
+                    if (k == x || !scratch[k].HasLip)
+                    {
+                        continue;
+                    }
+
+                    if (Mathf.Abs(scratch[k].CrestZ - scratch[x].CrestZ) <= SameCrestDistance)
+                    {
+                        agree++;
+                    }
+                    else
+                    {
+                        disagree++;
+                    }
+                }
+
+                if (disagree > agree)
+                {
+                    columns[x] = default;
+                }
+            }
+        }
+
+        /// <summary>Interpolates every field across holes of one to
+        /// <see cref="MaxBridgeColumns"/> columns whose two ends sit on the
+        /// same crest. A hole between two crests, or one wider than that, stays
+        /// a hole and splits the strip as before.</summary>
+        private static void BridgeGaps(LipColumn[] columns)
+        {
+            var x = 0;
+            while (x < columns.Length)
+            {
+                if (columns[x].HasLip || x == 0 || !columns[x - 1].HasLip)
+                {
+                    x++;
+                    continue;
+                }
+
+                var end = x;
+                while (end < columns.Length && !columns[end].HasLip)
+                {
+                    end++;
+                }
+
+                var gap = end - x;
+                if (end >= columns.Length || gap > MaxBridgeColumns)
+                {
+                    x = end;
+                    continue;
+                }
+
+                var left = columns[x - 1];
+                var right = columns[end];
+                if (Mathf.Abs(left.CrestZ - right.CrestZ) > SameCrestDistance)
+                {
+                    x = end;
+                    continue;
+                }
+
+                for (var i = 0; i < gap; i++)
+                {
+                    var t = (i + 1f) / (gap + 1f);
+                    var direction = Vector2.Lerp(left.Direction, right.Direction, t);
+                    columns[x + i] = new LipColumn
+                    {
+                        HasLip = true,
+                        CrestZ = Mathf.Lerp(left.CrestZ, right.CrestZ, t),
+                        Eta = Mathf.Lerp(left.Eta, right.Eta, t),
+                        Radius = Mathf.Lerp(left.Radius, right.Radius, t),
+                        Curl = Mathf.Lerp(left.Curl, right.Curl, t),
+                        FaceLength = Mathf.Lerp(left.FaceLength, right.FaceLength, t),
+                        TroughEta = Mathf.Lerp(left.TroughEta, right.TroughEta, t),
+                        Direction = direction.sqrMagnitude > 1e-6f ? direction.normalized : left.Direction
+                    };
+                }
+
+                x = end;
+            }
+        }
+
+        /// <summary>Box-filters curl and radius over up to
+        /// <paramref name="halfWidth"/> columns each side, walking outward
+        /// only while the columns stay on one crest — the same neighbour rule
+        /// <see cref="BuildMesh"/> splits strips by — so a strip's thickness
+        /// never bleeds across a split. Position fields are left to the tight
+        /// three-tap passes: the crest must stay on the wave.</summary>
+        public static void SmoothCurlAndRadius(LipColumn[] source, LipColumn[] destination, int halfWidth)
+        {
+            for (var x = 0; x < source.Length; x++)
+            {
+                var column = source[x];
+                if (!column.HasLip)
+                {
+                    destination[x] = column;
+                    continue;
+                }
+
+                var curl = column.Curl;
+                var radius = column.Radius;
+                var taps = 1;
+                for (var k = x - 1; k >= 0 && k >= x - halfWidth && Joined(source, k, k + 1); k--)
+                {
+                    curl += source[k].Curl;
+                    radius += source[k].Radius;
+                    taps++;
+                }
+
+                for (var k = x + 1; k < source.Length && k <= x + halfWidth && Joined(source, k - 1, k); k++)
+                {
+                    curl += source[k].Curl;
+                    radius += source[k].Radius;
+                    taps++;
+                }
+
+                column.Curl = curl / taps;
+                column.Radius = radius / taps;
+                destination[x] = column;
+            }
+        }
+
+        private static bool Joined(LipColumn[] columns, int a, int b)
+        {
+            return columns[a].HasLip && columns[b].HasLip &&
+                   Mathf.Abs(columns[a].CrestZ - columns[b].CrestZ) <= MaxNeighborZGap;
+        }
+
         /// <summary>Each strip writes its columns' tubes, root to plunge
         /// (<see cref="ProfileSteps"/> + 1 rows each), then its columns' back
-        /// skins, water to apex (<see cref="BackSkinSteps"/> + 1 rows each).</summary>
+        /// skins, water to apex (<see cref="BackSkinSteps"/> + 1 rows each),
+        /// then its columns' inner walls, apex to the drawn face
+        /// (<see cref="InnerWallSteps"/> + 1 rows each). Face, roof and curtain
+        /// are one loop: the water's face remap pulls the face onto the same
+        /// ellipse the wall roots in.</summary>
         /// <param name="water">The field the water shader is drawing. Both lip
         /// roots weld onto it; the default leaves them on the columns' own
         /// crest, over flat water at crest height.</param>
@@ -410,20 +618,41 @@ namespace GnarShredder.WaveLab
         }
 
         /// <summary>
-        /// Packs the per-column face for the water shader: r = crest z, g = face
-        /// length, b = remap strength (the curl, zero where no lip is drawn),
-        /// a = trough eta. One pixel per grid column.
+        /// Packs the per-column face for the water shader: two rows of one
+        /// pixel per grid column, <paramref name="pixels"/> holding both. Row 0:
+        /// r = crest z, g = face length, b = remap strength (the curl, zero
+        /// where no lip is drawn), a = trough eta. Row 1: r = the tube's
+        /// horizontal radius, g = its vertical radius, b = crest eta. The
+        /// shader pulls the face onto the tube's back wall from these;
+        /// <see cref="DrawnWaterField.FaceRemap"/> mirrors it.
         /// </summary>
         public static void WriteFaceColumns(LipColumn[] columns, Color[] pixels)
         {
-            for (var x = 0; x < columns.Length; x++)
+            var width = columns.Length;
+            for (var x = 0; x < width; x++)
             {
                 var column = columns[x];
                 var strength = IsDrawn(columns, x) ? column.Curl * FaceFeather(columns, x) : 0f;
-                pixels[x] = strength > 0f
-                    ? new Color(column.CrestZ, column.FaceLength, strength, column.TroughEta)
-                    : Color.clear;
+                if (strength > 0f)
+                {
+                    var wobble = OrganicWobble(x);
+                    pixels[x] = new Color(column.CrestZ, column.FaceLength, strength, column.TroughEta);
+                    pixels[width + x] = new Color(HorizontalRadius(column) * wobble, column.Radius * wobble, column.Eta, 0f);
+                }
+                else
+                {
+                    pixels[x] = Color.clear;
+                    pixels[width + x] = Color.clear;
+                }
             }
+        }
+
+        /// <summary>Subtle undulation of the tube's radii along the crest, so
+        /// the lip does not read as a lathe. A function of the column alone so
+        /// the mesh and the water's face remap wobble together.</summary>
+        public static float OrganicWobble(int x)
+        {
+            return 1f + 0.035f * Mathf.Sin(x * 0.125f);
         }
 
         /// <summary>Columns over which the face-remap strength fades to zero at
@@ -526,6 +755,10 @@ namespace GnarShredder.WaveLab
         private static readonly List<Vector3> SkinNormals = new List<Vector3>();
         private static readonly List<Vector2> SkinUvs = new List<Vector2>();
         private static readonly List<Vector2> SkinUv2s = new List<Vector2>();
+        private static readonly List<Vector3> WallVertices = new List<Vector3>();
+        private static readonly List<Vector3> WallNormals = new List<Vector3>();
+        private static readonly List<Vector2> WallUvs = new List<Vector2>();
+        private static readonly List<Vector2> WallUv2s = new List<Vector2>();
 
         private static void EmitStrip(
             in WaveGridDescriptor grid,
@@ -547,6 +780,7 @@ namespace GnarShredder.WaveLab
 
             var rows = ProfileSteps + 1;
             var skinRows = BackSkinSteps + 1;
+            var wallRows = InnerWallSteps + 1;
             var baseIndex = vertices.Count;
             var welded = water.IsValid;
             // The water's neon rungs fall every fourth cell.
@@ -556,14 +790,17 @@ namespace GnarShredder.WaveLab
             SkinNormals.Clear();
             SkinUvs.Clear();
             SkinUv2s.Clear();
+            WallVertices.Clear();
+            WallNormals.Clear();
+            WallUvs.Clear();
+            WallUv2s.Clear();
             for (var x = first; x <= last; x++)
             {
                 var column = columns[x];
                 var forward = new Vector3(column.Direction.x, 0f, column.Direction.y);
                 var worldX = grid.CellToWorld(x, 0).x;
                 var along = (x - first) / (float)Mathf.Max(1, last - first);
-                // Subtle organic fluid undulation so the lip doesn't read as a lathe/extrusion
-                var organicWobble = 1.0f + 0.035f * Mathf.Sin(along * Mathf.PI * 3.5f + worldX * 0.4f);
+                var organicWobble = OrganicWobble(x);
                 var a = HorizontalRadius(column) * organicWobble;
                 var b = column.Radius * organicWobble;
                 var cellX = (worldX - grid.Origin.x) / rungX;
@@ -595,7 +832,10 @@ namespace GnarShredder.WaveLab
                 if (welded)
                 {
                     var cachedCrest = new Vector2(worldX, column.CrestZ - lead);
-                    var drawn = water.Sample(cachedCrest, cachedCrest.y, column.FaceLength, faceStrength);
+                    var drawn = water.Sample(
+                        cachedCrest,
+                        new Color(cachedCrest.y, column.FaceLength, faceStrength, column.TroughEta),
+                        new Color(a, b, column.Eta, 0f));
                     weld = drawn.Position + new Vector3(0f, 0f, lead) - pivot;
                     // Shade from the plateau side: right at the edge the remap
                     // steepens the drawn normal twelvefold, and it flips between
@@ -632,19 +872,75 @@ namespace GnarShredder.WaveLab
                 }
 
                 var apexFraction = profileArc > 1e-6f ? apexArc / profileArc : 0f;
+                var apexCellY = RungCoordinate(crestCellY, apexArc * scale, apexFraction, rungZ);
                 EmitBackSkin(
                     grid, column, water, pivot, forward, apex, scale, lead, along, apexT,
-                    cellX, RungCoordinate(crestCellY, apexArc * scale, apexFraction, rungZ), rungX, rungZ);
+                    cellX, apexCellY, rungX, rungZ);
+                EmitInnerWall(column, pivot, forward, a, b, scale, along, apexT, cellX, apexCellY, rungZ);
             }
 
             vertices.AddRange(SkinVertices);
             normals.AddRange(SkinNormals);
             uvs.AddRange(SkinUvs);
             uv2s?.AddRange(SkinUv2s);
+            vertices.AddRange(WallVertices);
+            normals.AddRange(WallNormals);
+            uvs.AddRange(WallUvs);
+            uv2s?.AddRange(WallUv2s);
 
             var stripColumns = last - first + 1;
             AddRowGrid(triangles, baseIndex, stripColumns, rows);
             AddRowGrid(triangles, baseIndex + stripColumns * rows, stripColumns, skinRows);
+            AddRowGrid(triangles, baseIndex + stripColumns * (rows + skinRows), stripColumns, wallRows);
+        }
+
+        /// <summary>
+        /// The inside of the tube: the back of the lip ellipse from its apex
+        /// round to <see cref="RootAngle"/>, where the water's face remap has
+        /// pulled the face onto the same ellipse, and one row on past it under
+        /// that face. Before this the roof was the front strip's lid alone and
+        /// the water stood as a wall at the plateau edge, so from inside the
+        /// barrel was a D with a kink where the two met; the wall closes the
+        /// loop face, roof, curtain in one curve. Scaled about the pivot by the
+        /// curl exactly as the front strip and the remap are.
+        /// </summary>
+        private static void EmitInnerWall(
+            in LipColumn column,
+            Vector3 pivot,
+            Vector3 forward,
+            float a,
+            float b,
+            float scale,
+            float along,
+            float apexT,
+            float cellX,
+            float apexCellY,
+            float rungZ)
+        {
+            var centre = new Vector2(a * CentreForward, column.TroughEta + b - column.Eta);
+            var apex = centre + new Vector2(0f, b);
+            var arc = 0f;
+            var previous = apex;
+            for (var row = 0; row <= InnerWallSteps; row++)
+            {
+                var fraction = row / (float)InnerWallSteps;
+                var theta = row < InnerWallSteps
+                    ? Mathf.LerpUnclamped(HalfPi, RootAngle, row / (float)(InnerWallSteps - 1))
+                    : RootAngle + InnerWallOverlap;
+                // The drawn face lies on the ellipse below the root, so the
+                // dive row sits a little outside it: under the water, not
+                // fighting it.
+                var radial = row < InnerWallSteps ? 1f : 1f + InnerWallDive;
+                var local = centre + new Vector2(a * Mathf.Cos(theta), b * Mathf.Sin(theta)) * radial;
+                arc += Vector2.Distance(previous, local);
+                previous = local;
+                // The ellipse's inward normal: the visible side is the inside.
+                var inward = -new Vector2(Mathf.Cos(theta) / a, Mathf.Sin(theta) / b).normalized;
+                WallVertices.Add(pivot + (forward * local.x + Vector3.up * local.y) * scale);
+                WallNormals.Add(forward * inward.x + Vector3.up * inward.y);
+                WallUvs.Add(new Vector2(along, apexT * (1f - fraction)));
+                WallUv2s.Add(new Vector2(cellX, apexCellY - arc * scale / rungZ));
+            }
         }
 
         /// <summary>

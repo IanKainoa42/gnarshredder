@@ -58,11 +58,23 @@ namespace GnarShredder.WaveLab
             targetCamera = camera;
         }
 
+        /// <summary>WAVELAB_CREST_VIEW=1: keep Follow Wave parked in the pocket
+        /// looking back into the curl even once a surfer exists, to check the
+        /// barrel from inside without riding it.</summary>
+        private static readonly bool CrestViewForced =
+            System.Environment.GetEnvironmentVariable("WAVELAB_CREST_VIEW") == "1";
+
         public void Awake()
         {
             if (targetCamera == null)
             {
                 targetCamera = GetComponent<Camera>();
+            }
+            var envView = System.Environment.GetEnvironmentVariable("WAVELAB_VIEW");
+            if (!string.IsNullOrEmpty(envView) && System.Enum.TryParse(envView, true, out ViewMode parsedView)
+                && System.Enum.IsDefined(typeof(ViewMode), parsedView))
+            {
+                view = parsedView;
             }
             ApplyFraming();
             ApplyView();
@@ -290,7 +302,7 @@ namespace GnarShredder.WaveLab
             // between them on the pose: high over the paddler so no wave can
             // stand between eye and rider, then, once they are on their feet,
             // out in front looking back at them with the wave behind.
-            if (followTarget != null)
+            if (followTarget != null && !CrestViewForced)
             {
                 switch (view)
                 {
@@ -422,6 +434,20 @@ namespace GnarShredder.WaveLab
         /// point the shot actually needs to reach.</summary>
         private const float ChestHeight = 0.6f;
 
+        /// <summary>The rider is drawn at <see cref="SurferRig.Scale"/>, so
+        /// every offset measured from them shrinks by the same factor: the
+        /// shots close in and the figure keeps its share of the frame. Wave
+        /// distances (the front-of-wave standoff, water clearance, the
+        /// approaching-set lookahead) are not rider distances and stay 1:1.
+        /// The static shot functions stay life-size so a shot authored in
+        /// metres still reads in metres; the scale is applied once, here.</summary>
+        private static (Vector3 Eye, Vector3 Aim) ToRiderScale(Vector3 rider, (Vector3 Eye, Vector3 Aim) shot)
+        {
+            return (
+                rider + (shot.Eye - rider) * SurferRig.Scale,
+                rider + (shot.Aim - rider) * SurferRig.Scale);
+        }
+
         /// <summary>Points tested between eye and rider. Enough to catch a
         /// single steep face without costing a sample per frame per metre.</summary>
         private const int ClearanceSamples = 10;
@@ -544,7 +570,7 @@ namespace GnarShredder.WaveLab
                 return eye;
             }
 
-            var chest = rider + Vector3.up * ChestHeight;
+            var chest = rider + Vector3.up * (ChestHeight * SurferRig.Scale);
             var excess = ClearanceHeight(eye, chest) - (eye.y + MaximumClimb);
             var candidate = Vector3.Lerp(eye, chest, Mathf.Clamp01(excess / TuckSpan) * MaximumTuck);
             var required = ClearanceHeight(candidate, chest);
@@ -764,9 +790,9 @@ namespace GnarShredder.WaveLab
 
             // The set still lifts the high shot in full: that rise is how a
             // paddler is told a wave is coming before it reaches them.
-            var (overhead, overheadAim) = PaddleShot(rider, heading, lift);
+            var (overhead, overheadAim) = ToRiderScale(rider, PaddleShot(rider, heading, lift));
 
-            var (ride, rideAim) = RideShot(rider, heading, lift);
+            var (ride, rideAim) = ToRiderScale(rider, RideShot(rider, heading, lift));
 
             // A straight lerp of the two offsets passes over the rider's head
             // at mid-swing, which is the arc the shot wants.
@@ -797,12 +823,12 @@ namespace GnarShredder.WaveLab
             // surfer stays in frame while it passes under them.
             var rider = SteadyRider();
             var lift = SmoothedLift(rider);
-            var desired = ClearWater(
-                rider - heading * distance + Vector3.up * (height + lift * RiseGain),
-                AnchorPosition());
-            var position = Glide(desired, responsiveness);
             var pull = Mathf.Clamp01(lift / FullTiltLift) * TiltAimPull;
-            var lookTarget = rider + heading * (aimAhead * (1f - pull)) + Vector3.up * aimHeight;
+            var (eye, lookTarget) = ToRiderScale(rider, (
+                rider - heading * distance + Vector3.up * (height + lift * RiseGain),
+                rider + heading * (aimAhead * (1f - pull)) + Vector3.up * aimHeight));
+            var desired = ClearWater(eye, AnchorPosition());
+            var position = Glide(desired, responsiveness);
             transform.SetPositionAndRotation(position, Turn(lookTarget - position, responsiveness));
         }
 
@@ -911,9 +937,9 @@ namespace GnarShredder.WaveLab
             var heading = FlatHeading();
             var rider = SteadyRider();
             var lift = SmoothedLift(rider);
-            var (eye, aim) = view == ViewMode.TailCam
+            var (eye, aim) = ToRiderScale(rider, view == ViewMode.TailCam
                 ? TailShot(rider, heading)
-                : ShoulderShot(rider, heading, lift);
+                : ShoulderShot(rider, heading, lift));
             var position = Glide(ClearWater(eye, AnchorPosition()), responsiveness);
             transform.SetPositionAndRotation(position, Turn(aim - position, responsiveness));
         }
@@ -921,11 +947,11 @@ namespace GnarShredder.WaveLab
         private void ApplyNoseShot()
         {
             var rider = SteadyRider();
-            var (eye, aim) = NoseShot(rider, FlatHeading(), SmoothedLift(rider));
+            var (eye, aim) = ToRiderScale(rider, NoseShot(rider, FlatHeading(), SmoothedLift(rider)));
             var position = Glide(ClearWater(eye, AnchorPosition()), NoseResponsiveness);
             // Floored again after the glide: a slow eye on a fast ride lags
             // toward the rider's own z.
-            position.z = Mathf.Max(position.z, rider.z + NoseShoreFloor);
+            position.z = Mathf.Max(position.z, rider.z + NoseShoreFloor * SurferRig.Scale);
             transform.SetPositionAndRotation(position, Turn(aim - position, NoseTurnResponsiveness));
         }
     }

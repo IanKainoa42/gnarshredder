@@ -9,7 +9,8 @@ namespace GnarShredder.WaveLab
         {
             "StillWaterFlat", "StillWaterSlope", "RegularWaveConstantDepth",
             "PlaneBeachBreaking", "SubmergedShelfBreaking", "ObliquePointRefraction",
-            "PointMirror", "RepeatedGroups", "ParameterExtremes", "ForcedFault"
+            "PointMirror", "RepeatedGroups", "ParameterExtremes", "ForcedFault",
+            "MavericksRepeatedGroups", "NazareRepeatedGroups"
         };
 
         public static IReadOnlyList<string> ScenarioNames => RequiredScenarioNames;

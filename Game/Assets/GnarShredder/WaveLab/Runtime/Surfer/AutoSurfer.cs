@@ -15,15 +15,17 @@ namespace GnarShredder.WaveLab
         private SurfboardBody _board;
         private WaterQueryService _query;
         private float _faceSign;
+        private float _directionDegrees;
         private Vector2 _start;
 
         public SurferPhase Phase { get; private set; }
 
-        public void Bind(SurfboardBody board, WaterQueryService query, float faceSign)
+        public void Bind(SurfboardBody board, WaterQueryService query, float faceSign, float directionDegrees = 0f)
         {
             _board = board;
             _query = query;
             _faceSign = faceSign;
+            _directionDegrees = directionDegrees;
             _start = new Vector2(board.transform.position.x, board.transform.position.z);
         }
 
@@ -35,11 +37,14 @@ namespace GnarShredder.WaveLab
             }
 
             var position = _board.transform.position;
-            _query.TrySample(new Vector2(position.x, position.z - SeawardProbeDistance), out var seaward);
+            var positionXZ = new Vector2(position.x, position.z);
+            var shoreward = AutoSurferLogic.RotateHeading(Vector2.up, _directionDegrees);
+            _query.TrySample(positionXZ - shoreward * SeawardProbeDistance, out var seaward);
 
             var decision = AutoSurferLogic.Decide(
                 Phase, _board.CenterSample, seaward, _board.Speed, _faceSign,
-                new Vector2(position.x, position.z) - _start);
+                AutoSurferLogic.RotateHeading(positionXZ - _start, -_directionDegrees));
+            decision.TargetHeading = AutoSurferLogic.RotateHeading(decision.TargetHeading, _directionDegrees);
             Phase = decision.Phase;
 
             _board.SetPaddle(decision.Paddle);

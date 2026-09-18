@@ -80,15 +80,15 @@ namespace GnarShredder.WaveLab
         // and barely touches the big ones that already broke — with peak roller
         // energy flat (0.095/0.101/0.101/0.106), so foam does not blow out.
         public static BreakerParameters Default => new BreakerParameters(
-            0.70f,
-            0.25f,
-            0.35f,
+            0.60f,
+            0.18f,
+            0.30f,
             2,
-            0.55f,
-            0.02f,
+            0.50f,
+            0.015f,
             12,
-            0.25f,
-            0.35f,
-            1.5f);
+            0.65f,
+            0.50f,
+            1.8f);
     }
 }

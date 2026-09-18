@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -113,6 +114,35 @@ namespace GnarShredder.WaveLab
         /// DrawMesh only, to measure what the scene MeshRenderer's second pass costs.</summary>
         private static readonly bool SingleDrawRequested =
             !string.IsNullOrEmpty(System.Environment.GetEnvironmentVariable("WAVELAB_SINGLE_DRAW"));
+        /// <summary>WAVELAB_CAPTURE=&lt;dir&gt;: the app writes a frame there
+        /// every two seconds as frame_0001.png, ..., so a build can be checked
+        /// without a screen grab.</summary>
+        private static readonly string CaptureDirectory =
+            System.Environment.GetEnvironmentVariable("WAVELAB_CAPTURE");
+        /// <summary>How fast the whole world runs against the wall clock:
+        /// water, board physics, rider, camera easing, all on one clock so
+        /// nothing desyncs. Default is the Froude rate for a rider drawn at
+        /// <see cref="SurferRig.Scale"/>: a body two-thirds the size covers
+        /// body lengths at √(2/3) the speed in the same water, so at 0.82 the
+        /// small rider reads as a full-size one on a wave half again as big
+        /// instead of a fast one on a normal wave. WAVELAB_SPEED=&lt;x&gt;
+        /// overrides (1 = real time).</summary>
+        public static readonly float WorldSpeed = ParseWorldSpeed();
+
+        private static float ParseWorldSpeed()
+        {
+            var raw = System.Environment.GetEnvironmentVariable("WAVELAB_SPEED");
+            if (float.TryParse(raw, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out var parsed) &&
+                parsed > 0.05f && parsed <= 4f)
+            {
+                return parsed;
+            }
+
+            return Mathf.Sqrt(SurferRig.Scale);
+        }
+        private float _captureNext;
+        private int _captureIndex;
         private int _perfFrames;
         private float _perfFrameMilliseconds;
         private float _perfSolverMilliseconds;
@@ -193,6 +223,8 @@ namespace GnarShredder.WaveLab
 
         public void Awake()
         {
+            Time.timeScale = WorldSpeed;
+
             // Before anything spawns a board: the tuning a developer left on
             // the phone last session is the feel this session starts from, and
             // SurfboardBody reads the registry on its first tick.
@@ -405,6 +437,8 @@ namespace GnarShredder.WaveLab
                 return;
             }
 
+            CaptureFrame();
+            LogLipWatch();
             var frameStart = Time.realtimeSinceStartup;
             var tickCount = 0;
             var readbackMilliseconds = 0f;
@@ -426,7 +460,10 @@ namespace GnarShredder.WaveLab
             }
             else if (!IsPaused)
             {
-                tickCount = _clock.Advance(Time.unscaledDeltaTime, speed);
+                // Unscaled so the frame cap on Time.deltaTime never starves the
+                // solver, then slowed by the world speed so the water keeps
+                // step with the rigidbody, which runs on Unity's scaled clock.
+                tickCount = _clock.Advance(Time.unscaledDeltaTime * Time.timeScale, speed);
                 for (var tick = 0; tick < tickCount; tick++)
                 {
                     if (!AdvanceSolverTick())
@@ -846,7 +883,8 @@ namespace GnarShredder.WaveLab
 
         public void SetPreset(BathymetryPresetKind value)
         {
-            if (preset == value)
+            // A location button also restores its complete conditions after tuning.
+            if (preset == value && !BathymetryGenerator.IsLocationPreset(value))
             {
                 return;
             }
@@ -863,8 +901,7 @@ namespace GnarShredder.WaveLab
 
         private void ApplyLocationConditions()
         {
-            if (preset != BathymetryPresetKind.Teahupoo) { return; }
-            var conditions = BathymetryGenerator.TeahupooConditions;
+            if (!BathymetryGenerator.TryLocationConditions(preset, out var conditions)) { return; }
             swellHeight = conditions.SwellHeight;
             swellPeriod = conditions.SwellPeriod;
             directionDegrees = conditions.DirectionDegrees;
@@ -1090,7 +1127,7 @@ namespace GnarShredder.WaveLab
             // fixed 7 m / 3 m reef a 5 m swell just breaks further out at the
             // same face height a 3 m swell throws; scaling the basin is what
             // turns a bigger swell into a bigger wave.
-            var reefScale = preset == BathymetryPresetKind.Reef
+            var reefScale = (preset == BathymetryPresetKind.Reef || preset == BathymetryPresetKind.Teahupoo)
                 ? BathymetryGenerator.ReefScaleFor(swellHeight)
                 : 1f;
             var offshoreDepth = BathymetryGenerator.OffshoreDepthFor(preset, reefScale);
@@ -1123,13 +1160,36 @@ namespace GnarShredder.WaveLab
             // Side absorbers from where each wall shoals: 7.5 m was the
             // narrowest band that left the walls quiet (surface variance at
             // the wall 0.02 of mid-pool; 3.75 m left 0.1-0.5), 2026-09-04.
+            var isLocation = BathymetryGenerator.IsLocationPreset(preset);
+            var sideSpongeWidth = isLocation ? 15f : SideAbsorberMetres;
             var sideSpongeCells = SideAbsorbersDisabled ? 0 : Mathf.Clamp(
-                Mathf.RoundToInt(SideAbsorberMetres / Grid.CellSize.x),
+                Mathf.RoundToInt(sideSpongeWidth / Grid.CellSize.x),
                 0,
                 (Grid.Width - 1) / 2);
+            var shoreSpongeCells = isLocation ? 64 : GpuNearshoreSolver.DefaultSpongeCells;
             var sideSpongeStartRows = GpuNearshoreSolver.SideShoalingRows(
                 generated,
                 Mathf.Max(BathymetryGenerator.MinimumDepth, offshoreDepth + tide));
+            if (preset == BathymetryPresetKind.Teahupoo)
+            {
+                // The pass along the -x wall remains 9 m deep, so SideShoalingRows
+                // delays side absorption until deep into the basin. Starting at the
+                // approach row (matching the +x wall) ensures waves in the pass
+                // are absorbed rather than reflecting off the left wall.
+                sideSpongeStartRows.x = Mathf.Min(sideSpongeStartRows.x, sideSpongeStartRows.y);
+            }
+            else if (preset == BathymetryPresetKind.Mavericks)
+            {
+                // Mavericks channel on +x flank: start absorption early along +x wall
+                sideSpongeStartRows.y = Mathf.Min(sideSpongeStartRows.x, sideSpongeStartRows.y);
+            }
+            else if (preset == BathymetryPresetKind.Nazare)
+            {
+                // Canyon along +x: early absorption along both flanks
+                var earlyRow = Mathf.Min(sideSpongeStartRows.x, sideSpongeStartRows.y);
+                sideSpongeStartRows.x = earlyRow;
+                sideSpongeStartRows.y = earlyRow;
+            }
             _solver = new GpuNearshoreSolver(
                 Grid,
                 generated,
@@ -1139,6 +1199,7 @@ namespace GnarShredder.WaveLab
                 fixedDeltaTime,
                 resolvedBreakerShader,
                 BreakerParameters.Default,
+                spongeCells: shoreSpongeCells,
                 sideSpongeCells: sideSpongeCells,
                 sideSpongeStartRows: sideSpongeStartRows,
                 dispersionEnhancement: DispersionEnhancementFromEnvironment(),
@@ -1203,7 +1264,7 @@ namespace GnarShredder.WaveLab
                 return;
             }
 
-            SurferRig.SpawnPose(preset, Grid, out var position, out var rotation);
+            SurferRig.SpawnPose(preset, Grid, out var position, out var rotation, directionDegrees);
             Surfer.PlaceAt(position, rotation);
         }
 
@@ -1214,7 +1275,7 @@ namespace GnarShredder.WaveLab
                 return;
             }
 
-            Surfer = SurferRig.Build(transform, _query, preset, Grid, Stance);
+            Surfer = SurferRig.Build(transform, _query, preset, Grid, Stance, directionDegrees);
             _surferObject = Surfer.gameObject;
             _rider = Surfer.GetComponentInChildren<StickRider>();
             // The lip is the only thing that knows water is hanging over the
@@ -1325,6 +1386,105 @@ namespace GnarShredder.WaveLab
             _solver = null;
             _clock = null;
             _initialized = false;
+        }
+
+        /// <summary>WAVELAB_WATCH=lip: twice a second, the lip's along-crest
+        /// structure — every drawn strip (column span, curl, crest z) and the
+        /// gaps between them — for the raw field columns and for the columns
+        /// the mesh was built from. Where the sheet tears, this says which
+        /// stage tore it.</summary>
+        private static readonly bool LipWatchEnabled =
+            System.Environment.GetEnvironmentVariable("WAVELAB_WATCH") == "lip";
+
+        private float _lipWatchNext;
+
+        private void LogLipWatch()
+        {
+            if (!LipWatchEnabled || _barrelRenderer == null || Time.realtimeSinceStartup < _lipWatchNext)
+            {
+                return;
+            }
+
+            _lipWatchNext = Time.realtimeSinceStartup + 0.5f;
+            var simNow = _solver == null ? 0f : _solver.Tick * fixedDeltaTime;
+            Debug.Log($"lip t={simNow:F1} raw {DescribeRuns(_barrelRenderer.RawColumns)}");
+            Debug.Log($"lip t={simNow:F1} drawn {DescribeRuns(_barrelRenderer.Columns)}");
+        }
+
+        /// <summary>Run-length view of a column array: [first-last n=count
+        /// curl=min/mean/max z=min..max] per strip, split where the builder
+        /// splits, and (gap n) between strips.</summary>
+        internal static string DescribeRuns(IReadOnlyList<LipColumn> columns)
+        {
+            var text = new System.Text.StringBuilder();
+            var start = -1;
+            var lastLip = -1;
+            var strips = 0;
+            for (var x = 0; x <= columns.Count; x++)
+            {
+                var lip = x < columns.Count && columns[x].HasLip && columns[x].Curl >= BarrelLipBuilder.MinCurl;
+                var splits = lip && start >= 0 &&
+                             Mathf.Abs(columns[x].CrestZ - columns[x - 1].CrestZ) > BarrelLipBuilder.MaxNeighborZGap;
+                if (lip && !splits)
+                {
+                    if (start < 0)
+                    {
+                        if (lastLip >= 0)
+                        {
+                            text.Append($" (gap {x - lastLip - 1})");
+                        }
+
+                        start = x;
+                    }
+
+                    continue;
+                }
+
+                if (start >= 0)
+                {
+                    var end = x - 1;
+                    var minCurl = float.MaxValue;
+                    var maxCurl = float.MinValue;
+                    var sumCurl = 0f;
+                    var minZ = float.MaxValue;
+                    var maxZ = float.MinValue;
+                    for (var i = start; i <= end; i++)
+                    {
+                        var c = columns[i];
+                        minCurl = Mathf.Min(minCurl, c.Curl);
+                        maxCurl = Mathf.Max(maxCurl, c.Curl);
+                        sumCurl += c.Curl;
+                        minZ = Mathf.Min(minZ, c.CrestZ);
+                        maxZ = Mathf.Max(maxZ, c.CrestZ);
+                    }
+
+                    var count = end - start + 1;
+                    text.Append($" [{start}-{end} n={count} curl={minCurl:F2}/{sumCurl / count:F2}/{maxCurl:F2} z={minZ:F1}..{maxZ:F1}]");
+                    strips++;
+                    lastLip = end;
+                }
+
+                start = splits ? x : -1;
+                if (splits)
+                {
+                    text.Append($" (split dz={columns[x].CrestZ - columns[x - 1].CrestZ:F1})");
+                }
+            }
+
+            return $"strips={strips}{text}";
+        }
+
+        private void CaptureFrame()
+        {
+            if (string.IsNullOrEmpty(CaptureDirectory) || Time.realtimeSinceStartup < _captureNext)
+            {
+                return;
+            }
+
+            _captureNext = Time.realtimeSinceStartup + 2f;
+            System.IO.Directory.CreateDirectory(CaptureDirectory);
+            ScreenCapture.CaptureScreenshot(
+                System.IO.Path.Combine(CaptureDirectory, $"frame_{++_captureIndex:0000}.png"));
         }
     }
 }

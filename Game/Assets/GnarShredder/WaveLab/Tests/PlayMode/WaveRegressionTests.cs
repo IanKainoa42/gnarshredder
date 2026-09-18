@@ -13,7 +13,8 @@ namespace GnarShredder.WaveLab.Tests
             {
                 "StillWaterFlat", "StillWaterSlope", "RegularWaveConstantDepth",
                 "PlaneBeachBreaking", "SubmergedShelfBreaking", "ObliquePointRefraction",
-                "PointMirror", "RepeatedGroups", "ParameterExtremes", "ForcedFault"
+                "PointMirror", "RepeatedGroups", "ParameterExtremes", "ForcedFault",
+                "MavericksRepeatedGroups", "NazareRepeatedGroups"
             }));
         }
 

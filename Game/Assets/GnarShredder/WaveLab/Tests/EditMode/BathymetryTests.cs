@@ -126,7 +126,7 @@ namespace GnarShredder.WaveLab.Tests
             Assert.That(largeSwell.CopyDepths(), Is.EqualTo(field.CopyDepths()),
                 "swell must not reshape a named location");
             var shelfRow = Mathf.RoundToInt(0.8f * (Grid.Height - 1));
-            Assert.That(field.DepthAt(Grid.Width / 2, shelfRow), Is.EqualTo(1.6f).Within(0.01f));
+            Assert.That(field.DepthAt(Grid.Width / 2, shelfRow), Is.EqualTo(BathymetryGenerator.TeahupooShelfDepth).Within(0.01f));
             Assert.That(field.DepthAt(0, shelfRow), Is.GreaterThan(8f), "deep pass beside the reef");
             var approachRow = Mathf.RoundToInt(0.4f * (Grid.Height - 1));
             Assert.That(field.DepthAt(Grid.Width / 4, approachRow),

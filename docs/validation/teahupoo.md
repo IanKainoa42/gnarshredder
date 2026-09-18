@@ -1,9 +1,10 @@
 # Teahupoʻo exploration preset
 
-Select **Wave → Teahupoʻo · Tahiti**. Selection loads 2.6 m swell, 12 s period,
-normal incidence, zero tide offset, and 36 s group spacing. Subsequent slider
-changes and Reset keep your edits. The Mac diagnostic launch environment also
-accepts `WAVELAB_PRESET=Teahupoo`.
+Select **Wave → Teahupoʻo · Tahiti**. Selection loads 3.5 m swell, 16 s period,
+normal incidence, +0.4 m tide offset, and 48 s group spacing. Subsequent slider
+changes and Reset keep your edits. Tapping Teahupoʻo again restores all five
+starting conditions, even when it is already selected. The Mac diagnostic launch environment also
+accepts `WAVELAB_PRESET=Teahupoo` and `WAVELAB_VIEW=Overview|Side|Overhead`.
 
 This is an **inspired, idealized nearshore crop**, not surveyed bathymetry or a
 reconstruction of a recorded day. It adds no geographic scenery. Existing
@@ -11,11 +12,14 @@ solver and overturning-lip approximations remain in use.
 
 ## Physical inputs
 
-The default 120 × 150 m domain has a fixed 14 m offshore boundary, a steep reef
-transition to a 1.6 m shelf, and a 9 m pass along the negative-X flank. The ledge
-reaches the positive-X peak first, then retreats shoreward toward negative X,
-producing the geometry for a left break. The rear beach closure and side
-absorbers are computational boundaries, not a representation of Tahiti's coast.
+The default 120 × 150 m domain has an 18 m offshore boundary, a steep reef
+transition to a 2.8 m shelf, and a 9 m pass along the negative-X flank. Reef scaling
+is enabled with swell height (up to 2x ceiling), deepening both offshore and shelf
+depths so large swells shoal into genuine 5–7 m+ faces. The ledge
+reaches the positive-X peak first, then retreats shoreward toward negative X (0.42
+peel shift), producing the geometry for a left break. Shoreward closure shoals
+both the shelf and pass gradually to dry beach to prevent reflective backwash,
+and side absorbers start at the reef approach row.
 The numeric dimensions are design inputs; they were not digitized from a survey.
 As with the other analytic presets, horizontal distances scale with the domain.
 
@@ -39,7 +43,7 @@ an emitted lip mesh. The GPU test writes `TestResults/teahupoo.png` for review.
 These checks establish integration and simulated breaking, not real-world
 accuracy. Survey import, matched footage with known swell/tide, measured peel
 speed and barrel cross-section comparisons, and device performance remain
-separate validation work. Mavericks and Nazaré are not included in this change.
+separate validation work. Mavericks and Nazaré are documented in [mavericks-nazare.md](mavericks-nazare.md).
 
 ### Local run, 2026-09-16 (Mac / Metal)
 

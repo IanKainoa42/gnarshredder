@@ -10,6 +10,10 @@ namespace GnarShredder.WaveLab
         /// instead of crumbling. Peels toward +x like the right point.</summary>
         Reef = 3,
         /// <summary>Idealized Tahitian left reef and pass; not surveyed bathymetry.</summary>
-        Teahupoo = 4
+        Teahupoo = 4,
+        /// <summary>Idealized California reef; not surveyed bathymetry.</summary>
+        Mavericks = 5,
+        /// <summary>Idealized Portuguese canyon/shelf; not surveyed bathymetry.</summary>
+        Nazare = 6
     }
 }

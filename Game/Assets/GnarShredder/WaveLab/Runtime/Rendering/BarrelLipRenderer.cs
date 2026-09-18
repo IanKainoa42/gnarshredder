@@ -37,6 +37,8 @@ namespace GnarShredder.WaveLab
         private readonly LipColumn[] _current;
         private readonly LipColumn[] _smoothed;
         private readonly LipColumn[] _smoothedTwice;
+        private readonly LipColumn[] _knitted;
+        private readonly LipColumn[] _scratch;
         private readonly List<Vector3> _vertices = new List<Vector3>();
         private readonly List<Vector3> _normals = new List<Vector3>();
         private readonly List<Vector2> _uvs = new List<Vector2>();
@@ -58,7 +60,9 @@ namespace GnarShredder.WaveLab
             _current = new LipColumn[grid.Width];
             _smoothed = new LipColumn[grid.Width];
             _smoothedTwice = new LipColumn[grid.Width];
-            _facePixels = new Color[grid.Width];
+            _knitted = new LipColumn[grid.Width];
+            _scratch = new LipColumn[grid.Width];
+            _facePixels = new Color[2 * grid.Width];
             _crestLeads = new float[grid.Width];
 
             // Player builds strip unreferenced shaders, so the material must come
@@ -81,17 +85,18 @@ namespace GnarShredder.WaveLab
 
             _mesh = new Mesh { name = "Barrel Lip" };
             _mesh.MarkDynamic();
-            // One texel per grid column: crest z, face length, remap strength,
-            // trough eta. The water shader reads it to stand the face up under
-            // the lip. Bilinear across x so neighbouring columns blend rather
+            // Two texels per grid column: crest z, face length, remap strength,
+            // trough eta on row 0; the tube's radii and crest eta on row 1. The
+            // water shader reads them to pull the face onto the tube's inner
+            // wall. Bilinear across x so neighbouring columns blend rather
             // than tear at the lateral ends of a strip.
-            _faceColumns = new Texture2D(grid.Width, 1, TextureFormat.RGBAFloat, false, true)
+            _faceColumns = new Texture2D(grid.Width, 2, TextureFormat.RGBAFloat, false, true)
             {
                 name = "Barrel Face Columns",
                 filterMode = FilterMode.Bilinear,
                 wrapMode = TextureWrapMode.Clamp
             };
-            BarrelLipBuilder.WriteFaceColumns(_smoothedTwice, _facePixels);
+            BarrelLipBuilder.WriteFaceColumns(_knitted, _facePixels);
             _faceColumns.SetPixels(_facePixels);
             _faceColumns.Apply(false, false);
             _object = new GameObject("Barrel Lip");
@@ -112,7 +117,12 @@ namespace GnarShredder.WaveLab
 
         /// <summary>The columns the mesh was built from this frame — smoothed
         /// and led to the present, one per grid column. Read-only.</summary>
-        public IReadOnlyList<LipColumn> Columns => _smoothedTwice;
+        public IReadOnlyList<LipColumn> Columns => _knitted;
+
+        /// <summary>This update's columns out of the field and the along-crest
+        /// knit, before the time envelope and the smoothing passes. For the
+        /// lip watch only: it shows what the envelope was handed.</summary>
+        public IReadOnlyList<LipColumn> RawColumns => _target;
 
         /// <summary>The curl actually drawn in column x: zero where no strip is
         /// drawn, feathered to zero over the last columns of a strip.</summary>
@@ -152,7 +162,7 @@ namespace GnarShredder.WaveLab
                 return false;
             }
 
-            column = _smoothedTwice[cell.x];
+            column = _knitted[cell.x];
             crest = new Vector2(_grid.CellToWorld(cell.x, 0).x, column.CrestZ);
             return column.HasLip;
         }
@@ -209,7 +219,10 @@ namespace GnarShredder.WaveLab
             }
 
             BarrelLipBuilder.ExtractColumns(_grid, cache.HydrodynamicsSpan, cache.BathymetrySpan, cache.BreakersSpan, cache.RollersSpan, _target);
-            BridgeSingleGaps(_target);
+            // Stray columns on another breaker and holes under five columns
+            // are knitted shut here, before the envelope: the tears in the
+            // sheet were almost all one of those two.
+            BarrelLipBuilder.KnitAlongCrest(_target, _scratch);
 
             // The readback shows a crest that has since moved on. Lead every
             // column by its crest's shallow-water speed over the cache's age,
@@ -280,13 +293,16 @@ namespace GnarShredder.WaveLab
             // degrees into the wave" artifact.
             SmoothAlongCrest(_current, _smoothed);
             SmoothAlongCrest(_smoothed, _smoothedTwice);
+            // Then a wide pass on thickness alone: curl and radius steps that
+            // survive five columns of smoothing still pleat the roof.
+            BarrelLipBuilder.SmoothCurlAndRadius(_smoothedTwice, _knitted, BarrelLipBuilder.WideSmoothHalfWidth);
 
             var strongest = -1f;
             StrongestLipCurl = 0f;
             StrongestLipRadius = 0f;
-            for (var x = 0; x < _smoothedTwice.Length; x++)
+            for (var x = 0; x < _knitted.Length; x++)
             {
-                var column = _smoothedTwice[x];
+                var column = _knitted[x];
                 var score = column.HasLip ? column.Curl * column.Radius : -1f;
                 if (score > strongest)
                 {
@@ -301,9 +317,9 @@ namespace GnarShredder.WaveLab
 
             // Both lip roots weld onto the water as drawn: this cache, run
             // forward by the same lead the columns were given above.
-            for (var x = 0; x < _smoothedTwice.Length; x++)
+            for (var x = 0; x < _knitted.Length; x++)
             {
-                var column = _smoothedTwice[x];
+                var column = _knitted[x];
                 _crestLeads[x] = column.HasLip && lead > 0f
                     ? column.Direction.y * CrestSpeed(cache, x, column) * lead
                     : 0f;
@@ -311,7 +327,7 @@ namespace GnarShredder.WaveLab
 
             var water = new DrawnWaterField(_grid, cache.HydrodynamicsSpan, cache.BreakersSpan, cache.RollersSpan);
             BarrelLipBuilder.BuildMesh(
-                _grid, _smoothedTwice, _vertices, _normals, _uvs, _triangles, _uv2s, water, _crestLeads);
+                _grid, _knitted, _vertices, _normals, _uvs, _triangles, _uv2s, water, _crestLeads);
             _mesh.Clear();
             _mesh.SetVertices(_vertices);
             _mesh.SetNormals(_normals);
@@ -320,7 +336,7 @@ namespace GnarShredder.WaveLab
             _mesh.SetTriangles(_triangles, 0);
             _mesh.RecalculateBounds();
 
-            BarrelLipBuilder.WriteFaceColumns(_smoothedTwice, _facePixels);
+            BarrelLipBuilder.WriteFaceColumns(_knitted, _facePixels);
             _faceColumns.SetPixels(_facePixels);
             _faceColumns.Apply(false, false);
 
@@ -389,39 +405,6 @@ namespace GnarShredder.WaveLab
             var depth = Mathf.Max(0.05f, still);
             var relativeHeight = Mathf.Clamp(column.Eta / depth, 0f, 2f);
             return Mathf.Sqrt(Gravity * depth * (1f + 1.35f * relativeHeight));
-        }
-
-        // A single column dropping out of the classifier for a frame shreds the
-        // curtain into fragments; a real lip is continuous, so one-column holes
-        // between coherent neighbors are interpolated shut.
-        private static void BridgeSingleGaps(LipColumn[] columns)
-        {
-            for (var x = 1; x < columns.Length - 1; x++)
-            {
-                if (columns[x].HasLip || !columns[x - 1].HasLip || !columns[x + 1].HasLip)
-                {
-                    continue;
-                }
-
-                var left = columns[x - 1];
-                var right = columns[x + 1];
-                if (Mathf.Abs(left.CrestZ - right.CrestZ) > BarrelLipBuilder.MaxNeighborZGap)
-                {
-                    continue;
-                }
-
-                columns[x] = new LipColumn
-                {
-                    HasLip = true,
-                    CrestZ = (left.CrestZ + right.CrestZ) * 0.5f,
-                    Eta = (left.Eta + right.Eta) * 0.5f,
-                    Radius = (left.Radius + right.Radius) * 0.5f,
-                    Curl = (left.Curl + right.Curl) * 0.5f,
-                    FaceLength = (left.FaceLength + right.FaceLength) * 0.5f,
-                    TroughEta = (left.TroughEta + right.TroughEta) * 0.5f,
-                    Direction = (left.Direction + right.Direction).normalized
-                };
-            }
         }
 
         // Three-tap average along the crest so per-column jitter doesn't read

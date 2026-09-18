@@ -15,9 +15,9 @@ namespace GnarShredder.WaveLab.Tests
             yield return SceneManager.LoadSceneAsync("WaveLab");
             var root = Object.FindFirstObjectByType<WaveLabController>();
             root.SetPreset(BathymetryPresetKind.Teahupoo);
-            Assert.That(root.SwellPeriod, Is.EqualTo(12f));
-            Assert.That(root.SwellHeight, Is.EqualTo(2.6f));
-            Assert.That(root.GroupInterval, Is.EqualTo(36f));
+            Assert.That(root.SwellPeriod, Is.EqualTo(16f));
+            Assert.That(root.SwellHeight, Is.EqualTo(3.5f));
+            Assert.That(root.GroupInterval, Is.EqualTo(48f));
             root.SetSwellHeight(3f);
             root.SetTide(-0.5f);
             root.ResetSimulation();
@@ -27,9 +27,34 @@ namespace GnarShredder.WaveLab.Tests
             // Wait for the new GPU field, then verify tide reaches the real water query.
             for (var frame = 0; frame < 30; frame++) { yield return null; }
             Assert.That(root.Query.TrySample(new Vector2(0f, -70f), out var sample), Is.True);
-            Assert.That(sample.Depth, Is.EqualTo(13.5f).Within(0.1f));
+            Assert.That(sample.Depth, Is.EqualTo(17.5f).Within(0.1f));
             root.SetPreset(BathymetryPresetKind.Reef);
             Assert.That(root.Preset, Is.EqualTo(BathymetryPresetKind.Reef));
+        }
+
+        [UnityTest]
+        public IEnumerator ReselectingTeahupooRestoresEveryCondition()
+        {
+            yield return SceneManager.LoadSceneAsync("WaveLab");
+            var root = Object.FindFirstObjectByType<WaveLabController>();
+            root.SetPreset(BathymetryPresetKind.Teahupoo);
+            root.SetSwellHeight(4f);
+            root.SetSwellPeriod(8f);
+            root.SetDirection(25f);
+            root.SetTide(1f);
+            root.SetGroupInterval(18f);
+            root.SetPreset(BathymetryPresetKind.Teahupoo);
+            Assert.That(root.SwellHeight, Is.EqualTo(3.5f));
+            Assert.That(root.SwellPeriod, Is.EqualTo(16f));
+            Assert.That(root.DirectionDegrees, Is.EqualTo(0f));
+            Assert.That(root.Tide, Is.EqualTo(0.4f));
+            Assert.That(root.GroupInterval, Is.EqualTo(48f));
+            Assert.That(root.Solver.Settings.SwellHeight, Is.EqualTo(root.SwellHeight));
+            Assert.That(root.Solver.Settings.SwellPeriod, Is.EqualTo(root.SwellPeriod));
+            Assert.That(root.Solver.Settings.DirectionDegrees, Is.EqualTo(root.DirectionDegrees));
+            Assert.That(root.Solver.Settings.Tide, Is.EqualTo(root.Tide));
+            Assert.That(root.Solver.Settings.GroupInterval, Is.EqualTo(root.GroupInterval));
+            Assert.That(root.Solver.Tick, Is.Zero);
         }
 
         [UnityTest]

@@ -88,6 +88,14 @@ namespace GnarShredder.WaveLab
             }
         }
 
+        /// <summary>Rotate an XZ heading clockwise about +Y into the swell frame.</summary>
+        public static Vector2 RotateHeading(Vector2 heading, float degrees)
+        {
+            var angle = degrees * Mathf.Deg2Rad;
+            return new Vector2(heading.x * Mathf.Cos(angle) + heading.y * Mathf.Sin(angle),
+                -heading.x * Mathf.Sin(angle) + heading.y * Mathf.Cos(angle));
+        }
+
         public static Vector2 FaceHeading(float faceSign)
         {
             var radians = faceSign * FaceAngleDegrees * Mathf.Deg2Rad;

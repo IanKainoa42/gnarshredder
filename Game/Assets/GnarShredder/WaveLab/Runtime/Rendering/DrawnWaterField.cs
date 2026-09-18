@@ -57,15 +57,17 @@ namespace GnarShredder.WaveLab
                                _rollers.Length == _grid.CellCount;
 
         /// <summary>The drawn vertex whose undisplaced position is
-        /// <paramref name="world"/> (x, z). The face arguments stand in for the
-        /// face-column pixel over it (crest z, face length, remap strength) --
+        /// <paramref name="world"/> (x, z). <paramref name="face"/> and
+        /// <paramref name="tube"/> stand in for the two face-column pixels over
+        /// it, as <see cref="BarrelLipBuilder.WriteFaceColumns"/> packs them --
         /// the shader blends neighbouring columns, this takes one. The default
         /// leaves the face alone, which is exact anywhere behind a crest.</summary>
-        public DrawnWaterSample Sample(
-            Vector2 world,
-            float faceCrestZ = 0f,
-            float faceLength = 0f,
-            float faceStrength = 0f)
+        public DrawnWaterSample Sample(Vector2 world)
+        {
+            return Sample(world, Color.clear, Color.clear);
+        }
+
+        public DrawnWaterSample Sample(Vector2 world, Color face, Color tube)
         {
             var uv = UV(world);
             var fx = uv.x * _grid.Width - 0.5f;
@@ -86,22 +88,7 @@ namespace GnarShredder.WaveLab
             var breaker = Breaker(fx, fz);
             position += LipNudge(eta, breaker.x, new Vector2(breaker.z, breaker.w), roller);
 
-            var remapWeight = 0f;
-            var remapSlopeGain = 1f;
-            if (faceStrength > 0.001f && faceLength > 0.05f)
-            {
-                var s = (position.z - faceCrestZ) / faceLength;
-                if (s > 0f && s < 1f)
-                {
-                    var u = s * 2f;
-                    var upper = s < 0.5f;
-                    var g = upper ? 0.3f * u * u * u : 0.3f + 0.7f * (s - 0.5f) * 2f;
-                    var dgds = upper ? 1.8f * u * u : 1.4f;
-                    remapWeight = faceStrength;
-                    position.z = Mathf.LerpUnclamped(position.z, faceCrestZ + faceLength * g, remapWeight);
-                    remapSlopeGain = Mathf.LerpUnclamped(1f, 1f / Mathf.Max(dgds, 0.08f), remapWeight);
-                }
-            }
+            position.z = FaceRemap(position.z, position.y, face, tube, out var remapWeight, out var remapSlopeGain);
 
             // The shader's cell is extent / texture size, not the grid's cell.
             var cellWorld = new Vector2(_grid.Size.x / _grid.Width, _grid.Size.y / _grid.Height);
@@ -118,6 +105,75 @@ namespace GnarShredder.WaveLab
                 Normal = new Vector3(-normalGradient.x, 1f, -normalGradient.y).normalized,
                 Gradient = gradient
             };
+        }
+
+        /// <summary>
+        /// WaterSurface.shader's face remap -- change both. Where the water
+        /// vertex at (<paramref name="z"/>, <paramref name="y"/>) under a lip
+        /// column is slid to along z. A heightfield can never overhang, but its
+        /// vertices can slide: every vertex ahead of the plateau edge is pulled
+        /// back to the tube's back wall at its own height -- the lip ellipse's
+        /// lower arc up to <see cref="BarrelLipBuilder.RootAngle"/>, where the
+        /// lip's inner wall roots, then a cubic from there into the plateau
+        /// edge -- and never forward. The minimum of two surfaces that both run
+        /// monotonically with height never folds, the trough seam is untouched
+        /// because the ellipse's bottom lies past the trough, and it all scales
+        /// with the strength about the crest, so a strip end fading to nothing
+        /// remaps nothing. <paramref name="remapWeight"/> is the strength
+        /// anywhere on the face, which the chop reads; <paramref name="slopeGain"/>
+        /// is how much the pull steepened the shading slope.
+        /// </summary>
+        public static float FaceRemap(float z, float y, Color face, Color tube, out float remapWeight, out float slopeGain)
+        {
+            remapWeight = 0f;
+            slopeGain = 1f;
+            var strength = face.b;
+            var a = tube.r;
+            var b = tube.g;
+            if (strength <= 0.001f || face.g <= 0.05f || a <= 0.05f || b <= 0.05f)
+            {
+                return z;
+            }
+
+            // Only the face itself: past the trough the next wave stands at
+            // crest height again, and pulling it back to this crest drew
+            // streaks the length of the pool.
+            if (z <= face.r || z - face.r >= face.g)
+            {
+                return z;
+            }
+
+            remapWeight = strength;
+            var lx = (z - face.r) / strength;
+            var ly = (y - tube.b) / strength;
+            var cy = face.a + b - tube.b;
+            var cx = BarrelLipBuilder.CentreForward * a;
+            var yRoot = cy + b * Mathf.Sin(BarrelLipBuilder.RootAngle);
+            var xRoot = cx + a * Mathf.Cos(BarrelLipBuilder.RootAngle);
+            float target;
+            if (yRoot < -1e-3f && ly >= yRoot)
+            {
+                var f = Mathf.Clamp01(ly / yRoot);
+                target = xRoot * f * f * f;
+            }
+            else
+            {
+                var yn = (ly - cy) / b;
+                if (yn <= -1f || yn >= 1f)
+                {
+                    return z;
+                }
+
+                target = cx - a * Mathf.Sqrt(1f - yn * yn);
+            }
+
+            if (target >= lx)
+            {
+                return z;
+            }
+
+            slopeGain = 1f / Mathf.Max(target / lx, 0.08f);
+            return face.r + strength * target;
         }
 
         /// <summary>The heightfield under <paramref name="world"/>, sampled as the GPU samples it.</summary>

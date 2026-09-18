@@ -122,7 +122,7 @@ namespace GnarShredder.WaveLab.Tests
             }
 
             columns[7].Curl = BarrelLipBuilder.MinCurl * 0.5f;
-            var pixels = new Color[Grid.Width];
+            var pixels = new Color[2 * Grid.Width];
             BarrelLipBuilder.WriteFaceColumns(columns, pixels);
 
             Assert.That(pixels[3].r, Is.EqualTo(1.5f), "crest z");
@@ -144,7 +144,7 @@ namespace GnarShredder.WaveLab.Tests
                 columns[x] = FullCurlColumn(crestZ: 0.5f, radius: 0.5f);
             }
 
-            var pixels = new Color[Grid.Width];
+            var pixels = new Color[2 * Grid.Width];
             BarrelLipBuilder.WriteFaceColumns(columns, pixels);
             Assert.That(pixels[0].b, Is.EqualTo(0f), "strip end");
             Assert.That(pixels[1].b, Is.EqualTo(1f / 3f).Within(1e-4f));
@@ -161,7 +161,7 @@ namespace GnarShredder.WaveLab.Tests
                 split[x] = FullCurlColumn(crestZ: x < 8 ? 0.5f : 5.5f, radius: 0.5f);
             }
 
-            var splitPixels = new Color[split.Length];
+            var splitPixels = new Color[2 * split.Length];
             BarrelLipBuilder.WriteFaceColumns(split, splitPixels);
             Assert.That(splitPixels[7].b, Is.EqualTo(0f), "last column before the jump");
             Assert.That(splitPixels[8].b, Is.EqualTo(0f), "first column after the jump");
@@ -183,7 +183,7 @@ namespace GnarShredder.WaveLab.Tests
                 columns[x] = FullCurlColumn(crestZ: 0.5f, radius: 0.5f);
             }
 
-            var pixels = new Color[Grid.Width];
+            var pixels = new Color[2 * Grid.Width];
             BarrelLipBuilder.WriteFaceColumns(columns, pixels);
 
             Assert.That(BarrelLipBuilder.DrawsLip(pixels, 0), Is.False, "nothing is drawn at the strip end");
@@ -232,11 +232,12 @@ namespace GnarShredder.WaveLab.Tests
             var (vertices, normals, uvs, triangles) = Build(columns);
             var rows = BarrelLipBuilder.ProfileSteps + 1;
             var skinRows = BarrelLipBuilder.BackSkinSteps + 1;
-            Assert.That(vertices.Count, Is.EqualTo(Grid.Width * (rows + skinRows)));
+            var wallRows = BarrelLipBuilder.InnerWallSteps + 1;
+            Assert.That(vertices.Count, Is.EqualTo(Grid.Width * (rows + skinRows + wallRows)));
             Assert.That(normals.Count, Is.EqualTo(vertices.Count));
             Assert.That(uvs.Count, Is.EqualTo(vertices.Count));
             Assert.That(triangles.Count, Is.EqualTo(
-                3 * (Grid.Width - 1) * (BarrelLipBuilder.ProfileSteps + BarrelLipBuilder.BackSkinSteps) * 2));
+                3 * (Grid.Width - 1) * AllSteps * 2));
 
             // Crest z 0.5, eta 0.5, radius 0.5, trough eta 0 three metres ahead.
             // With no drawn water to weld to, the inner wall rises straight out
@@ -304,9 +305,12 @@ namespace GnarShredder.WaveLab.Tests
             // Back skins included: they follow the front strips in the buffer.
             var rows = BarrelLipBuilder.ProfileSteps + 1;
             var skinRows = BarrelLipBuilder.BackSkinSteps + 1;
+            var wallRows = BarrelLipBuilder.InnerWallSteps + 1;
             for (var i = 0; i < full.Count; i++)
             {
-                var column = i < Grid.Width * rows ? i / rows : (i - Grid.Width * rows) / skinRows;
+                var column = i < Grid.Width * rows ? i / rows
+                    : i < Grid.Width * (rows + skinRows) ? (i - Grid.Width * rows) / skinRows
+                    : (i - Grid.Width * (rows + skinRows)) / wallRows;
                 var pivot = new Vector3(Grid.CellToWorld(column, 0).x, 0.5f, 0.5f);
                 var expected = pivot + (full[i] - pivot) * 0.4f;
                 Assert.That(Vector3.Distance(partial[i], expected), Is.LessThan(1e-4f), $"vertex {i}");
@@ -331,11 +335,11 @@ namespace GnarShredder.WaveLab.Tests
             }
 
             var (vertices, _, _, _) = Build(columns, WideGrid);
-            var rows = BarrelLipBuilder.ProfileSteps + 1 + BarrelLipBuilder.BackSkinSteps + 1;
+            var rows = AllSteps + 3;
             Assert.That(vertices.Count, Is.EqualTo(BarrelLipBuilder.MinStripColumns * rows),
                 "the 6-column run must be dropped, only the 7-column run rendered");
 
-            var pixels = new Color[columns.Length];
+            var pixels = new Color[2 * columns.Length];
             BarrelLipBuilder.WriteFaceColumns(columns, pixels);
             for (var x = 0; x <= 5; x++)
             {
@@ -373,11 +377,10 @@ namespace GnarShredder.WaveLab.Tests
             }
 
             var (vertices, _, _, triangles) = Build(columns, WideGrid);
-            var rows = BarrelLipBuilder.ProfileSteps + 1 + BarrelLipBuilder.BackSkinSteps + 1;
+            var rows = AllSteps + 3;
             Assert.That(vertices.Count, Is.EqualTo(16 * rows));
             // Two independent 8-column strips: 7 column-spans each, never bridged.
-            Assert.That(triangles.Count, Is.EqualTo(
-                2 * 3 * 7 * (BarrelLipBuilder.ProfileSteps + BarrelLipBuilder.BackSkinSteps) * 2));
+            Assert.That(triangles.Count, Is.EqualTo(2 * 3 * 7 * AllSteps * 2));
         }
 
         [Test]
@@ -436,7 +439,7 @@ namespace GnarShredder.WaveLab.Tests
             var (vertices, _, _, _) = Build(columns);
             var rows = BarrelLipBuilder.ProfileSteps + 1;
             var skinRows = BarrelLipBuilder.BackSkinSteps + 1;
-            Assert.That(vertices.Count, Is.EqualTo(Grid.Width * (rows + skinRows)));
+            Assert.That(vertices.Count, Is.EqualTo(Grid.Width * (AllSteps + 3)));
             for (var column = 0; column < Grid.Width; column++)
             {
                 var skin = Grid.Width * rows + column * skinRows;
@@ -492,7 +495,7 @@ namespace GnarShredder.WaveLab.Tests
 
             // Inside the fade the fold is partial: the tube sits the faded-out
             // share of the 0.2 m drop below the dry one, all the way to the plunge.
-            var pixels = new Color[Grid.Width];
+            var pixels = new Color[2 * Grid.Width];
             BarrelLipBuilder.WriteFaceColumns(columns, pixels);
             for (var column = 1; column < FullStrengthColumn; column++)
             {
@@ -665,7 +668,7 @@ namespace GnarShredder.WaveLab.Tests
             // short to reach full strength draws nothing at all.
             var columns = FullCurlStrip(crestZ: 0.5f, radius: 0.5f);
             var (vertices, normals, _, _) = Build(columns);
-            var pixels = new Color[Grid.Width];
+            var pixels = new Color[2 * Grid.Width];
             BarrelLipBuilder.WriteFaceColumns(columns, pixels);
 
             var full = Extent(vertices, Grid.Width, FullStrengthColumn);
@@ -691,13 +694,202 @@ namespace GnarShredder.WaveLab.Tests
 
             var (stubVertices, _, _, _) = Build(stub);
             Assert.That(stubVertices.Count, Is.EqualTo(0), "a six-column run draws no bump at all");
-            var stubPixels = new Color[Grid.Width];
+            var stubPixels = new Color[2 * Grid.Width];
             BarrelLipBuilder.WriteFaceColumns(stub, stubPixels);
             for (var x = 0; x < Grid.Width; x++)
             {
                 Assert.That(stubPixels[x].b, Is.EqualTo(0f), $"column {x}: no water remap or spray under it");
                 Assert.That(BarrelLipBuilder.DrawsLip(stubPixels, x), Is.False, $"column {x}: no knockdown from it");
             }
+        }
+
+        [Test]
+        public void TheFaceRemapNeverFoldsOrMovesWaterForward()
+        {
+            var columns = FullCurlStrip(crestZ: 0.5f, radius: 0.5f);
+            var pixels = new Color[2 * Grid.Width];
+            BarrelLipBuilder.WriteFaceColumns(columns, pixels);
+            var face = pixels[FullStrengthColumn];
+            var tube = pixels[Grid.Width + FullStrengthColumn];
+            Assert.That(face.b, Is.EqualTo(1f).Within(1e-4f));
+            Assert.That(tube.g, Is.EqualTo(0.5f).Within(0.02f), "row 1 carries the tube's vertical radius");
+
+            var crest = columns[FullStrengthColumn];
+            for (var heightStep = 0; heightStep <= 20; heightStep++)
+            {
+                var y = Mathf.Lerp(crest.TroughEta - 0.2f, crest.Eta + 0.1f, heightStep / 20f);
+                var previous = float.NegativeInfinity;
+                for (var zStep = 0; zStep <= 40; zStep++)
+                {
+                    var z = crest.CrestZ - 1f + zStep * 0.15f;
+                    var drawn = DrawnWaterField.FaceRemap(z, y, face, tube, out _, out var gain);
+                    Assert.That(drawn, Is.LessThanOrEqualTo(z + 1e-5f), $"y {y} z {z}: water never moves forward");
+                    Assert.That(drawn, Is.GreaterThanOrEqualTo(previous - 1e-5f), $"y {y} z {z}: the drawn face never folds");
+                    Assert.That(gain, Is.GreaterThanOrEqualTo(1f));
+                    if (z <= crest.CrestZ || y <= crest.TroughEta || z >= crest.CrestZ + crest.FaceLength)
+                    {
+                        Assert.That(drawn, Is.EqualTo(z), $"y {y} z {z}: the plateau, the trough and the next wave are untouched");
+                    }
+
+                    previous = drawn;
+                }
+            }
+
+            Assert.That(DrawnWaterField.FaceRemap(2f, 0.3f, Color.clear, Color.clear, out var weight, out _), Is.EqualTo(2f));
+            Assert.That(weight, Is.EqualTo(0f), "no lip, no remap");
+        }
+
+        [Test]
+        public void TheInnerWallClosesTheLoopOntoTheRemappedFace()
+        {
+            // Face, roof and curtain are one loop: the inner wall runs from the
+            // apex round the back of the ellipse to the root angle, and the
+            // water's face remap pulls the face onto the same ellipse there.
+            var columns = FullCurlStrip(crestZ: 0.5f, radius: 0.5f);
+            var (vertices, normals, uvs, _) = Build(columns);
+            var pixels = new Color[2 * Grid.Width];
+            BarrelLipBuilder.WriteFaceColumns(columns, pixels);
+            var face = pixels[FullStrengthColumn];
+            var tube = pixels[Grid.Width + FullStrengthColumn];
+
+            var rows = BarrelLipBuilder.ProfileSteps + 1;
+            var skinRows = BarrelLipBuilder.BackSkinSteps + 1;
+            var wallRows = BarrelLipBuilder.InnerWallSteps + 1;
+            var front = FullStrengthColumn * rows;
+            var wall = Grid.Width * (rows + skinRows) + FullStrengthColumn * wallRows;
+            var crest = columns[FullStrengthColumn];
+
+            // The wall leaves the front strip at its apex.
+            var apex = vertices[wall];
+            var nearest = float.MaxValue;
+            for (var row = 0; row < rows; row++)
+            {
+                nearest = Mathf.Min(nearest, Vector3.Distance(vertices[front + row], apex));
+            }
+
+            Assert.That(nearest, Is.LessThan(0.15f), "the wall starts on the front strip");
+            Assert.That(apex.y, Is.GreaterThanOrEqualTo(vertices[wall + wallRows - 1].y), "and descends to its root");
+
+            // Below the crest the drawn face lies on or behind the wall, and
+            // meets it at the root: no air between roof and face.
+            var root = vertices[wall + wallRows - 2];
+            Assert.That(root.y, Is.LessThan(crest.Eta), "the root is below the crest");
+            Assert.That(root.y, Is.GreaterThan(crest.TroughEta), "and above the trough");
+            var far = crest.CrestZ + 0.9f * crest.FaceLength;
+            var drawnRoot = DrawnWaterField.FaceRemap(far, root.y, face, tube, out var weight, out _);
+            Assert.That(weight, Is.EqualTo(1f).Within(1e-4f));
+            Assert.That(drawnRoot, Is.EqualTo(root.z).Within(1e-3f), "the face meets the wall at its root");
+            for (var row = 1; row < wallRows - 1; row++)
+            {
+                var vertex = vertices[wall + row];
+                if (vertex.y >= crest.Eta)
+                {
+                    continue;
+                }
+
+                var drawn = DrawnWaterField.FaceRemap(far, vertex.y, face, tube, out _, out _);
+                Assert.That(drawn, Is.LessThanOrEqualTo(vertex.z + 1e-3f), $"row {row}: the water stays inside the wall");
+            }
+
+            // The last row dives under that face.
+            var dive = vertices[wall + wallRows - 1];
+            Assert.That(dive.y, Is.LessThan(root.y));
+            Assert.That(DrawnWaterField.FaceRemap(far, dive.y, face, tube, out _, out _), Is.GreaterThan(dive.z),
+                "the seam is under the water");
+
+            for (var row = 0; row < wallRows; row++)
+            {
+                Assert.That(normals[wall + row].sqrMagnitude, Is.EqualTo(1f).Within(1e-3f));
+                Assert.That(uvs[wall + row].y, Is.LessThan(0.5f), "the wall shades solid, never as plunge foam");
+            }
+        }
+
+        [Test]
+        public void AStrayColumnOnAnotherCrestIsHandedToItsNeighbours()
+        {
+            var columns = CrestRun(24, 2, 21, crestZ: 10f);
+            columns[9] = FullCurlColumn(48f, 1f);
+            columns[16] = FullCurlColumn(48f, 1f);
+            columns[17] = FullCurlColumn(48f, 1f);
+
+            BarrelLipBuilder.KnitAlongCrest(columns, new LipColumn[columns.Length]);
+
+            for (var x = 2; x <= 21; x++)
+            {
+                Assert.That(columns[x].HasLip, Is.True, $"column {x}");
+                Assert.That(columns[x].CrestZ, Is.EqualTo(10f).Within(1e-3f), $"column {x} rejoins the crest its neighbours are on");
+            }
+        }
+
+        [Test]
+        public void HolesUpToFourColumnsAreBridgedAndWiderOnesStayOpen()
+        {
+            var columns = CrestRun(32, 2, 29, crestZ: 10f);
+            for (var x = 8; x <= 11; x++) columns[x] = default;   // four wide
+            for (var x = 18; x <= 22; x++) columns[x] = default;  // five wide
+            columns[7].Curl = 0.2f;
+            columns[12].Curl = 1f;
+
+            BarrelLipBuilder.KnitAlongCrest(columns, new LipColumn[columns.Length]);
+
+            for (var x = 8; x <= 11; x++)
+            {
+                Assert.That(columns[x].HasLip, Is.True, $"column {x} bridged");
+                Assert.That(columns[x].CrestZ, Is.EqualTo(10f).Within(1e-3f));
+            }
+
+            Assert.That(columns[8].Curl, Is.EqualTo(0.36f).Within(1e-3f), "curl ramps linearly across the hole");
+            Assert.That(columns[11].Curl, Is.EqualTo(0.84f).Within(1e-3f));
+            for (var x = 18; x <= 22; x++)
+            {
+                Assert.That(columns[x].HasLip, Is.False, $"column {x}: a five-column hole is a real end");
+            }
+        }
+
+        [Test]
+        public void AHoleBetweenTwoCrestsStaysOpen()
+        {
+            var columns = CrestRun(24, 2, 10, crestZ: 10f);
+            for (var x = 13; x <= 21; x++) columns[x] = FullCurlColumn(30f, 1f);
+
+            BarrelLipBuilder.KnitAlongCrest(columns, new LipColumn[columns.Length]);
+
+            Assert.That(columns[11].HasLip, Is.False);
+            Assert.That(columns[12].HasLip, Is.False);
+            Assert.That(columns[10].CrestZ, Is.EqualTo(10f).Within(1e-3f), "both crests survive: neither has the majority over the other");
+            Assert.That(columns[13].CrestZ, Is.EqualTo(30f).Within(1e-3f));
+        }
+
+        [Test]
+        public void WideSmoothingFlattensACurlSpikeButNotAcrossASplit()
+        {
+            var columns = CrestRun(24, 2, 21, crestZ: 10f);
+            for (var x = 2; x <= 21; x++) columns[x].Curl = 0.2f;
+            columns[6].Curl = 1f;
+            for (var x = 14; x <= 21; x++)
+            {
+                columns[x].CrestZ = 30f;
+                columns[x].Curl = 0.8f;
+            }
+
+            var smoothed = new LipColumn[columns.Length];
+            BarrelLipBuilder.SmoothCurlAndRadius(columns, smoothed, BarrelLipBuilder.WideSmoothHalfWidth);
+
+            Assert.That(smoothed[6].Curl, Is.EqualTo((0.2f * 8f + 1f) / 9f).Within(1e-3f), "a nine-column box eats the spike");
+            Assert.That(smoothed[13].Curl, Is.EqualTo(0.2f).Within(1e-3f), "the last column before the split sees none of the far crest");
+            Assert.That(smoothed[14].Curl, Is.EqualTo(0.8f).Within(1e-3f), "the first column after it sees none of the near one");
+            Assert.That(smoothed[6].CrestZ, Is.EqualTo(10f).Within(1e-6f), "position is not touched");
+        }
+
+        private static LipColumn[] CrestRun(int width, int first, int last, float crestZ)
+        {
+            var columns = new LipColumn[width];
+            for (var x = first; x <= last; x++)
+            {
+                columns[x] = FullCurlColumn(crestZ, 1f);
+            }
+
+            return columns;
         }
 
         /// <summary>Farthest any front or back-skin vertex of strip column
@@ -719,8 +911,19 @@ namespace GnarShredder.WaveLab.Tests
                 extent = Mathf.Max(extent, Vector3.Distance(vertices[stripColumns * rows + column * skinRows + row], pivot));
             }
 
+            var wallRows = BarrelLipBuilder.InnerWallSteps + 1;
+            for (var row = 0; row < wallRows; row++)
+            {
+                extent = Mathf.Max(extent, Vector3.Distance(
+                    vertices[stripColumns * (rows + skinRows) + column * wallRows + row], pivot));
+            }
+
             return extent;
         }
+
+        /// <summary>Row spans per column across the front strip, back skin and inner wall.</summary>
+        private const int AllSteps =
+            BarrelLipBuilder.ProfileSteps + BarrelLipBuilder.BackSkinSteps + BarrelLipBuilder.InnerWallSteps;
 
         /// <summary>Column 3 is the first of an eight-column strip clear of the
         /// face feather at both ends, so it throws the whole tube.</summary>
