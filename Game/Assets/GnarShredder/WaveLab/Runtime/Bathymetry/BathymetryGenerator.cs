@@ -48,6 +48,10 @@ namespace GnarShredder.WaveLab
                     return PointBreakDepth(-x, z);
                 case BathymetryPresetKind.Teahupoo:
                     return TeahupooDepth(x, z);
+                case BathymetryPresetKind.Mavericks:
+                    return MavericksDepth(x, z);
+                case BathymetryPresetKind.Nazare:
+                    return NazareDepth(x, z);
                 case BathymetryPresetKind.Reef:
                     return ReefDepth(x, z, reefScale);
                 default:
@@ -161,7 +165,9 @@ namespace GnarShredder.WaveLab
 
         public static float OffshoreDepthFor(BathymetryPresetKind kind, float reefScale = 1f)
         {
-            return kind == BathymetryPresetKind.Teahupoo ? TeahupooOffshoreDepth
+            return kind == BathymetryPresetKind.Mavericks ? 16f
+                : kind == BathymetryPresetKind.Nazare ? 20f
+                : kind == BathymetryPresetKind.Teahupoo ? TeahupooOffshoreDepth
                 : OffshoreDepth * (kind == BathymetryPresetKind.Reef
                     ? Mathf.Clamp(reefScale, 1f, MaxReefScale) : 1f);
         }
@@ -184,6 +190,48 @@ namespace GnarShredder.WaveLab
             // Absorbing shore closure belongs to the lab, not Tahiti's coastline.
             var beach = SmoothStep(0.90f, 0.99f, z);
             return Mathf.Max(MinimumDepth, Mathf.Lerp(depth, MinimumDepth, beach));
+        }
+
+        /// <summary>Lab-scale exploration defaults, not observed event conditions.
+        /// Directions are degrees relative to the shoreward +Z axis, not compass bearings.</summary>
+        public static bool TryLocationConditions(BathymetryPresetKind kind, out WaveSimulationSettings settings)
+        {
+            switch (kind)
+            {
+                case BathymetryPresetKind.Teahupoo: settings = TeahupooConditions; return true;
+                case BathymetryPresetKind.Mavericks:
+                    settings = new WaveSimulationSettings(3.2f, 16f, 8f, 0.3f, 48f); return true;
+                case BathymetryPresetKind.Nazare:
+                    settings = new WaveSimulationSettings(4f, 18f, -10f, 0.5f, 54f); return true;
+                default: settings = default; return false;
+            }
+        }
+
+        private static float MavericksDepth(float x, float z)
+        {
+            // Fixed reef ramp: the western peak shoals first, then peels +X.
+            var start = 0.23f + 0.32f * SmoothStep(-0.8f, 0.85f, x);
+            var depth = Mathf.Lerp(16f, 3.5f, SmoothStep(start, start + 0.23f, z));
+            // Deeper shoulder/channel on the +X flank, closed by the lab beach.
+            var channel = SmoothStep(0.5f, 0.9f, x) * SmoothStep(0.3f, 0.6f, z);
+            depth = Mathf.Lerp(depth, Mathf.Max(depth, 7f), channel);
+            return CloseLocationBeach(depth, z);
+        }
+
+        private static float NazareDepth(float x, float z)
+        {
+            // Compressed canyon/shelf contrast; no claim to the real canyon's scale.
+            var shelf = Mathf.Lerp(20f, 3f, SmoothStep(0.20f, 0.65f, z));
+            var axis = 0.35f - 0.25f * z;
+            var canyon = Gaussian(x, axis, 0.22f) * (1f - SmoothStep(0.65f, 0.83f, z));
+            var depth = Mathf.Lerp(shelf, 20f, canyon);
+            return CloseLocationBeach(depth, z);
+        }
+
+        private static float CloseLocationBeach(float depth, float z)
+        {
+            return Mathf.Max(MinimumDepth,
+                Mathf.Lerp(depth, MinimumDepth, SmoothStep(0.82f, 0.99f, z)));
         }
 
         private static float BaseBeachDepth(float z)

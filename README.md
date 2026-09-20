@@ -44,3 +44,10 @@ type model. Part I* (Coastal Engineering 32, 255–287, 1997),
 [doi:10.1016/S0378-3839(97)00028-8](https://doi.org/10.1016/S0378-3839(97)00028-8).
 
 The approved design and implementation plan live under `docs/superpowers/`.
+
+### Idealized location presets
+
+Wave Lab includes **Mavericks** and **Nazaré** with fixed analytic seabeds,
+location-specific lab swell defaults and surfing orientation. These are **not
+surveyed recreations** or predictions of real conditions. Select them in the Wave
+Lab HUD; see [geometry, defaults and validation](docs/validation/mavericks-nazare.md).

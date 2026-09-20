@@ -630,6 +630,12 @@ namespace GnarShredder.WaveLab
             }
 
             DrawPreset(controller, cursor.Row(Tap), BathymetryPresetKind.Teahupoo, Localization.Key.PresetTeahupoo);
+            DrawPreset(controller, cursor.Row(Tap), BathymetryPresetKind.Mavericks, Localization.Key.PresetMavericks);
+            DrawPreset(controller, cursor.Row(Tap), BathymetryPresetKind.Nazare, Localization.Key.PresetNazare);
+            if (BathymetryGenerator.TryLocationConditions(controller.Preset, out _))
+            {
+                GUI.Label(cursor.Tight(HeaderRow), Localization.Get(Localization.Key.IdealizedLocationDescription), _headerStyle);
+            }
             if (controller.Preset == BathymetryPresetKind.Teahupoo)
             {
                 GUI.Label(cursor.Tight(HeaderRow), Localization.Get(Localization.Key.TeahupooDescription), _headerStyle);

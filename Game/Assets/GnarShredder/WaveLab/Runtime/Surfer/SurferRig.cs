@@ -51,8 +51,8 @@ namespace GnarShredder.WaveLab
         /// <summary>Which way the wave peels: +1 right, -1 left, 0 straight in.</summary>
         public static float FaceSign(BathymetryPresetKind preset)
         {
-            return preset == BathymetryPresetKind.RightPoint || preset == BathymetryPresetKind.Reef ? 1f
-                : preset == BathymetryPresetKind.LeftPoint || preset == BathymetryPresetKind.Teahupoo ? -1f
+            return preset == BathymetryPresetKind.RightPoint || preset == BathymetryPresetKind.Reef || preset == BathymetryPresetKind.Mavericks ? 1f
+                : preset == BathymetryPresetKind.LeftPoint || preset == BathymetryPresetKind.Teahupoo || preset == BathymetryPresetKind.Nazare ? -1f
                 : 0f;
         }
 
@@ -64,15 +64,19 @@ namespace GnarShredder.WaveLab
         /// </summary>
         public static void SpawnPose(
             BathymetryPresetKind preset, WaveGridDescriptor grid,
-            out Vector3 position, out Quaternion rotation)
+            out Vector3 position, out Quaternion rotation, float? directionDegrees = null)
         {
             // Point breaks peel from the shallow side toward faceSign, so start up-current of the peel.
             var spawnX = -FaceSign(preset) * grid.Size.x * 0.2f;
             // 0.55 of the 150 m pool is 82.5 m: about 3 m onto the shelf past the
             // ledge at this x, where 0.63 of the 120 m pool used to put it.
-            var spawnZ = grid.Origin.y + grid.Size.y * 0.55f;
+            var spawnFraction = preset == BathymetryPresetKind.Mavericks ? 0.35f
+                : preset == BathymetryPresetKind.Nazare ? 0.42f : 0.55f;
+            var spawnZ = grid.Origin.y + grid.Size.y * spawnFraction;
             position = new Vector3(spawnX, 0.1f, spawnZ);
-            rotation = Quaternion.LookRotation(Vector3.forward, Vector3.up);
+            var angle = directionDegrees ?? (BathymetryGenerator.TryLocationConditions(preset, out var conditions)
+                ? conditions.DirectionDegrees : 0f);
+            rotation = Quaternion.Euler(0f, angle, 0f);
         }
 
         public static SurfboardBody Build(
@@ -80,10 +84,10 @@ namespace GnarShredder.WaveLab
             WaterQueryService query,
             BathymetryPresetKind preset,
             WaveGridDescriptor grid,
-            RiderStance stance = RiderStance.Regular)
+            RiderStance stance = RiderStance.Regular, float? directionDegrees = null)
         {
             var faceSign = FaceSign(preset);
-            SpawnPose(preset, grid, out var spawnPosition, out var spawnRotation);
+            SpawnPose(preset, grid, out var spawnPosition, out var spawnRotation, directionDegrees);
 
             var root = new GameObject("Surfer");
             root.transform.SetParent(parent, false);
@@ -115,7 +119,7 @@ namespace GnarShredder.WaveLab
             rider.BindWater(query);
 
             var brain = root.AddComponent<AutoSurfer>();
-            brain.Bind(body, query, faceSign);
+            brain.Bind(body, query, faceSign, spawnRotation.eulerAngles.y);
 
             var input = root.AddComponent<SurferInput>();
             input.Bind(body, brain);

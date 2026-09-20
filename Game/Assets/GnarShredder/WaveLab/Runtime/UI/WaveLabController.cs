@@ -384,7 +384,7 @@ namespace GnarShredder.WaveLab
 
         private static bool _presetOverrideApplied;
 
-        /// <summary>WAVELAB_PRESET=Reef|RightPoint|LeftPoint|BeachBreak|Teahupoo picks the
+        /// <summary>WAVELAB_PRESET=Reef|RightPoint|LeftPoint|BeachBreak|Teahupoo|Mavericks|Nazare picks the
         /// boot preset once; the menu buttons still work afterwards.</summary>
         private void ApplyPresetOverride()
         {
@@ -698,8 +698,7 @@ namespace GnarShredder.WaveLab
 
         private void ApplyLocationConditions()
         {
-            if (preset != BathymetryPresetKind.Teahupoo) { return; }
-            var conditions = BathymetryGenerator.TeahupooConditions;
+            if (!BathymetryGenerator.TryLocationConditions(preset, out var conditions)) { return; }
             swellHeight = conditions.SwellHeight;
             swellPeriod = conditions.SwellPeriod;
             directionDegrees = conditions.DirectionDegrees;
@@ -1038,7 +1037,7 @@ namespace GnarShredder.WaveLab
                 return;
             }
 
-            SurferRig.SpawnPose(preset, Grid, out var position, out var rotation);
+            SurferRig.SpawnPose(preset, Grid, out var position, out var rotation, directionDegrees);
             Surfer.PlaceAt(position, rotation);
         }
 
@@ -1049,7 +1048,7 @@ namespace GnarShredder.WaveLab
                 return;
             }
 
-            Surfer = SurferRig.Build(transform, _query, preset, Grid, Stance);
+            Surfer = SurferRig.Build(transform, _query, preset, Grid, Stance, directionDegrees);
             _surferObject = Surfer.gameObject;
             _rider = Surfer.GetComponentInChildren<StickRider>();
             // The lip is the only thing that knows water is hanging over the
