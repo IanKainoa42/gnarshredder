@@ -65,6 +65,7 @@ Shader "GnarShredder/WaveLab/WaterSurface"
             // Global, set by WaveLabController.SetNeonGrid: 1 swaps the
             // photoreal shading for the neon wireframe below.
             float _WaveLabNeon;
+            float _WaveLabNeonTime;
 
             // Neon wireframe: deep obsidian liquid with glowing grid lines every
             // four solver cells riding the displaced surface, so the wave
@@ -74,6 +75,7 @@ Shader "GnarShredder/WaveLab/WaterSurface"
             float3 NeonGrid(float2 uv, float3 normalWS, float eta, float roller, float foamGate)
             {
                 float2 cell = uv * (_GridSize.xy - 1.0) * 0.25;
+                cell.x -= _WaveLabNeonTime * 1.5;
                 float2 distanceToLine = abs(frac(cell + 0.5) - 0.5);
                 float2 aa = max(fwidth(cell), 1e-4);
                 float2 lineFactor = 1.0 - smoothstep(aa * 0.5, aa * 1.6, distanceToLine);

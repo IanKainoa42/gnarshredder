@@ -39,6 +39,7 @@ Shader "GnarShredder/WaveLab/BarrelLip"
             float4 _FoamColor;
             // Global, set by WaveLabController.SetNeonGrid.
             float _WaveLabNeon;
+            float _WaveLabNeonTime;
             float4 _GridOrigin;
             float4 _GridExtent;
             float4 _GridSize;
@@ -159,6 +160,7 @@ Shader "GnarShredder/WaveLab/BarrelLip"
                     float cellY = input.uv2.y;
 
                     float2 cell = float2(cellX, cellY);
+                    cell.x -= _WaveLabNeonTime * 1.5;
                     float2 distanceToLine = abs(frac(cell + 0.5) - 0.5);
                     float2 aa = max(fwidth(cell), 1e-4);
                     float2 lineFactor = 1.0 - smoothstep(aa * 0.5, aa * 1.6, distanceToLine);
