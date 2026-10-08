@@ -311,9 +311,9 @@ Shader "GnarShredder/WaveLab/WaterSurface"
                 // Procedural cellular aeration noise for natural froth texture
                 // Two incommensurate sin/cos lattices at different scales and
                 // rotations: one reads as a checkerboard across the shelf.
-                float2 foamUV = input.positionWS.xz * 2.5;
+                float2 foamUV = input.positionWS.xz * 2.5 + _Time.y * float2(0.1, -0.15);
                 float froth = sin(foamUV.x * 3.1 + foamUV.y * 1.9) * cos(foamUV.y * 3.7 - foamUV.x * 2.3);
-                float2 foamUV2 = float2(input.positionWS.x * 0.83 - input.positionWS.z * 0.56, input.positionWS.x * 0.56 + input.positionWS.z * 0.83) * 1.7;
+                float2 foamUV2 = float2(input.positionWS.x * 0.83 - input.positionWS.z * 0.56, input.positionWS.x * 0.56 + input.positionWS.z * 0.83) * 1.7 + _Time.y * float2(-0.05, 0.2);
                 froth = 0.6 * froth + 0.7 * sin(foamUV2.x * 2.6 + 1.3) * cos(foamUV2.y * 1.7 - foamUV2.x * 0.9);
                 float foamCoverage = saturate(foamAmount * 1.5 + froth * 0.18 * foamAmount);
 
