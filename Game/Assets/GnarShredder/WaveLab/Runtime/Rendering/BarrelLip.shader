@@ -39,6 +39,7 @@ Shader "GnarShredder/WaveLab/BarrelLip"
             float4 _FoamColor;
             // Global, set by WaveLabController.SetNeonGrid.
             float _WaveLabNeon;
+            float _WaveLabNeonTime;
             float4 _GridOrigin;
             float4 _GridExtent;
             float4 _GridSize;
@@ -136,7 +137,8 @@ Shader "GnarShredder/WaveLab/BarrelLip"
                 // 6. Subtle Streamline Contours along the curl
                 if (_StreamlineStrength > 0.001)
                 {
-                    float row = input.uv.y * 12.0;
+                    // Animate the flow of the streamline contours
+                    float row = input.uv.y * 12.0 - _Time.y * 1.5;
                     float distanceToLine = abs(frac(row + 0.5) - 0.5);
                     float aa = max(fwidth(row), 1e-4);
                     float streamline = 1.0 - smoothstep(aa * 0.6, aa * 1.8, distanceToLine);
@@ -159,6 +161,8 @@ Shader "GnarShredder/WaveLab/BarrelLip"
                     float cellY = input.uv2.y;
 
                     float2 cell = float2(cellX, cellY);
+                    cell.y -= _Time.y * 0.4;
+                    cell.x -= _WaveLabNeonTime * 1.5;
                     float2 distanceToLine = abs(frac(cell + 0.5) - 0.5);
                     float2 aa = max(fwidth(cell), 1e-4);
                     float2 lineFactor = 1.0 - smoothstep(aa * 0.5, aa * 1.6, distanceToLine);

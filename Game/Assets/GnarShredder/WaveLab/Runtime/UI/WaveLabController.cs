@@ -55,6 +55,7 @@ namespace GnarShredder.WaveLab
         /// WAVELAB_STANCE=regular/goofy overrides at launch.</summary>
         [SerializeField] private bool goofyStance;
         private static readonly int NeonProperty = Shader.PropertyToID("_WaveLabNeon");
+        private static readonly int NeonTimeProperty = Shader.PropertyToID("_WaveLabNeonTime");
         private static readonly Color NeonBackground = new Color(0.01f, 0.015f, 0.04f, 1f);
         private Color _daylightBackground;
         private Color _daylightFog;
@@ -499,6 +500,10 @@ namespace GnarShredder.WaveLab
             var viewCamera = CameraRig == null ? null : CameraRig.Camera;
             _renderer?.Render(_solver.Snapshot, viewCamera, _barrelRenderer?.FaceColumns);
             _splashRenderer?.Render(_solver.Snapshot, viewCamera, tickCount * fixedDeltaTime, _barrelRenderer);
+            if (neonGrid)
+            {
+                Shader.SetGlobalFloat(NeonTimeProperty, Time.time);
+            }
             if (PerfWatchEnabled)
             {
                 RecordPerfWatch(
@@ -586,7 +591,7 @@ namespace GnarShredder.WaveLab
 
         private static bool _presetOverrideApplied;
 
-        /// <summary>WAVELAB_PRESET=Reef|RightPoint|LeftPoint|BeachBreak|Teahupoo picks the
+        /// <summary>WAVELAB_PRESET=Reef|RightPoint|LeftPoint|BeachBreak|Teahupoo|Mavericks|Nazare picks the
         /// boot preset once; the menu buttons still work afterwards.</summary>
         private void ApplyPresetOverride()
         {
@@ -1017,6 +1022,7 @@ namespace GnarShredder.WaveLab
         private void ApplyNeon()
         {
             Shader.SetGlobalFloat(NeonProperty, neonGrid ? 1f : 0f);
+            Shader.SetGlobalFloat(NeonTimeProperty, Time.time);
             // The lip mesh carries the throwing barrel profile in both daylight and neon grid modes.
             _barrelRenderer?.SetMeshVisible(true);
             ApplyNeonLighting();
