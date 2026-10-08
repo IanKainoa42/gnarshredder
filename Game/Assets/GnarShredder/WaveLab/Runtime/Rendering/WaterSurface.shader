@@ -75,6 +75,7 @@ Shader "GnarShredder/WaveLab/WaterSurface"
             float3 NeonGrid(float2 uv, float3 normalWS, float eta, float roller, float foamGate)
             {
                 float2 cell = uv * (_GridSize.xy - 1.0) * 0.25;
+                cell.y -= _Time.y * 0.4;
                 cell.x -= _WaveLabNeonTime * 1.5;
                 float2 distanceToLine = abs(frac(cell + 0.5) - 0.5);
                 float2 aa = max(fwidth(cell), 1e-4);
@@ -282,9 +283,9 @@ Shader "GnarShredder/WaveLab/WaterSurface"
                 // Add slow _Time.y translation to create subtle, continuous
                 // aeration motion instead of remaining locked to world space.
                 float2 foamUV = input.positionWS.xz * 2.5 + _Time.y * float2(0.3, 0.4);
-                float froth = sin(foamUV.x * 3.1 + foamUV.y * 1.9) * cos(foamUV.y * 3.7 - foamUV.x * 2.3);
+                float froth = sin(foamUV.x * 3.1 + foamUV.y * 1.9) * cos(foamUV.y * 3.7 - foamUV.x * 2.3 + _Time.y * 0.5);
                 float2 foamUV2 = float2(input.positionWS.x * 0.83 - input.positionWS.z * 0.56, input.positionWS.x * 0.56 + input.positionWS.z * 0.83) * 1.7 - _Time.y * float2(0.5, 0.2);
-                froth = 0.6 * froth + 0.7 * sin(foamUV2.x * 2.6 + 1.3) * cos(foamUV2.y * 1.7 - foamUV2.x * 0.9);
+                froth = 0.6 * froth + 0.7 * sin(foamUV2.x * 2.6 + 1.3) * cos(foamUV2.y * 1.7 - foamUV2.x * 0.9 + _Time.y * 0.6);
                 float foamCoverage = saturate(foamAmount * 1.5 + froth * 0.18 * foamAmount);
 
                 float3 finalColor = lerp(waterSurfaceColor, _FoamColor.rgb * (NdotL * 0.5 + 0.5), foamCoverage);
