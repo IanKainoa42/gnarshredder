@@ -57,7 +57,7 @@ namespace GnarShredder.WaveLab
     {
         public const int ProfileSteps = 20;
 
-        public const float DefaultMaxSweepDegrees = 290f;
+        public const float DefaultMaxSweepDegrees = 310f; // enhanced natural wave like curl for barrel
         public const float DefaultThrowFraction = 0.87f;
         public const float DefaultMaxAspect = 2.68f;
         public const float DefaultMinAspect = 1.6f;
@@ -1060,7 +1060,7 @@ namespace GnarShredder.WaveLab
         {
             switch (phase)
             {
-                case BreakerPhase.Active: return 1f;
+                case BreakerPhase.Active: return 1.25f; // enhance natural wave like curl for barrel
                 case BreakerPhase.Collapsing: return 0.55f;
                 default: return 0f;
             }
