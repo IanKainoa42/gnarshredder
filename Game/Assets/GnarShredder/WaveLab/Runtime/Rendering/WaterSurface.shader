@@ -191,10 +191,10 @@ Shader "GnarShredder/WaveLab/WaterSurface"
                         float b = tube.g;
                         float ly = (world.y - tube.b) / faceStrength;
                         float cy = face.a + b - tube.b;
-                        // BarrelLipBuilder.CentreForward and RootAngle (200 deg).
+                        // BarrelLipBuilder.CentreForward and RootAngle (195 deg).
                         float cx = 1.20 * a;
-                        float sinRoot = -0.34202;
-                        float cosRoot = -0.93969;
+                        float sinRoot = -0.25882;
+                        float cosRoot = -0.96593;
                         float yRoot = cy + b * sinRoot;
                         float xRoot = cx + a * cosRoot;
                         float target = 1e9;
