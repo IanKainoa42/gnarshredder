@@ -58,10 +58,10 @@ namespace GnarShredder.WaveLab
         public const int ProfileSteps = 20;
 
         public const float DefaultMaxSweepDegrees = 315f;
-        public const float DefaultThrowFraction = 1.30f;
-        public const float DefaultMaxAspect = 2.5f;
+        public const float DefaultThrowFraction = 1.32f;
+        public const float DefaultMaxAspect = 2.6f;
         public const float DefaultMinAspect = 1.6f;
-        public const float DefaultRadiusPerFace = 0.52f;
+        public const float DefaultRadiusPerFace = 0.54f;
         public const float DefaultRunTaperEnd = 14f;
 
         /// <summary>Ellipse angle the sweep is measured from, 195°. The lip used
