@@ -30,7 +30,7 @@ float3 WaveLipNudge(float eta, float breakerMask, float2 breakDir, float roller)
     float lip = breakerMask * smoothstep(0.0, 0.06, roller);
     float crestMask = saturate(eta * 3.0);
     float amount = lip * crestMask;
-    return float3(breakDir.x * amount * 0.50, amount * 0.25, breakDir.y * amount * 0.50);
+    return float3(breakDir.x * amount * 0.55, amount * 0.28, breakDir.y * amount * 0.55);
 }
 
 /// Gerstner-style horizontal chop toward crests, with the fold guard that keeps
