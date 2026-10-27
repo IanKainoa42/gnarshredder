@@ -652,7 +652,7 @@ namespace GnarShredder.WaveLab
         /// the mesh and the water's face remap wobble together.</summary>
         public static float OrganicWobble(int x)
         {
-            return 1f + 0.035f * Mathf.Sin(x * 0.125f) + 0.015f * Mathf.Sin(x * 0.31f);
+            return 1f + 0.04f * Mathf.Sin(x * 0.15f) + 0.02f * Mathf.Sin(x * 0.35f);
         }
 
         /// <summary>Columns over which the face-remap strength fades to zero at
