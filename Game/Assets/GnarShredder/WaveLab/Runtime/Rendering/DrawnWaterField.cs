@@ -189,7 +189,7 @@ namespace GnarShredder.WaveLab
             var lip = breakerMask * HlslSmoothStep(0f, 0.06f, roller);
             var crestMask = Mathf.Clamp01(eta * 3f);
             var amount = lip * crestMask;
-            return new Vector3(breakDirection.x * amount * 0.55f, amount * 0.28f, breakDirection.y * amount * 0.55f);
+            return new Vector3(breakDirection.x * amount * 0.6f, amount * 0.3f, breakDirection.y * amount * 0.6f);
         }
 
         /// <summary>WaveSurfaceDisplacement.hlsl WaveChopOffset.</summary>
