@@ -64,12 +64,12 @@ namespace GnarShredder.WaveLab
         public const float DefaultRadiusPerFace = 0.52f;
         public const float DefaultRunTaperEnd = 14f;
 
-        /// <summary>Ellipse angle the sweep is measured from, 200°. The lip used
+        /// <summary>Ellipse angle the sweep is measured from, 210°. The lip used
         /// to root there, on the face under the crest, hiding its seam in the
         /// water; it now rises out of the drawn surface at the plateau edge, and
         /// this angle only keeps the throw -- and uv.y along it, which the
         /// plunge foam and shredding key on -- where they always were.</summary>
-        public const float RootAngle = 200f * Mathf.Deg2Rad;
+        public const float RootAngle = 210f * Mathf.Deg2Rad;
 
         /// <summary>Rows in the skin over the back of the lip, from the water
         /// behind the crest up to the apex.</summary>
@@ -118,7 +118,7 @@ namespace GnarShredder.WaveLab
 
         /// <summary>Tube centre sits this many horizontal semi-axes ahead of
         /// the plateau edge, so the apex and the plunge both land that far out.</summary>
-        public const float CentreForward = 1.35f;
+        public const float CentreForward = 1.25f;
 
         public const float MinCurl = 0.03f;
         public const float MinRadius = 0.25f;
