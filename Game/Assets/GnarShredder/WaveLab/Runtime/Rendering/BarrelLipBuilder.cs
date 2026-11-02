@@ -118,7 +118,7 @@ namespace GnarShredder.WaveLab
 
         /// <summary>Tube centre sits this many horizontal semi-axes ahead of
         /// the plateau edge, so the apex and the plunge both land that far out.</summary>
-        public const float CentreForward = 1.25f;
+        public const float CentreForward = 1.15f;
 
         public const float MinCurl = 0.03f;
         public const float MinRadius = 0.25f;
