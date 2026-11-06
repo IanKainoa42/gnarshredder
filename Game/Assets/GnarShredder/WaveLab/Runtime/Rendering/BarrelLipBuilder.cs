@@ -69,7 +69,7 @@ namespace GnarShredder.WaveLab
         /// water; it now rises out of the drawn surface at the plateau edge, and
         /// this angle only keeps the throw -- and uv.y along it, which the
         /// plunge foam and shredding key on -- where they always were.</summary>
-        public const float RootAngle = 240f * Mathf.Deg2Rad;
+        public const float RootAngle = 225f * Mathf.Deg2Rad;
 
         /// <summary>Rows in the skin over the back of the lip, from the water
         /// behind the crest up to the apex.</summary>
